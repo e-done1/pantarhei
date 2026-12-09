@@ -52,6 +52,8 @@ export const PresetEditorModal: React.FC<PresetEditorModalProps> = ({
   const [profileId, setProfileId] = useState("");
   const [dose, setDose] = useState(18);
   const [output, setOutput] = useState(36);
+  const [doseText, setDoseText] = useState("18.0");
+  const [outputText, setOutputText] = useState("36.0");
 
   useEffect(() => {
     if (!isOpen) return;
@@ -76,20 +78,52 @@ export const PresetEditorModal: React.FC<PresetEditorModalProps> = ({
       profiles[0];
     setProfileId(matchedProfile?.id ?? matchedProfile?.title ?? "");
 
-    setDose(initialPreset?.dose ?? currentDose ?? 18);
-    setOutput(initialPreset?.output ?? currentOutput ?? 36);
+    const nextDose = initialPreset?.dose ?? currentDose ?? 18;
+    const nextOutput = initialPreset?.output ?? currentOutput ?? 36;
+    setDose(nextDose);
+    setOutput(nextOutput);
+    setDoseText(nextDose.toFixed(1));
+    setOutputText(nextOutput.toFixed(1));
   }, [isOpen, slotIndex, initialPreset, beans, profiles, currentBean, currentProfileTitle, currentDose, currentOutput]);
 
   if (!isOpen) return null;
 
-  const clampDose = (val: number) => {
+  const clampDoseValue = (val: number): number => {
     const num = Number.isFinite(val) ? val : 18;
-    setDose(Math.round(Math.max(5, Math.min(40, num)) * 10) / 10);
+    return Math.round(Math.max(5, Math.min(40, num)) * 10) / 10;
+  };
+
+  const clampOutputValue = (val: number): number => {
+    const num = Number.isFinite(val) ? val : 36;
+    return Math.round(Math.max(10, Math.min(200, num)) * 10) / 10;
+  };
+
+  const clampDose = (val: number) => {
+    const rounded = clampDoseValue(val);
+    setDose(rounded);
+    setDoseText(rounded.toFixed(1));
   };
 
   const clampOutput = (val: number) => {
-    const num = Number.isFinite(val) ? val : 36;
-    setOutput(Math.round(Math.max(10, Math.min(200, num)) * 10) / 10);
+    const rounded = clampOutputValue(val);
+    setOutput(rounded);
+    setOutputText(rounded.toFixed(1));
+  };
+
+  const handleDoseInputChange = (raw: string) => {
+    setDoseText(raw);
+    const parsed = parseFloat(raw);
+    if (Number.isFinite(parsed) && parsed >= 5 && parsed <= 40) {
+      setDose(Math.round(parsed * 10) / 10);
+    }
+  };
+
+  const handleOutputInputChange = (raw: string) => {
+    setOutputText(raw);
+    const parsed = parseFloat(raw);
+    if (Number.isFinite(parsed) && parsed >= 10 && parsed <= 200) {
+      setOutput(Math.round(parsed * 10) / 10);
+    }
   };
 
   const applyCurrentSetup = () => {
@@ -108,6 +142,8 @@ export const PresetEditorModal: React.FC<PresetEditorModalProps> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    const finalDose = clampDoseValue(parseFloat(doseText));
+    const finalOutput = clampOutputValue(parseFloat(outputText));
     const selectedBean = beans.find((b) => b.id === beanId);
     const selectedProfile =
       profiles.find((p) => p.id === profileId || p.title === profileId) || profiles[0];
@@ -119,8 +155,8 @@ export const PresetEditorModal: React.FC<PresetEditorModalProps> = ({
       beanRoaster: selectedBean?.roaster ?? initialPreset?.beanRoaster,
       profileId: selectedProfile?.id ?? profileId,
       profileTitle: selectedProfile?.title ?? initialPreset?.profileTitle ?? currentProfileTitle,
-      dose,
-      output,
+      dose: finalDose,
+      output: finalOutput,
     });
     onClose();
   };
@@ -227,7 +263,7 @@ export const PresetEditorModal: React.FC<PresetEditorModalProps> = ({
               <div className="flex items-center justify-between space-x-1.5">
                 <button
                   type="button"
-                  onClick={() => clampDose(dose - 0.5)}
+                  onClick={() => clampDose(dose - 0.1)}
                   className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
                 >
                   <Minus className="w-3.5 h-3.5" />
@@ -235,16 +271,17 @@ export const PresetEditorModal: React.FC<PresetEditorModalProps> = ({
                 <input
                   id="preset-dose-input"
                   type="number"
-                  step="0.5"
+                  step="0.1"
                   min="5"
                   max="40"
-                  value={dose}
-                  onChange={(e) => clampDose(parseFloat(e.target.value))}
+                  value={doseText}
+                  onChange={(e) => handleDoseInputChange(e.target.value)}
+                  onBlur={() => clampDose(parseFloat(doseText))}
                   className="w-16 text-center font-mono text-sm font-bold bg-slate-950 border border-slate-700 rounded-lg py-1 text-white"
                 />
                 <button
                   type="button"
-                  onClick={() => clampDose(dose + 0.5)}
+                  onClick={() => clampDose(dose + 0.1)}
                   className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -259,7 +296,7 @@ export const PresetEditorModal: React.FC<PresetEditorModalProps> = ({
               <div className="flex items-center justify-between space-x-1.5">
                 <button
                   type="button"
-                  onClick={() => clampOutput(output - 0.5)}
+                  onClick={() => clampOutput(output - 0.1)}
                   className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
                 >
                   <Minus className="w-3.5 h-3.5" />
@@ -267,16 +304,17 @@ export const PresetEditorModal: React.FC<PresetEditorModalProps> = ({
                 <input
                   id="preset-output-input"
                   type="number"
-                  step="0.5"
+                  step="0.1"
                   min="10"
                   max="200"
-                  value={output}
-                  onChange={(e) => clampOutput(parseFloat(e.target.value))}
+                  value={outputText}
+                  onChange={(e) => handleOutputInputChange(e.target.value)}
+                  onBlur={() => clampOutput(parseFloat(outputText))}
                   className="w-16 text-center font-mono text-sm font-bold bg-slate-950 border border-slate-700 rounded-lg py-1 text-amber-300"
                 />
                 <button
                   type="button"
-                  onClick={() => clampOutput(output + 0.5)}
+                  onClick={() => clampOutput(output + 0.1)}
                   className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />

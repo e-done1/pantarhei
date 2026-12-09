@@ -112,9 +112,12 @@ export const HomeCafeHeader: React.FC<HomeCafeHeaderProps> = ({
                 aria-pressed={false}
                 aria-label="Switch to Simplicity Mode"
                 title="Simplicity Mode (Saab Night-Panel view with 4 shot presets)"
-                className="p-1 rounded-xl bg-slate-900/50 hover:bg-slate-800/80 border border-slate-800 hover:border-slate-600 opacity-55 hover:opacity-100 grayscale hover:grayscale-0 transition-all cursor-pointer active:scale-95 flex items-center justify-center"
+                className="px-2 py-1 rounded-xl bg-slate-900/50 hover:bg-slate-800/80 border border-slate-800 hover:border-slate-600 opacity-55 hover:opacity-100 grayscale hover:grayscale-0 transition-all cursor-pointer active:scale-95 flex items-center space-x-1.5"
               >
                 <AnalogClock size={24} muted paletteId={clockPaletteId} />
+                <span className="text-[9.5px] font-mono font-bold uppercase tracking-widest text-slate-400">
+                  Simple
+                </span>
               </button>
             )}
           </>
