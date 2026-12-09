@@ -94,11 +94,14 @@ export const HomeCafeHeader: React.FC<HomeCafeHeaderProps> = ({
                 type="button"
                 onClick={onToggleSimplicityMode}
                 aria-pressed={true}
-                aria-label="Switch back to Standard Telemetry Mode"
-                title="Switch back to Standard Telemetry Mode"
-                className="cursor-pointer rounded-lg transition-all active:scale-95 focus:outline-none"
+                aria-label="Switch back to Advanced View"
+                title="Switch back to Advanced View (Standard Telemetry)"
+                className="px-2 py-1 rounded-xl bg-slate-900/50 hover:bg-slate-800/80 border border-slate-800 hover:border-slate-600 opacity-60 hover:opacity-100 grayscale hover:grayscale-0 transition-all cursor-pointer active:scale-95 flex items-center space-x-1.5 focus:outline-none"
               >
                 <DigitalClock paletteId={clockPaletteId} compact miniMuted />
+                <span className="text-[9.5px] font-mono font-bold uppercase tracking-widest text-slate-400">
+                  Advanced View
+                </span>
               </button>
             )}
           </>

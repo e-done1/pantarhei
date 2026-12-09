@@ -102,7 +102,7 @@ export const DigitalClock: React.FC<DigitalClockProps> = ({
 
   if (compact && miniMuted) {
     return (
-      <div className="flex items-center justify-center px-1.5 py-0.5 rounded-lg bg-slate-900/60 border border-slate-800/90 opacity-60 hover:opacity-90 grayscale transition-opacity select-none">
+      <div className="flex items-center justify-center select-none">
         <div className="font-mono text-[11px] font-semibold tracking-wider text-slate-400 flex items-baseline leading-none">
           <span>{hours}</span>
           <span className="mx-0.5 text-slate-500">:</span>
