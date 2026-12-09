@@ -526,3 +526,88 @@ test("DecaidClient: connectLiveMachine hydrates state read-only and selectProfil
     globalThis.fetch = originalFetch;
   }
 });
+
+test("DecaidClient: ensureGatewayModeTracking switches full->tracking and leaves tracking/disabled untouched", async () => {
+  const client = new DecaidClient();
+  const originalFetch = globalThis.fetch;
+  let currentMode = "full";
+  const posts: Array<{ url: string; body?: string }> = [];
+
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method || "GET";
+      if (url.endsWith("/api/v1/settings") && method === "GET") {
+        return { ok: true, status: 200, json: async () => ({ gatewayMode: currentMode }) } as any;
+      }
+      if (url.endsWith("/api/v1/settings") && method === "POST") {
+        posts.push({ url, body: typeof init?.body === "string" ? init.body : undefined });
+        return { ok: true, status: 200, json: async () => ({}) } as any;
+      }
+      return { ok: true, status: 200, json: async () => ({}) } as any;
+    }) as typeof fetch;
+
+    (client as any).isLiveMachineConnected = true;
+    (client as any).baseUrl = "http://localhost:8080";
+
+    // 1. "full" -> switches to "tracking"
+    currentMode = "full";
+    assert.equal(await client.ensureGatewayModeTracking(), true);
+    assert.equal(posts.length, 1);
+    assert.deepEqual(JSON.parse(posts[0].body!), { gatewayMode: "tracking" });
+
+    // 2. "tracking" and "disabled" -> zero POST writes
+    posts.length = 0;
+    currentMode = "tracking";
+    assert.equal(await client.ensureGatewayModeTracking(), true);
+    currentMode = "disabled";
+    assert.equal(await client.ensureGatewayModeTracking(), true);
+    assert.equal(posts.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("DecaidClient: resolveCompletedShotId rejects stale historical shots and accepts in-window shots", async () => {
+  const client = new DecaidClient();
+  const originalFetch = globalThis.fetch;
+  const nowMs = Date.now();
+  let mockLatestShot: any = {
+    id: "de1app-old",
+    timestamp: new Date(nowMs - 6 * 3600 * 1000).toISOString(),
+  };
+
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/shots/latest")) {
+        return { ok: true, status: 200, json: async () => mockLatestShot } as any;
+      }
+      return { ok: true, status: 200, json: async () => ({}) } as any;
+    }) as typeof fetch;
+
+    (client as any).isLiveMachineConnected = true;
+    (client as any).baseUrl = "http://localhost:8080";
+
+    // 1. Reject stale older shot
+    client.clearLatestShotId();
+    assert.equal(await client.resolveCompletedShotId(nowMs, 60, 15), null);
+    assert.equal(client.getLatestShotId(), null);
+
+    // 2. Accept newly persisted shot matching shotStartTimeMs window
+    mockLatestShot = {
+      id: "new-live-shot-uuid",
+      timestamp: new Date(nowMs + 5000).toISOString(),
+    };
+    assert.equal(await client.resolveCompletedShotId(nowMs, 60, 15), "new-live-shot-uuid");
+    assert.equal(client.getLatestShotId(), "new-live-shot-uuid");
+
+    // 3. clearLatestShotId resets tracked ID and returns immediately once set via shotState
+    client.clearLatestShotId();
+    assert.equal(client.getLatestShotId(), null);
+    (client as any).latestShotId = "ws-shot-uuid";
+    assert.equal(await client.resolveCompletedShotId(nowMs, 60, 15), "ws-shot-uuid");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

@@ -141,6 +141,7 @@ export function App() {
   });
   const telemetryHistoryRef = useRef<TelemetryPoint[]>([]);
   const [shotStartTime, setShotStartTime] = useState<number>(0);
+  const shotStartTimeRef = useRef<number>(0);
   const [showSummaryModal, setShowSummaryModal] = useState(false);
 
   const [lastShotBean, setLastShotBean] = useState<PantaBean | undefined>(() => {
@@ -616,6 +617,7 @@ export function App() {
   useEffect(() => {
     if (machineStatus !== "connected" || bootSyncedRef.current) return;
     bootSyncedRef.current = true;
+    void decaid.ensureGatewayModeTracking();
     void (async () => {
       const wf = await decaid.fetchWorkflow();
       if (!wf) return;
@@ -852,7 +854,10 @@ export function App() {
       // Shot just started (via software Go button OR physical Group Head Controller on DE1!)
       telemetryHistoryRef.current = [];
       setTelemetryHistory([]);
-      setShotStartTime(Date.now());
+      decaid.clearLatestShotId();
+      const startedAt = Date.now();
+      shotStartTimeRef.current = startedAt;
+      setShotStartTime(startedAt);
       setUlNotice(null);
       if (activeTab !== "coffee") {
         setActiveTab("coffee");
@@ -872,15 +877,10 @@ export function App() {
 
         if (points.length === 0) return;
 
-        // Resolve canonical Decaid shotId if connected to live gateway
-        let resolvedShotId: string | undefined;
-        if (isLive) {
-          resolvedShotId = decaid.getLatestShotId() || undefined;
-          if (!resolvedShotId) {
-            const latest = await decaid.fetchLatestShot().catch(() => null);
-            if (latest?.id) resolvedShotId = String(latest.id);
-          }
-        }
+        // Resolve canonical Decaid shotId if connected to live gateway (strictly within this shot window)
+        const resolvedShotId = isLive
+          ? (await decaid.resolveCompletedShotId(shotStartTimeRef.current)) || undefined
+          : undefined;
 
         const finalPt = points[points.length - 1];
         const peakP = points.reduce((max, p) => Math.max(max, p.pressure), 0);
@@ -918,9 +918,10 @@ export function App() {
           return updatedShots;
         });
 
-        // Persist ShotAnnotations to Decaid (which triggers DYE2 via events.shots)
-        decaid.saveShot(newRecord).catch((e) => console.warn("[PantaRhei] Error updating shot in Decaid:", e));
-        syncShotToDYE(decaid.getBaseUrl(), newRecord).catch(() => {});
+        // Persist ShotAnnotations to Decaid ONLY when Decaid returned a matching live shot ID
+        if (isLive && resolvedShotId) {
+          decaid.saveShot(newRecord).catch((e) => console.warn("[PantaRhei] Error updating shot in Decaid:", e));
+        }
 
         const visCfg = loadVisualizerSettings();
         if (visCfg.autoUpload && visCfg.userToken) {

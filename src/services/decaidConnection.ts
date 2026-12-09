@@ -1234,6 +1234,34 @@ export class DecaidClient {
   }
 
   /**
+   * Ensures Decaid is in `"tracking"` gateway mode when currently `"full"`,
+   * so Decaid's ShotSequencer performs pre-pour auto-tare, Stop-At-Weight,
+   * and shot recording (matching Streamline & WorkFlow skins).
+   */
+  public async ensureGatewayModeTracking(): Promise<boolean> {
+    if (!this.isLiveMachineConnected) return false;
+    try {
+      const res = await fetch(`${this.baseUrl}/api/v1/settings`, {
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) return false;
+      const settings = await res.json();
+      if (settings?.gatewayMode === "full") {
+        const postRes = await fetch(`${this.baseUrl}/api/v1/settings`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ gatewayMode: "tracking" }),
+          signal: AbortSignal.timeout(4000),
+        });
+        return postRes.ok;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Reads the gateway's active workflow (profile, context, steam/water/rinse settings)
    * without mutating machine state.
    */
@@ -1867,6 +1895,49 @@ export class DecaidClient {
     locations.push(`de1app: profiles2/${safeSlug}.tcl`);
 
     return { ok: true, locations };
+  }
+
+  public clearLatestShotId(): void {
+    this.latestShotId = null;
+  }
+
+  /**
+   * Resolves the canonical Decaid shot ID created for the just-completed shot.
+   * Waits briefly for Decaid's ShotSequencer to finish stopping/persisting and
+   * rejects any older historical shot outside the current extraction window.
+   */
+  public async resolveCompletedShotId(
+    shotStartTimeMs: number,
+    maxWaitMs = 6000,
+    pollIntervalMs = 1000
+  ): Promise<string | null> {
+    if (!this.isLiveMachineConnected) return null;
+    if (this.latestShotId) return this.latestShotId;
+
+    const deadlineStart = Date.now();
+    while (true) {
+      if (this.latestShotId) return this.latestShotId;
+      try {
+        const res = await fetch(`${this.baseUrl}/api/v1/shots/latest`, {
+          signal: AbortSignal.timeout(4000),
+        });
+        if (res.ok) {
+          const shot = await res.json();
+          if (shot?.id && shot?.timestamp) {
+            const shotTs = Date.parse(String(shot.timestamp));
+            if (Number.isFinite(shotTs) && shotTs >= shotStartTimeMs - 15000) {
+              this.latestShotId = String(shot.id);
+              return this.latestShotId;
+            }
+          }
+        }
+      } catch {}
+
+      const elapsed = Date.now() - deadlineStart;
+      if (elapsed >= maxWaitMs) return null;
+      const delay = Math.min(pollIntervalMs, Math.max(0, maxWaitMs - elapsed));
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
   }
 
   public async fetchLatestShot(): Promise<any | null> {
