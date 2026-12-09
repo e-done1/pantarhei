@@ -368,8 +368,8 @@ export function App() {
   // Drawers & Main Pane Embedded Views
   type MainPaneView = "graph" | "beans" | "profiles" | "equipment" | "history";
   const [mainPaneView, setMainPaneView] = useState<MainPaneView>("graph");
-  const [isLeftPaneCollapsed, setIsLeftPaneCollapsed] = useState(false);
   const [isSimplicityMode, setIsSimplicityMode] = useState<boolean>(() => loadSimplicityMode());
+  const [isLeftPaneCollapsed, setIsLeftPaneCollapsed] = useState<boolean>(() => loadSimplicityMode());
   const [simplicityPresets, setSimplicityPresets] = useState<SimplicityPresetSlots>(() =>
     loadSimplicityPresets()
   );
@@ -412,6 +412,9 @@ export function App() {
       saveSimplicityMode(next);
       if (next) {
         setMainPaneView("graph");
+        setIsLeftPaneCollapsed(true);
+      } else {
+        setIsLeftPaneCollapsed(false);
       }
       return next;
     });
