@@ -11,19 +11,24 @@ import {
   type TelemetryListener,
   type TelemetryPoint,
   type MachineSnapshot,
+  type MachineSnapshotState,
   type ScaleSnapshot,
 } from "./telemetrySimulator.ts";
+import {
+  deriveMachineActivity,
+  parseShotLifecycle,
+  type ShotLifecycle,
+} from "./machineActivity.ts";
+import {
+  buildDecaidShotPatch,
+  buildDYE2WorkflowContext,
+} from "./dyeBridge.ts";
 import type { ProfileItem } from "../types/profile.ts";
 import {
   serializeToDecaidV2,
-  serializeToDecaidTcl,
   sanitizeProfileForRea,
 } from "../types/profile.ts";
 import type { ShotRecord } from "../types/shot.ts";
-import {
-  serializeShotToTcl,
-  serializeShotToDecaidJson,
-} from "../types/shot.ts";
 import type { SteamTabConfig } from "../types/cockpitTabs.ts";
 import {
   inferReleaseChannel,
@@ -45,7 +50,16 @@ export class DecaidClient {
   private wsMachine: WebSocket | null = null;
   private wsScale: WebSocket | null = null;
   private wsShotSettings: WebSocket | null = null;
-  private lastShotSettingsSnapshot: any = null;
+  private wsWaterLevels: WebSocket | null = null;
+  private wsShotState: WebSocket | null = null;
+  private wsDevices: WebSocket | null = null;
+  private lastWaterLevels: { currentLevel: number; refillLevel: number } | null = null;
+  private shotLifecycle: ShotLifecycle | null = null;
+  private latestShotId: string | null = null;
+  private lastLiveResistance = 0;
+  private gatewayLocalIp = "";
+  private machineSnapshotStaleTimer: ReturnType<typeof setTimeout> | null = null;
+  private wsReconnectTimers: Map<string, ReturnType<typeof setTimeout>> = new Map();
   private telemetryListeners: Set<TelemetryListener> = new Set();
   private deviceListeners: Set<DeviceEventListener> = new Set();
   private host: string;
@@ -236,9 +250,52 @@ export class DecaidClient {
           });
           if (infoRes.ok) {
             const info = await infoRes.json();
-            if (info.serialNumber) this.machineInfo.serialNumber = info.serialNumber;
-            if (info.model) this.machineInfo.model = info.model;
-            if (info.version) this.machineInfo.firmwareVersion = info.version;
+            if (info.serialNumber) this.machineInfo.serialNumber = String(info.serialNumber);
+            if (info.model) this.machineInfo.model = String(info.model);
+            if (info.version) this.machineInfo.firmwareVersion = String(info.version);
+            if (typeof info.GHC === "boolean") {
+              this.machineInfo.ghcInstalled = info.GHC;
+              this.ulSafetyRestricted = info.GHC;
+            }
+            if (info.extra && typeof info.extra === "object") {
+              if (typeof info.extra.refillKit === "boolean") {
+                this.machineInfo.hasRefillKit = info.extra.refillKit;
+                this.lastMachineSnapshot.hasRefillKit = info.extra.refillKit;
+              }
+              if (typeof info.extra.voltage === "number") {
+                this.machineInfo.voltage = info.extra.voltage;
+              }
+            }
+          }
+        } catch {}
+
+        // 2b. Fetch Decaid gateway metadata (/api/v1/info) for LAN IP & software version
+        try {
+          const gwRes = await fetch(`${this.baseUrl}/api/v1/info`, {
+            signal: AbortSignal.timeout(2000),
+          });
+          if (gwRes.ok) {
+            const gwInfo = await gwRes.json();
+            if (gwInfo.localIp) this.gatewayLocalIp = String(gwInfo.localIp);
+            if (gwInfo.version) this.machineInfo.softwareVersion = String(gwInfo.version);
+          }
+        } catch {}
+
+        // 2c. Seed water levels from GET /api/v1/machine/waterLevels (mm)
+        try {
+          const wlRes = await fetch(`${this.baseUrl}/api/v1/machine/waterLevels`, {
+            signal: AbortSignal.timeout(4000),
+          });
+          if (wlRes.ok) {
+            const wl = await wlRes.json();
+            if (typeof wl.currentLevel === "number") {
+              const refill = typeof wl.refillLevel === "number" ? wl.refillLevel : 0;
+              this.lastWaterLevels = { currentLevel: wl.currentLevel, refillLevel: refill };
+              this.machineInfo.waterLevelMm = wl.currentLevel;
+              this.machineInfo.waterRefillLevelMm = refill;
+              this.lastMachineSnapshot.waterLevelMm = wl.currentLevel;
+              this.lastMachineSnapshot.waterRefillLevelMm = refill;
+            }
           }
         } catch {}
 
@@ -246,6 +303,9 @@ export class DecaidClient {
         this.setupMachineWebSocket();
         this.setupScaleWebSocket();
         this.setupShotSettingsWebSocket();
+        this.setupWaterLevelsWebSocket();
+        this.setupShotStateWebSocket();
+        this.setupDevicesWebSocket();
         await this.syncScaleInfo();
         this.notifyDeviceListeners();
         return true;
@@ -261,29 +321,56 @@ export class DecaidClient {
     return false;
   }
 
+  private clearWsTimers(): void {
+    if (this.machineSnapshotStaleTimer) {
+      clearTimeout(this.machineSnapshotStaleTimer);
+      this.machineSnapshotStaleTimer = null;
+    }
+    this.wsReconnectTimers.forEach((timer) => clearTimeout(timer));
+    this.wsReconnectTimers.clear();
+  }
+
+  private scheduleWsReconnect(channel: string, connectFn: () => void, delayMs = 3000): void {
+    if (typeof window === "undefined") return;
+    if (!this.isLiveMachineConnected) return;
+    const existing = this.wsReconnectTimers.get(channel);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      this.wsReconnectTimers.delete(channel);
+      if (this.isLiveMachineConnected) {
+        connectFn();
+      }
+    }, delayMs);
+    this.wsReconnectTimers.set(channel, timer);
+  }
+
   public disconnectLiveMachine(): void {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    if (this.wsMachine) {
-      try {
-        this.wsMachine.close();
-      } catch {}
-      this.wsMachine = null;
+    this.clearWsTimers();
+    const sockets = [
+      this.wsMachine,
+      this.wsScale,
+      this.wsShotSettings,
+      this.wsWaterLevels,
+      this.wsShotState,
+      this.wsDevices,
+    ];
+    for (const sock of sockets) {
+      if (sock) {
+        try {
+          sock.close();
+        } catch {}
+      }
     }
-    if (this.wsScale) {
-      try {
-        this.wsScale.close();
-      } catch {}
-      this.wsScale = null;
-    }
-    if (this.wsShotSettings) {
-      try {
-        this.wsShotSettings.close();
-      } catch {}
-      this.wsShotSettings = null;
-    }
+    this.wsMachine = null;
+    this.wsScale = null;
+    this.wsShotSettings = null;
+    this.wsWaterLevels = null;
+    this.wsShotState = null;
+    this.wsDevices = null;
     this.isLiveMachineConnected = false;
     this.machineStatus = "disconnected";
     this.notifyDeviceListeners();
@@ -376,6 +463,22 @@ export class DecaidClient {
     }
   }
 
+  private armMachineSnapshotWatchdog(): void {
+    if (this.machineSnapshotStaleTimer) {
+      clearTimeout(this.machineSnapshotStaleTimer);
+    }
+    this.machineSnapshotStaleTimer = setTimeout(() => {
+      this.machineSnapshotStaleTimer = null;
+      if (this.isLiveMachineConnected) {
+        this.isLiveMachineConnected = false;
+        this.machineStatus = "disconnected";
+        this.machineInfo.state = "disconnected";
+        this.notifyDeviceListeners();
+        this.scheduleAutoReconnect();
+      }
+    }, 3000);
+  }
+
   private setupMachineWebSocket(): void {
     if (typeof window === "undefined") return;
     try {
@@ -387,13 +490,12 @@ export class DecaidClient {
       this.wsMachine = new WebSocket(wsUrl);
 
       this.wsMachine.onopen = () => {
-        this.isLiveMachineConnected = true;
-        this.machineStatus = "connected";
-        this.notifyDeviceListeners();
+        this.armMachineSnapshotWatchdog();
       };
 
       this.wsMachine.onmessage = (event) => {
         try {
+          this.armMachineSnapshotWatchdog();
           const snapshot = JSON.parse(event.data);
           // Handle snapshot.state as object ({ state: "...", substate: "..." }) or string
           const stateValue = typeof snapshot.state === "object" && snapshot.state !== null
@@ -401,10 +503,15 @@ export class DecaidClient {
             : snapshot.state;
           const substateValue = typeof snapshot.state === "object" && snapshot.state !== null
             ? String(snapshot.state.substate || "")
-            : "";
-          const rawState = String(stateValue || "idle").toLowerCase();
+            : String(snapshot.substate || "");
+          const rawStateStr = String(stateValue || "idle");
+          const rawStateLower = rawStateStr.toLowerCase();
 
-          if (rawState === "disconnected" || snapshot.connected === false) {
+          if (rawStateLower === "disconnected" || snapshot.connected === false) {
+            if (this.machineSnapshotStaleTimer) {
+              clearTimeout(this.machineSnapshotStaleTimer);
+              this.machineSnapshotStaleTimer = null;
+            }
             this.isLiveMachineConnected = false;
             this.machineStatus = "disconnected";
             this.machineInfo.state = "disconnected";
@@ -413,36 +520,90 @@ export class DecaidClient {
             return;
           }
 
-          // Normalize Decaid machine states
-          let normalizedState: "idle" | "espresso" | "steam" | "water" | "rinse" | "heating" | "sleeping" = "idle";
-          if (
-            rawState === "espresso" ||
-            rawState === "pouring" ||
-            rawState === "preinfusion" ||
-            rawState === "soak" ||
-            rawState === "extracting"
-          ) {
-            normalizedState = "espresso";
-          } else if (rawState === "steam" || rawState === "steaming" || rawState === "steamrinse") {
-            normalizedState = "steam";
-          } else if (rawState === "water" || rawState === "hotwater") {
-            normalizedState = "water";
-          } else if (rawState === "rinse" || rawState === "flush" || rawState === "cleaning" || rawState === "descaling") {
-            normalizedState = "rinse";
-          } else if (rawState === "sleep" || rawState === "sleeping") {
-            normalizedState = "sleeping";
-          } else if (rawState === "heating" || rawState === "preheating" || substateValue === "preparingForShot") {
-            normalizedState = "heating";
+          if (!this.isLiveMachineConnected || this.machineStatus !== "connected") {
+            this.isLiveMachineConnected = true;
+            this.machineStatus = "connected";
+            this.notifyDeviceListeners();
           }
 
-          const wasExtracting = this.lastMachineSnapshot.state === "espresso";
-          const isExtracting = normalizedState === "espresso";
+          const activity = deriveMachineActivity(rawStateStr, substateValue);
 
-          // Start or end live shot timing
-          if (!wasExtracting && isExtracting) {
-            this.liveShotStartTimestamp = Date.now();
+          // Faithful mapping across all 20 Decaid MachineState values
+          let normalizedState: MachineSnapshotState = "idle";
+          switch (activity.kind) {
+            case "sleeping":
+              normalizedState = "sleeping";
+              break;
+            case "booting":
+              normalizedState = "booting";
+              break;
+            case "warmingUp":
+              normalizedState = rawStateLower === "preheating" ? "preheating" : "heating";
+              break;
+            case "needsWater":
+              normalizedState = "needsWater";
+              break;
+            case "busy":
+              normalizedState = "busy";
+              break;
+            case "schedIdle":
+              normalizedState = "schedIdle";
+              break;
+            case "skipStep":
+              normalizedState = "skipStep";
+              break;
+            case "calibration":
+              normalizedState = "calibration";
+              break;
+            case "selfTest":
+              normalizedState = "selfTest";
+              break;
+            case "fwUpgrade":
+              normalizedState = "fwUpgrade";
+              break;
+            case "espresso":
+              normalizedState = "espresso";
+              break;
+            case "steam":
+              normalizedState = "steam";
+              break;
+            case "hotWater":
+              normalizedState = "water";
+              break;
+            case "flush":
+              normalizedState = "rinse";
+              break;
+            case "steamRinse":
+              normalizedState = "steamRinse";
+              break;
+            case "cleaning":
+              normalizedState = "cleaning";
+              break;
+            case "descaling":
+              normalizedState = "descaling";
+              break;
+            case "error":
+              normalizedState = "error";
+              break;
+            case "heaterOff":
+            case "idle":
+            default:
+              normalizedState = "idle";
+              break;
+          }
+
+          const isExtracting = normalizedState === "espresso";
+          const isBrewingPhase = activity.kind === "espresso" && activity.phase !== "heating";
+
+          // Start shot timing strictly on preinfusion/pouring (exclude preparingForShot boiler preheat)
+          if (isBrewingPhase) {
+            if (this.liveShotStartTimestamp === 0) {
+              this.liveShotStartTimestamp = Date.now();
+              this.lastLiveResistance = 0;
+            }
           } else if (!isExtracting) {
             this.liveShotStartTimestamp = 0;
+            this.lastLiveResistance = 0;
           }
 
           const pressure = typeof snapshot.pressure === "number" ? snapshot.pressure : 0;
@@ -476,19 +637,19 @@ export class DecaidClient {
               ? snapshot.steamTemperature
               : typeof snapshot.steamTemp === "number"
               ? snapshot.steamTemp
-              : 150.0;
+              : this.machineInfo.steamTemp || 150.0;
           const targetSteamTemp =
             typeof snapshot.targetSteamTemperature === "number"
               ? snapshot.targetSteamTemperature
               : typeof snapshot.targetSteamTemp === "number"
               ? snapshot.targetSteamTemp
-              : 150.0;
-          const waterLevel =
+              : this.lastMachineSnapshot.targetSteamTemp;
+          const waterLevelMl =
             typeof snapshot.waterLevel === "number"
               ? snapshot.waterLevel
               : typeof snapshot.waterLevelMl === "number"
               ? snapshot.waterLevelMl
-              : 1250;
+              : this.lastMachineSnapshot.waterLevelMl;
           const profileFrame =
             typeof snapshot.profileFrame === "number"
               ? snapshot.profileFrame
@@ -497,19 +658,31 @@ export class DecaidClient {
               : 0;
 
           this.machineInfo.state = normalizedState;
+          this.machineInfo.substate = substateValue;
           this.machineInfo.headTemp = headTemp;
           this.machineInfo.targetHeadTemp = targetHeadTemp;
           this.machineInfo.steamTemp = steamTemp;
-          this.machineInfo.waterLevelMl = waterLevel;
-          this.machineInfo.isWarmedUp = Math.abs(headTemp - targetHeadTemp) < 0.6;
+          this.machineInfo.targetSteamTemp = targetSteamTemp;
+          this.machineInfo.waterLevelMm = this.lastWaterLevels?.currentLevel ?? this.machineInfo.waterLevelMm;
+          this.machineInfo.waterRefillLevelMm = this.lastWaterLevels?.refillLevel ?? this.machineInfo.waterRefillLevelMm;
+          this.machineInfo.waterLevelMl = waterLevelMl;
+          this.machineInfo.isWarmedUp =
+            activity.kind === "idle" &&
+            (targetHeadTemp < 50 || Math.abs(headTemp - targetHeadTemp) < 0.8);
 
           this.lastMachineSnapshot = {
             state: normalizedState,
+            rawState: rawStateStr,
+            rawSubstate: substateValue,
+            activity,
             groupTemperature: headTemp,
             targetGroupTemp: targetHeadTemp,
             steamTemperature: steamTemp,
             targetSteamTemp: targetSteamTemp,
-            waterLevelMl: waterLevel,
+            waterLevelMl,
+            waterLevelMm: this.lastWaterLevels?.currentLevel ?? this.lastMachineSnapshot.waterLevelMm,
+            waterRefillLevelMm: this.lastWaterLevels?.refillLevel ?? this.lastMachineSnapshot.waterRefillLevelMm,
+            hasRefillKit: this.machineInfo.hasRefillKit,
             pressure,
             flow,
             profileFrame,
@@ -520,27 +693,26 @@ export class DecaidClient {
               ? (Date.now() - this.liveShotStartTimestamp) / 1000
               : 0;
 
-          // Compute resistance & channeling metrics
+          // Compute live puck resistance & dR/dt without touching simulator history
           const resistance = flow > 0.05 ? pressure / (flow * flow) : 0;
-          const prevRes = simulator.getTelemetryHistory().slice(-1)[0]?.puckResistance ?? resistance;
-          const dRdt = elapsed > 0 ? (resistance - prevRes) / 0.1 : 0;
+          const dRdt = elapsed > 0 ? (resistance - this.lastLiveResistance) / 0.1 : 0;
+          this.lastLiveResistance = resistance;
 
           let phase: "idle" | "preinfusion" | "soak" | "extraction" | "done" = "idle";
           let stepName = "";
           if (isExtracting) {
-            const subLow = substateValue.toLowerCase();
-            if (subLow.includes("preinfusion") || subLow.includes("pre-infusion")) {
+            if (activity.kind === "espresso" && activity.phase === "heating") {
+              phase = "idle";
+              stepName = "Preheating Shot";
+            } else if (activity.kind === "espresso" && activity.phase === "preinfusion") {
               phase = "preinfusion";
               stepName = "Pre-infusion";
-            } else if (subLow.includes("soak") || subLow.includes("cleansoaking")) {
-              phase = "soak";
-              stepName = "Soak";
-            } else if (subLow.includes("done") || subLow.includes("pouringdone")) {
+            } else if (activity.kind === "espresso" && activity.phase === "done") {
               phase = "done";
               stepName = "Done";
-            } else if (subLow.includes("pouring") || subLow.includes("extraction")) {
-              phase = "extraction";
-              stepName = "Extraction";
+            } else if (substateValue.toLowerCase().includes("soak")) {
+              phase = "soak";
+              stepName = "Soak";
             } else {
               if (elapsed < 6 || (this.lastScaleSnapshot.weightFlow < 0.2 && elapsed < 12)) {
                 phase = "preinfusion";
@@ -550,9 +722,15 @@ export class DecaidClient {
                 stepName = "Extraction";
               }
             }
-          } else if (normalizedState === "heating") {
+          } else if (activity.kind === "warmingUp" || activity.kind === "booting") {
             phase = "idle";
             stepName = "Warming Up";
+          } else if (activity.kind === "sleeping") {
+            phase = "idle";
+            stepName = "Sleeping";
+          } else if (activity.kind === "heaterOff") {
+            phase = "idle";
+            stepName = "Heater Off (No AC)";
           }
 
           const point: TelemetryPoint = {
@@ -586,6 +764,10 @@ export class DecaidClient {
       };
 
       this.wsMachine.onclose = () => {
+        if (this.machineSnapshotStaleTimer) {
+          clearTimeout(this.machineSnapshotStaleTimer);
+          this.machineSnapshotStaleTimer = null;
+        }
         this.wsMachine = null;
         if (this.isLiveMachineConnected) {
           this.isLiveMachineConnected = false;
@@ -596,6 +778,11 @@ export class DecaidClient {
       };
 
       this.wsMachine.onerror = () => {
+        if (this.wsMachine) {
+          try {
+            this.wsMachine.close();
+          } catch {}
+        }
         this.wsMachine = null;
       };
     } catch {
@@ -667,6 +854,7 @@ export class DecaidClient {
 
       this.wsScale.onclose = () => {
         this.wsScale = null;
+        this.scheduleWsReconnect("scale", () => this.setupScaleWebSocket());
       };
       this.wsScale.onerror = () => {
         this.wsScale = null;
@@ -690,25 +878,152 @@ export class DecaidClient {
         try {
           const snapshot = JSON.parse(event.data);
           if (snapshot && typeof snapshot === "object") {
-            this.lastShotSettingsSnapshot = snapshot;
             if (typeof snapshot.targetSteamTemp === "number") {
-              this.machineInfo.steamTemp = snapshot.targetSteamTemp;
+              // Store targetSteamTemp separately — never overwrite measured live steamTemp!
+              this.machineInfo.targetSteamTemp = snapshot.targetSteamTemp;
+              this.lastMachineSnapshot.targetSteamTemp = snapshot.targetSteamTemp;
             }
             if (typeof snapshot.groupTemp === "number") {
               this.machineInfo.targetHeadTemp = snapshot.groupTemp;
+              this.lastMachineSnapshot.targetGroupTemp = snapshot.groupTemp;
             }
+            this.notifyDeviceListeners();
           }
         } catch {}
       };
 
       this.wsShotSettings.onclose = () => {
         this.wsShotSettings = null;
+        this.scheduleWsReconnect("shotSettings", () => this.setupShotSettingsWebSocket());
       };
       this.wsShotSettings.onerror = () => {
         this.wsShotSettings = null;
       };
     } catch {
       this.wsShotSettings = null;
+    }
+  }
+
+  private setupWaterLevelsWebSocket(): void {
+    if (typeof window === "undefined") return;
+    try {
+      if (this.wsWaterLevels) {
+        this.wsWaterLevels.close();
+      }
+      const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const wsUrl = `${wsProtocol}//${this.host}:${this.port}/ws/v1/machine/waterLevels`;
+      this.wsWaterLevels = new WebSocket(wsUrl);
+
+      this.wsWaterLevels.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data && typeof data.currentLevel === "number") {
+            const refill = typeof data.refillLevel === "number" ? data.refillLevel : 0;
+            this.lastWaterLevels = { currentLevel: data.currentLevel, refillLevel: refill };
+            this.machineInfo.waterLevelMm = data.currentLevel;
+            this.machineInfo.waterRefillLevelMm = refill;
+            this.lastMachineSnapshot.waterLevelMm = data.currentLevel;
+            this.lastMachineSnapshot.waterRefillLevelMm = refill;
+            this.notifyDeviceListeners();
+          }
+        } catch {}
+      };
+
+      this.wsWaterLevels.onclose = () => {
+        this.wsWaterLevels = null;
+        this.scheduleWsReconnect("waterLevels", () => this.setupWaterLevelsWebSocket());
+      };
+      this.wsWaterLevels.onerror = () => {
+        this.wsWaterLevels = null;
+      };
+    } catch {
+      this.wsWaterLevels = null;
+    }
+  }
+
+  private setupShotStateWebSocket(): void {
+    if (typeof window === "undefined") return;
+    try {
+      if (this.wsShotState) {
+        this.wsShotState.close();
+      }
+      const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const wsUrl = `${wsProtocol}//${this.host}:${this.port}/ws/v1/machine/shotState`;
+      this.wsShotState = new WebSocket(wsUrl);
+
+      this.wsShotState.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          const lifecycle = parseShotLifecycle(data);
+          if (!lifecycle) return;
+          this.shotLifecycle = lifecycle;
+          if (lifecycle.shotId) {
+            this.latestShotId = lifecycle.shotId;
+          }
+          if (lifecycle.scaleConnected === false || lifecycle.scaleLost === true) {
+            this.scaleStatus = "disconnected";
+          }
+          this.notifyDeviceListeners();
+        } catch {}
+      };
+
+      // Optional endpoint on older Decaid versions: do not reconnect on close
+      this.wsShotState.onclose = () => {
+        this.wsShotState = null;
+      };
+      this.wsShotState.onerror = () => {
+        this.wsShotState = null;
+      };
+    } catch {
+      this.wsShotState = null;
+    }
+  }
+
+  private setupDevicesWebSocket(): void {
+    if (typeof window === "undefined") return;
+    try {
+      if (this.wsDevices) {
+        this.wsDevices.close();
+      }
+      const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const wsUrl = `${wsProtocol}//${this.host}:${this.port}/ws/v1/devices`;
+      this.wsDevices = new WebSocket(wsUrl);
+
+      this.wsDevices.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data && Array.isArray(data.devices)) {
+            const connectedScale = data.devices.find(
+              (d: any) => d.type === "scale" && d.state === "connected"
+            );
+            if (connectedScale) {
+              this.scaleStatus = "connected";
+              this.pairedScale = {
+                id: connectedScale.id,
+                name: connectedScale.name || "Bluetooth Scale",
+                model: "decent",
+                address: connectedScale.id,
+                batteryPercentage: this.pairedScale?.batteryPercentage ?? 100,
+                weightGrams: this.lastScaleSnapshot.weight,
+                isConnected: true,
+              };
+            } else if (this.scaleStatus === "connected") {
+              this.pairedScale = null;
+              this.scaleStatus = "disconnected";
+            }
+            this.notifyDeviceListeners();
+          }
+        } catch {}
+      };
+
+      this.wsDevices.onclose = () => {
+        this.wsDevices = null;
+      };
+      this.wsDevices.onerror = () => {
+        this.wsDevices = null;
+      };
+    } catch {
+      this.wsDevices = null;
     }
   }
 
@@ -765,7 +1080,7 @@ export class DecaidClient {
               .map((d: any) => ({
                 id: d.id,
                 name: d.name || "Bluetooth Scale",
-                model: "scale",
+                model: "other" as const,
                 address: d.id,
                 rssi: d.rssi ?? -60,
               }));
@@ -784,20 +1099,26 @@ export class DecaidClient {
     this.scaleStatus = "connecting";
     this.notifyDeviceListeners();
 
-    let success = false;
-    try {
-      if (this.isLiveMachineConnected) {
-        // PUT /api/v1/devices/connect with {"deviceId": scale.id}
-        const res = await fetch(`${this.baseUrl}/api/v1/devices/connect?deviceId=${encodeURIComponent(scale.id)}`, {
+    if (this.isLiveMachineConnected) {
+      try {
+        // PUT /api/v1/devices/connect with JSON body {"deviceId": scale.id} (handles BLE MAC colons safely)
+        const res = await fetch(`${this.baseUrl}/api/v1/devices/connect`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ deviceId: scale.id }),
           signal: AbortSignal.timeout(5000),
         });
-        success = res.ok;
+        if (!res.ok) {
+          this.scaleStatus = "disconnected";
+          this.notifyDeviceListeners();
+          return false;
+        }
+      } catch (e) {
+        console.warn("Failed to connect scale via Decaid devices API:", e);
+        this.scaleStatus = "disconnected";
+        this.notifyDeviceListeners();
+        return false;
       }
-    } catch (e) {
-      console.warn("Failed to connect scale via Decaid devices API:", e);
     }
 
     this.pairedScale = {
@@ -819,14 +1140,14 @@ export class DecaidClient {
     }
 
     this.notifyDeviceListeners();
-    return success || true;
+    return true;
   }
 
   public async disconnectScale(): Promise<void> {
     const scaleId = this.pairedScale?.id;
     try {
       if (this.isLiveMachineConnected && scaleId) {
-        await fetch(`${this.baseUrl}/api/v1/devices/disconnect?deviceId=${encodeURIComponent(scaleId)}`, {
+        await fetch(`${this.baseUrl}/api/v1/devices/disconnect`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ deviceId: scaleId }),
@@ -848,10 +1169,16 @@ export class DecaidClient {
   }
 
   /**
-   * Sets the machine state to idle when the screensaver activates.
-   * Ensures no active extraction continues and transitions the machine into idle.
+   * Sets the machine state to idle when the local screensaver activates,
+   * UNLESS the machine is already sleeping (sending `idle` would wake a sleeping DE1!).
    */
   public async setScreensaverIdle(): Promise<void> {
+    const isAlreadySleeping =
+      this.lastMachineSnapshot.state === "sleeping" || this.machineInfo.state === "sleeping";
+    if (isAlreadySleeping) {
+      return;
+    }
+
     if (this.isLiveMachineConnected) {
       try {
         await fetch(`${this.baseUrl}/api/v1/machine/state/idle`, {
@@ -866,6 +1193,80 @@ export class DecaidClient {
     }
     this.machineInfo.state = "idle";
     this.notifyDeviceListeners();
+  }
+
+  /**
+   * Sends a partial deep-merge update to PUT /api/v1/workflow.
+   */
+  public async updateWorkflowPartial(patch: Record<string, any>): Promise<boolean> {
+    if (!this.isLiveMachineConnected) {
+      return true;
+    }
+    try {
+      const res = await fetch(`${this.baseUrl}/api/v1/workflow`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+        signal: AbortSignal.timeout(4000),
+      });
+      return res.ok;
+    } catch (e) {
+      console.warn("[DecaidClient] PUT /api/v1/workflow partial failed:", e);
+      return false;
+    }
+  }
+
+  public async updateHotWaterSettings(cfg: {
+    temperature: number;
+    durationSeconds?: number;
+    volumeMl: number;
+    flowRate: number;
+  }): Promise<boolean> {
+    return this.updateWorkflowPartial({
+      hotWaterData: {
+        targetTemperature: Math.round(cfg.temperature),
+        duration: Math.round(cfg.durationSeconds ?? 30),
+        volume: Math.round(cfg.volumeMl),
+        flow: Number(cfg.flowRate),
+      },
+    });
+  }
+
+  public async updateRinseSettings(cfg: {
+    temperature?: number;
+    flushDurationSeconds: number;
+    flowRate?: number;
+  }): Promise<boolean> {
+    return this.updateWorkflowPartial({
+      rinseData: {
+        targetTemperature: Math.round(cfg.temperature ?? 90),
+        duration: Math.round(cfg.flushDurationSeconds),
+        flow: Number(cfg.flowRate ?? 6.0),
+      },
+    });
+  }
+
+  public async setDisplayBrightness(brightness: number): Promise<void> {
+    if (!this.isLiveMachineConnected) return;
+    const clamped = Math.max(0, Math.min(100, Math.round(brightness)));
+    try {
+      await fetch(`${this.baseUrl}/api/v1/display/brightness`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brightness: clamped }),
+        signal: AbortSignal.timeout(3000),
+      });
+    } catch {}
+  }
+
+  public async setWakeLock(enabled: boolean): Promise<void> {
+    if (!this.isLiveMachineConnected) return;
+    try {
+      await fetch(`${this.baseUrl}/api/v1/display/wakelock`, {
+        method: enabled ? "POST" : "DELETE",
+        signal: AbortSignal.timeout(3000),
+      });
+    } catch {}
   }
 
   /**
@@ -933,8 +1334,9 @@ export class DecaidClient {
       success = false;
     }
 
-    // 2. Synchronize active workflow (profile & steam settings) via Decaid PUT /api/v1/workflow
-    // The gateway deep-merges this and uploads the profile to DE1 firmware if changed.
+    // 2. Synchronize active workflow (profile & steam settings) via Decaid PUT /api/v1/workflow.
+    // The gateway deep-merges and uploads profile & steam registers to DE1 firmware natively.
+    // Do NOT send redundant POST /api/v1/machine/shotSettings afterward.
     try {
       const workflowPatch: Record<string, any> = {
         steamSettings: {
@@ -946,7 +1348,7 @@ export class DecaidClient {
       };
       if (options?.profile) {
         const v2Profile = serializeToDecaidV2(options.profile);
-        workflowPatch.profile = sanitizeProfileForRea(v2Profile);
+        workflowPatch.profile = sanitizeProfileForRea(v2Profile, options.profile);
         workflowPatch.name = options.profile.title;
       }
       await fetch(`${this.baseUrl}/api/v1/workflow`, {
@@ -957,27 +1359,6 @@ export class DecaidClient {
       });
     } catch (e) {
       console.warn("[DecaidClient] triggerHeating: PUT /api/v1/workflow failed:", e);
-    }
-
-    // 3. If live shotSettings have been received from the /ws/v1/machine/shotSettings stream,
-    // safely overlay targetSteamTemp and groupTemp without touching water volume or duration registers!
-    // Never send blind synthetic defaults that could trigger a pump flush cycle.
-    if (this.lastShotSettingsSnapshot) {
-      try {
-        const overlayed = {
-          ...this.lastShotSettingsSnapshot,
-          targetSteamTemp,
-          groupTemp: Number(targetGroupTemp.toFixed(1)),
-        };
-        await fetch(`${this.baseUrl}/api/v1/machine/shotSettings`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(overlayed),
-          signal: AbortSignal.timeout(3000),
-        });
-      } catch (e) {
-        // Non-critical overlay write
-      }
     }
 
     this.notifyDeviceListeners();
@@ -1018,8 +1399,15 @@ export class DecaidClient {
       targetYield?: number;
       coffeeName?: string;
       coffeeRoaster?: string;
+      beanBatchId?: string;
+      beanId?: string;
+      grinderId?: string;
       grinderModel?: string;
+      grinderBurrs?: string;
       grinderSetting?: string;
+      basketId?: string;
+      basketName?: string;
+      equipment?: import("../types/equipment.ts").ActiveEquipmentSelection;
       steamConfig?: Partial<SteamTabConfig>;
     }
   ): Promise<boolean> {
@@ -1034,9 +1422,20 @@ export class DecaidClient {
       ? 0
       : Math.round(context?.steamConfig?.temperature ?? 150);
 
+    this.machineInfo.targetHeadTemp = targetGroupTemp;
+    this.machineInfo.targetSteamTemp = targetSteamTemp;
+    this.lastMachineSnapshot.targetGroupTemp = targetGroupTemp;
+    this.lastMachineSnapshot.targetSteamTemp = targetSteamTemp;
+
+    if (this.machineStatus === "simulator" || !this.isLiveMachineConnected) {
+      this.machineInfo.state = "idle";
+      simulator.setTargetTemperatures(targetGroupTemp, targetSteamTemp);
+      this.notifyDeviceListeners();
+    }
+
     // Format profile for Decaid OpenAPI schema
     const v2Profile = serializeToDecaidV2(profile);
-    const sanitizedProfile = sanitizeProfileForRea(v2Profile);
+    const sanitizedProfile = sanitizeProfileForRea(v2Profile, profile);
 
     const targetYield =
       context?.targetYield != null
@@ -1052,6 +1451,22 @@ export class DecaidClient {
         ? Number(profile.target_dose)
         : undefined;
 
+    const workflowContext = buildDYE2WorkflowContext({
+      dose: targetDose,
+      targetYield: isNaN(targetYield) ? 36.0 : targetYield,
+      coffeeName: context?.coffeeName,
+      coffeeRoaster: context?.coffeeRoaster,
+      beanBatchId: context?.beanBatchId,
+      beanId: context?.beanId,
+      grinderId: context?.grinderId,
+      grinderModel: context?.grinderModel,
+      grinderBurrs: context?.grinderBurrs,
+      grinderSetting: context?.grinderSetting,
+      basketId: context?.basketId,
+      basketName: context?.basketName,
+      equipment: context?.equipment,
+    });
+
     const workflowPayload: Record<string, any> = {
       name: profile.title,
       profile: {
@@ -1064,19 +1479,12 @@ export class DecaidClient {
         flow: context?.steamConfig?.flowRate ?? 0.8,
         stopAtTemperature: 0.0,
       },
-      context: {
-        targetYield: isNaN(targetYield) ? 36.0 : targetYield,
-        ...(targetDose && !isNaN(targetDose) ? { targetDoseWeight: targetDose } : {}),
-        ...(context?.coffeeName ? { coffeeName: context.coffeeName } : {}),
-        ...(context?.coffeeRoaster ? { coffeeRoaster: context.coffeeRoaster } : {}),
-        ...(context?.grinderModel ? { grinderModel: context.grinderModel } : {}),
-        ...(context?.grinderSetting ? { grinderSetting: context.grinderSetting } : {}),
-      },
+      context: workflowContext,
     };
 
     let success = false;
 
-    // 1. Send PUT /api/v1/workflow to Decaid Gateway (recommended official endpoint)
+    // 1. Send ONE PUT /api/v1/workflow to Decaid Gateway (do not duplicate via triggerHeating)
     try {
       const res = await fetch(`${this.baseUrl}/api/v1/workflow`, {
         method: "PUT",
@@ -1092,14 +1500,21 @@ export class DecaidClient {
       console.warn("[DecaidClient] PUT /api/v1/workflow failed:", e);
     }
 
-    // 2. Trigger heating to target temperatures
-    await this.triggerHeating({
-      targetGroupTemp,
-      targetSteamTemp,
-      profile,
-      steamConfig: context?.steamConfig,
-    });
+    // 2. Only transition to idle if currently live & sleeping
+    if (
+      this.isLiveMachineConnected &&
+      (this.lastMachineSnapshot.state === "sleeping" || this.machineInfo.state === "sleeping")
+    ) {
+      try {
+        await fetch(`${this.baseUrl}/api/v1/machine/state/idle`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(3000),
+        });
+      } catch {}
+    }
 
+    this.notifyDeviceListeners();
     return success;
   }
 
@@ -1145,17 +1560,38 @@ export class DecaidClient {
     profile?: ProfileItem
   ): Promise<{ ok: boolean; ulRestricted?: boolean; error?: string }> {
     if (this.isLiveMachineConnected) {
-      // Pre-flight check: Prevent extraction if group head is warming up
+      // Pre-flight check using canonical MachineActivity
       if (this.lastMachineSnapshot) {
         const snap = this.lastMachineSnapshot;
+        const activity =
+          snap.activity ?? deriveMachineActivity(snap.rawState ?? snap.state, snap.rawSubstate);
+
+        if (activity.kind === "sleeping") {
+          return { ok: false, error: "Machine is sleeping. Tap screen to wake first." };
+        }
+        if (activity.kind === "heaterOff") {
+          return {
+            ok: false,
+            error: "DE1 heater has no AC power (errorNoAC). Turn on the front power switch.",
+          };
+        }
+        if (activity.kind === "needsWater") {
+          return { ok: false, error: "Water tank needs refilling before extraction." };
+        }
+        if (activity.kind === "error") {
+          return { ok: false, error: `Machine fault: ${activity.fault}` };
+        }
+        if (activity.kind === "fwUpgrade") {
+          return { ok: false, error: "Firmware update in progress." };
+        }
         const isTargetSet = (snap.targetGroupTemp ?? 0) >= 50;
-        const isTempBelowTarget = isTargetSet && (snap.groupTemperature < (snap.targetGroupTemp - 1.0));
-        const isHeating =
-          snap.state === "heating" ||
-          snap.state === "preheating" ||
-          snap.state === "booting" ||
-          isTempBelowTarget;
-        if (isHeating) {
+        const isTempBelowTarget =
+          isTargetSet && snap.groupTemperature < snap.targetGroupTemp - 1.0;
+        if (
+          activity.kind === "warmingUp" ||
+          activity.kind === "booting" ||
+          (activity.kind === "idle" && isTempBelowTarget)
+        ) {
           return {
             ok: false,
             error: `Group head is warming up (${snap.groupTemperature.toFixed(1)}°C / ${snap.targetGroupTemp.toFixed(1)}°C). Extraction is disabled until target temperature is reached.`,
@@ -1165,11 +1601,31 @@ export class DecaidClient {
 
       try {
         // Ensure Decaid's active stop-at-weight is synchronized before extraction starts
+        // Decaid's ShotSequencer handles auto-tare natively (do not double-tare here)
         await this.setTargetYield(targetYield);
 
-        // Official tare method in Decaid OpenAPI spec is PUT /api/v1/scale/tare
-        await fetch(`${this.baseUrl}/api/v1/scale/tare`, { method: "PUT" }).catch(() => {});
         const res = await fetch(`${this.baseUrl}/api/v1/machine/state/espresso`, { method: "PUT" });
+        if (res.status === 400) {
+          const errBody = await res.json().catch(() => null);
+          if (errBody?.type === "block_no_scale") {
+            return {
+              ok: false,
+              error:
+                errBody.details ||
+                "Stop-at-weight requires a connected scale, but no scale is connected.",
+            };
+          }
+          return {
+            ok: false,
+            error: errBody?.details || "Machine rejected espresso state transition (400).",
+          };
+        }
+        if (res.status === 503) {
+          return {
+            ok: false,
+            error: "DE1 machine write queue is busy (503). Please retry in a moment.",
+          };
+        }
         if (res.status === 403 || res.status === 405) {
           // UL Safety Compliance Mode active: Remote trigger disabled
           this.ulSafetyRestricted = true;
@@ -1316,6 +1772,7 @@ export class DecaidClient {
 
   public async saveProfile(profile: ProfileItem): Promise<{ ok: boolean; locations?: string[]; error?: string }> {
     const v2Json = serializeToDecaidV2(profile);
+    const sanitized = sanitizeProfileForRea(v2Json, profile);
     const locations: string[] = [];
 
     // Decaid REST API (/api/v1/profiles)
@@ -1324,7 +1781,7 @@ export class DecaidClient {
         const res = await fetch(`${this.baseUrl}/api/v1/profiles`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ profile: v2Json }),
+          body: JSON.stringify({ profile: sanitized }),
           signal: AbortSignal.timeout(3000),
         });
         if (res.ok) {
@@ -1342,19 +1799,77 @@ export class DecaidClient {
     return { ok: true, locations };
   }
 
+  public async fetchLatestShot(): Promise<any | null> {
+    if (!this.isLiveMachineConnected) return null;
+    try {
+      const res = await fetch(`${this.baseUrl}/api/v1/shots/latest`, {
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) return null;
+      const shot = await res.json();
+      if (shot?.id) this.latestShotId = shot.id;
+      return shot;
+    } catch {
+      return null;
+    }
+  }
+
+  public async fetchShotById(id: string): Promise<any | null> {
+    if (!this.isLiveMachineConnected || !id) return null;
+    try {
+      const res = await fetch(`${this.baseUrl}/api/v1/shots/${encodeURIComponent(id)}`, {
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
+
   /**
-   * Writes newly pulled or edited shots to Decaid's history records
-   * so switching to another skin or de1app preserves extraction telemetry.
+   * Persists shot edits / annotations to Decaid Gateway via PUT /api/v1/shots/{id},
+   * which triggers Decaid events.shots for plugins such as DYE2.
    */
   public async saveShot(shot: ShotRecord): Promise<{ ok: boolean; locations?: string[]; error?: string }> {
     const locations: string[] = [
       `Decaid history: history/${shot.id}.shot`,
       `Decaid history: history/${shot.id}.json`,
     ];
+
+    if (this.isLiveMachineConnected && shot.id) {
+      try {
+        const res = await fetch(`${this.baseUrl}/api/v1/shots/${encodeURIComponent(shot.id)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(buildDecaidShotPatch(shot)),
+          signal: AbortSignal.timeout(4000),
+        });
+        if (res.ok) {
+          locations.unshift(`Decaid REST: PUT /api/v1/shots/${shot.id}`);
+          return { ok: true, locations };
+        }
+        return { ok: false, locations, error: `HTTP ${res.status}` };
+      } catch (e: any) {
+        return { ok: false, locations, error: e?.message || "Failed to save shot to Decaid" };
+      }
+    }
+
     return { ok: true, locations };
   }
 
   public async deleteShot(shotId: string): Promise<{ ok: boolean }> {
+    if (this.isLiveMachineConnected && shotId) {
+      try {
+        const res = await fetch(`${this.baseUrl}/api/v1/shots/${encodeURIComponent(shotId)}`, {
+          method: "DELETE",
+          signal: AbortSignal.timeout(4000),
+        });
+        return { ok: res.ok };
+      } catch {
+        return { ok: false };
+      }
+    }
     return { ok: true };
   }
 
@@ -1362,33 +1877,74 @@ export class DecaidClient {
   public async checkSystemVersions(): Promise<SystemVersionInfo> {
     if (this.isLiveMachineConnected) {
       try {
-        // Query /api/v1/info for Decaid software version and /api/v1/machine/info for DE1 firmware
-        const [infoRes, machRes] = await Promise.allSettled([
+        // Query /api/v1/info, /api/v1/machine/info, /api/v1/update, and /api/v1/machine/firmware
+        const [infoRes, machRes, updateRes, fwRes] = await Promise.allSettled([
           fetch(`${this.baseUrl}/api/v1/info`, { signal: AbortSignal.timeout(3000) }),
           fetch(`${this.baseUrl}/api/v1/machine/info`, { signal: AbortSignal.timeout(3000) }),
+          fetch(`${this.baseUrl}/api/v1/update`, { signal: AbortSignal.timeout(3000) }),
+          fetch(`${this.baseUrl}/api/v1/machine/firmware`, { signal: AbortSignal.timeout(3000) }),
         ]);
 
         let sw = this.systemVersion.softwareVersion;
         let fw = this.machineInfo.firmwareVersion || this.systemVersion.firmwareVersion;
+        let latestSw = sw;
+        let latestFw = fw;
+        let swUp = false;
+        let fwUp = false;
 
         if (infoRes.status === "fulfilled" && infoRes.value.ok) {
           const infoData = await infoRes.value.json().catch(() => ({}));
-          if (infoData.version) sw = String(infoData.version);
+          if (infoData.version) {
+            sw = String(infoData.version);
+            latestSw = sw;
+          }
+          if (infoData.localIp) {
+            this.gatewayLocalIp = String(infoData.localIp);
+          }
         }
 
         if (machRes.status === "fulfilled" && machRes.value.ok) {
           const machData = await machRes.value.json().catch(() => ({}));
-          if (machData.version) fw = String(machData.version);
+          if (machData.version) {
+            fw = String(machData.version);
+            latestFw = fw;
+          }
+        }
+
+        if (updateRes.status === "fulfilled" && updateRes.value.ok) {
+          const updData = await updateRes.value.json().catch(() => ({}));
+          if (updData && updData.updateAvailable) {
+            swUp = true;
+            if (updData.latestVersion || updData.version) {
+              latestSw = String(updData.latestVersion || updData.version);
+            }
+          }
+        }
+
+        if (fwRes.status === "fulfilled" && fwRes.value.ok) {
+          const fwCatalog = await fwRes.value.json().catch(() => ({}));
+          const artifacts = Array.isArray(fwCatalog)
+            ? fwCatalog
+            : Array.isArray(fwCatalog?.artifacts)
+            ? fwCatalog.artifacts
+            : [];
+          const eligible = artifacts.find(
+            (a: any) => a?.eligibility?.status === "eligible" || a?.eligible === true
+          );
+          if (eligible || fwCatalog?.updateAvailable) {
+            fwUp = Boolean(eligible);
+            if (eligible?.version) latestFw = String(eligible.version);
+          }
         }
 
         this.systemVersion = {
           softwareVersion: sw,
           firmwareVersion: fw,
           bleVersion: this.machineInfo.bleVersion || "2.1",
-          latestSoftwareVersion: sw,
-          latestFirmwareVersion: fw,
-          softwareUpdateAvailable: false,
-          firmwareUpdateAvailable: false,
+          latestSoftwareVersion: latestSw,
+          latestFirmwareVersion: latestFw,
+          softwareUpdateAvailable: swUp,
+          firmwareUpdateAvailable: fwUp,
           softwareChannel: inferReleaseChannel(sw),
           firmwareChannel: inferReleaseChannel(fw),
           targetChannel: this.targetChannel,
@@ -1520,25 +2076,65 @@ export class DecaidClient {
   public async triggerFirmwareUpdate(): Promise<UpdateExecutionResult> {
     if (this.isLiveMachineConnected) {
       try {
-        // Query firmware catalog first
-        const catRes = await fetch(`${this.baseUrl}/api/v1/machine/firmware`, { signal: AbortSignal.timeout(5000) });
+        // Query firmware catalog first and pick eligible artifact
+        const catRes = await fetch(`${this.baseUrl}/api/v1/machine/firmware`, {
+          signal: AbortSignal.timeout(5000),
+        });
         if (catRes.ok) {
           const catalog = await catRes.json();
-          const targetArtifact = Array.isArray(catalog) ? catalog[0] : catalog?.artifacts?.[0];
+          const artifacts: any[] = Array.isArray(catalog)
+            ? catalog
+            : Array.isArray(catalog?.artifacts)
+            ? catalog.artifacts
+            : [];
+          const targetArtifact =
+            artifacts.find(
+              (a) => a?.eligibility?.status === "eligible" || a?.eligible === true
+            ) || artifacts[0];
+
           if (targetArtifact?.id) {
             const applyRes = await fetch(`${this.baseUrl}/api/v1/machine/firmware/apply`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ artifactId: targetArtifact.id }),
-              signal: AbortSignal.timeout(30000),
+              signal: AbortSignal.timeout(120000),
             });
-            if (applyRes.ok) {
+            if (!applyRes.ok) {
               return {
-                ok: true,
+                ok: false,
                 target: "firmware",
-                message: `Firmware flashing initiated for artifact ${targetArtifact.id}.`,
+                message: `Firmware apply rejected (HTTP ${applyRes.status}).`,
               };
             }
+
+            // Read NDJSON progress stream to terminal `done` or `error` event
+            const text = await applyRes.text();
+            let finalEvent: any = null;
+            for (const line of text.split(/\r?\n/)) {
+              const trimmed = line.trim();
+              if (!trimmed) continue;
+              try {
+                finalEvent = JSON.parse(trimmed);
+              } catch {}
+            }
+
+            const status = String(
+              finalEvent?.status || finalEvent?.type || finalEvent?.event || ""
+            ).toLowerCase();
+            if (status === "error" || status === "failed" || finalEvent?.error) {
+              return {
+                ok: false,
+                target: "firmware",
+                message: String(finalEvent?.error || finalEvent?.message || "Firmware flash failed."),
+              };
+            }
+            return {
+              ok: true,
+              target: "firmware",
+              message:
+                finalEvent?.message ||
+                `Firmware flash completed for artifact ${targetArtifact.id}.`,
+            };
           }
         }
         return {
@@ -1612,6 +2208,22 @@ export class DecaidClient {
 
   public getBaseUrl(): string {
     return this.baseUrl;
+  }
+
+  public getGatewayLocalIp(): string {
+    return this.gatewayLocalIp;
+  }
+
+  public getLatestShotId(): string | null {
+    return this.latestShotId;
+  }
+
+  public getShotLifecycle(): ShotLifecycle | null {
+    return this.shotLifecycle;
+  }
+
+  public getWaterLevels(): { currentLevel: number; refillLevel: number } | null {
+    return this.lastWaterLevels;
   }
 }
 

@@ -6,6 +6,7 @@
  */
 
 import type { ProfileItem } from "../types/profile.ts";
+import type { MachineActivity } from "./machineActivity.ts";
 
 export interface TelemetryPoint {
   timestamp: number;
@@ -25,13 +26,41 @@ export interface TelemetryPoint {
   channelDetected: boolean;
 }
 
+export type MachineSnapshotState =
+  | "idle"
+  | "espresso"
+  | "steam"
+  | "water"
+  | "rinse"
+  | "heating"
+  | "preheating"
+  | "sleeping"
+  | "booting"
+  | "needsWater"
+  | "error"
+  | "busy"
+  | "calibration"
+  | "selfTest"
+  | "fwUpgrade"
+  | "cleaning"
+  | "descaling"
+  | "steamRinse"
+  | "skipStep"
+  | "schedIdle";
+
 export interface MachineSnapshot {
-  state: "idle" | "espresso" | "steam" | "water" | "rinse" | "heating" | "sleeping";
+  state: MachineSnapshotState;
+  rawState?: string;
+  rawSubstate?: string;
+  activity?: MachineActivity;
   groupTemperature: number;
   targetGroupTemp: number;
   steamTemperature: number;
   targetSteamTemp: number;
   waterLevelMl: number;
+  waterLevelMm?: number;
+  waterRefillLevelMm?: number;
+  hasRefillKit?: boolean;
   pressure: number;
   flow: number;
   profileFrame: number;

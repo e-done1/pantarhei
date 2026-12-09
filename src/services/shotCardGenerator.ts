@@ -1,8 +1,7 @@
 /**
  * PantaRhei High-Resolution Shot Card Infographic Generator (1200x675)
  * Renders an offscreen canvas containing complete extraction telemetry curves,
- * bean metadata, sensory tags, and dial-in metrics.
- * Uploads the image to /api/shot/save so mobile devices on LAN can download /latest_shot.png.
+ * bean metadata, sensory tags, and dial-in metrics, returning PNG DataURL & Blob.
  */
 
 import type { TelemetryPoint } from "./telemetrySimulator.ts";
@@ -292,17 +291,6 @@ export async function generateShotCardBlob(
   const blob = await new Promise<Blob>((resolve) => {
     canvas.toBlob((b) => resolve(b || new Blob()), "image/png");
   });
-
-  // Post image to backend server so it's live on /latest_shot.png
-  try {
-    await fetch("/api/shot/save", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ imageBase64: dataUrl }),
-    });
-  } catch (e) {
-    console.warn("Could not save shot card to server endpoint:", e);
-  }
 
   return { dataUrl, blob };
 }

@@ -1,5 +1,12 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { decaid } from "./services/decaidConnection.ts";
+import {
+  deriveMachineActivity,
+  isWarmingActivity,
+  isActiveOpActivity,
+  activityBadgeLabel,
+} from "./services/machineActivity.ts";
 import { simulator, type TelemetryPoint, type MachineSnapshot, type ScaleSnapshot } from "./services/telemetrySimulator.ts";
 import type { CockpitTabId, CoffeeTabConfig, SteamTabConfig, WaterTabConfig, MaintenanceTabConfig } from "./types/cockpitTabs.ts";
 import { loadSteamConfigFromStorage, saveSteamConfigToStorage } from "./types/cockpitTabs.ts";
@@ -9,14 +16,28 @@ import type { CafeHeaderConfig } from "./types/header.ts";
 import { syncShotToDYE } from "./services/dyeBridge.ts";
 import { uploadShotToVisualizer, loadVisualizerSettings } from "./services/visualizerBridge.ts";
 import { buildBackupEnvelope, saveAutoBackup } from "./services/backupManager.ts";
+import curatedProfilesData from "./assets/profiles/curated_profiles.json";
 import { loadCustomProfilesFromStorage } from "./types/profile.ts";
-import { syncFromDecaidGateway } from "./services/legacyMigration.ts";
+import { syncFromDecaidGateway, saveBeanToDecaid } from "./services/legacyMigration.ts";
+import {
+  loadSimplicityMode,
+  saveSimplicityMode,
+  loadSimplicityPresets,
+  saveSimplicityPresets,
+  updatePresetSlot,
+  clearPresetSlot,
+  type PresetSlotIndex,
+  type SimplicityPreset,
+  type SimplicityPresetSlots,
+} from "./types/presets.ts";
 
 // Components
 import { FluidBackground } from "./components/FluidBackground.tsx";
 import { HomeCafeHeader } from "./components/HomeCafeHeader.tsx";
 import { LeftMenuPane } from "./components/LeftMenuPane.tsx";
 import { CenterStatusPane } from "./components/CenterStatusPane.tsx";
+import { SimplicityMainPane } from "./components/SimplicityMainPane.tsx";
+import { PresetEditorModal } from "./components/PresetEditorModal.tsx";
 import { LiveExtractionDashboard } from "./components/LiveExtractionDashboard.tsx";
 import { PostShotSummaryModal } from "./components/PostShotSummaryModal.tsx";
 import { BeanDrawer } from "./components/BeanDrawer.tsx";
@@ -229,18 +250,29 @@ export function App() {
   };
 
   const [steamConfig, setSteamConfig] = useState<SteamTabConfig>(loadSteamConfigFromStorage);
+  const steamDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const waterDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rinseDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleSteamConfigChange = (newConfig: SteamTabConfig) => {
     setSteamConfig(newConfig);
     saveSteamConfigToStorage(newConfig);
     const targetGroupTemp = Number(activeProfile?.target_temperature || activeProfile?.steps?.[0]?.temperature || 93.0);
     const targetSteamTemp = newConfig.heaterEnabled === false ? 0 : (newConfig.temperature >= 135 ? newConfig.temperature : 0);
-    decaid.triggerHeating({
-      targetGroupTemp,
-      targetSteamTemp,
-      profile: activeProfile,
-      steamConfig: newConfig,
-    });
+    if (!decaid.isLiveConnected()) {
+      simulator.setTargetTemperatures(targetGroupTemp, targetSteamTemp);
+    }
+    if (steamDebounceRef.current) clearTimeout(steamDebounceRef.current);
+    steamDebounceRef.current = setTimeout(() => {
+      decaid.updateWorkflowPartial({
+        steamSettings: {
+          targetTemperature: targetSteamTemp,
+          duration: Math.round(newConfig.durationSeconds ?? 45),
+          flow: newConfig.flowRate ?? 0.8,
+          stopAtTemperature: 0.0,
+        },
+      });
+    }, 350);
   };
   const [waterConfig, setWaterConfig] = useState<WaterTabConfig>({
     temperature: 85,
@@ -248,12 +280,32 @@ export function App() {
     volumeMl: 150,
     autoStopOnScale: true,
   });
+  const handleWaterConfigChange = (newConfig: WaterTabConfig) => {
+    setWaterConfig(newConfig);
+    if (waterDebounceRef.current) clearTimeout(waterDebounceRef.current);
+    waterDebounceRef.current = setTimeout(() => {
+      decaid.updateHotWaterSettings({
+        temperature: newConfig.temperature,
+        volumeMl: newConfig.volumeMl,
+        flowRate: newConfig.flowRate,
+      });
+    }, 350);
+  };
   const [maintenanceConfig, setMaintenanceConfig] = useState<MaintenanceTabConfig>({
     flushDurationSeconds: 3,
     flushVolumeMl: 40,
     preferredCleaningProfileId: "Clean Thorough Forward Flush",
     transportArmed: false,
   });
+  const handleCockpitMaintenanceConfigChange = (newConfig: MaintenanceTabConfig) => {
+    setMaintenanceConfig(newConfig);
+    if (rinseDebounceRef.current) clearTimeout(rinseDebounceRef.current);
+    rinseDebounceRef.current = setTimeout(() => {
+      decaid.updateRinseSettings({
+        flushDurationSeconds: newConfig.flushDurationSeconds,
+      });
+    }, 350);
+  };
 
   // Coffee & Profiles Selection
   const [activeBean, setActiveBean] = useState<PantaBean | undefined>(() => {
@@ -316,6 +368,13 @@ export function App() {
   // Drawers & Main Pane Embedded Views
   type MainPaneView = "graph" | "beans" | "profiles" | "equipment" | "history";
   const [mainPaneView, setMainPaneView] = useState<MainPaneView>("graph");
+  const [isLeftPaneCollapsed, setIsLeftPaneCollapsed] = useState(false);
+  const [isSimplicityMode, setIsSimplicityMode] = useState<boolean>(() => loadSimplicityMode());
+  const [simplicityPresets, setSimplicityPresets] = useState<SimplicityPresetSlots>(() =>
+    loadSimplicityPresets()
+  );
+  const [activePresetSlot, setActivePresetSlot] = useState<PresetSlotIndex | null>(null);
+  const [editingPresetSlot, setEditingPresetSlot] = useState<PresetSlotIndex | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(() => {
     try {
@@ -347,7 +406,127 @@ export function App() {
     saveMaintenanceConfig(newCfg);
   };
 
+  const handleToggleSimplicityMode = useCallback(() => {
+    setIsSimplicityMode((prev) => {
+      const next = !prev;
+      saveSimplicityMode(next);
+      if (next) {
+        setMainPaneView("graph");
+      }
+      return next;
+    });
+  }, []);
+
+  const allAvailableProfiles = useMemo(() => {
+    const custom = loadCustomProfilesFromStorage();
+    const record = curatedProfilesData as Record<string, any[]>;
+    const curated: ProfileItem[] = [];
+    for (const [catKey, profileArray] of Object.entries(record)) {
+      if (Array.isArray(profileArray)) {
+        profileArray.forEach((p, idx) => {
+          const step0Temp = p.steps?.[0]?.temperature ? parseFloat(p.steps[0].temperature) : 93.0;
+          curated.push({
+            id: `curated-${catKey}-${idx}-${p.title}`,
+            title: p.title || "Untitled Profile",
+            author: p.author || "Decent",
+            category: catKey,
+            beverage_type: p.beverage_type,
+            notes: p.notes,
+            target_temperature: Number.isFinite(step0Temp) ? step0Temp : 93.0,
+            tank_temperature: p.tank_temperature ? parseFloat(p.tank_temperature) : 0,
+            target_weight: p.target_weight ? parseFloat(p.target_weight) : 36.0,
+            steps: p.steps,
+            isCustom: false,
+          });
+        });
+      }
+    }
+    const seen = new Set<string>();
+    const combined: ProfileItem[] = [];
+    for (const p of [...custom, ...curated]) {
+      const key = p.title.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      combined.push(p);
+    }
+    combined.sort((a, b) => a.title.localeCompare(b.title));
+    return combined;
+  }, [activeProfileTitle, mainPaneView]);
+
+  const handleActivatePreset = useCallback(
+    (preset: SimplicityPreset) => {
+      const matchedBean =
+        beans.find((b) => b.id === preset.beanId) ||
+        beans.find((b) => b.name.toLowerCase() === preset.beanName.toLowerCase());
+      if (matchedBean) {
+        setActiveBean(matchedBean);
+        try {
+          localStorage.setItem("pantarhei_active_bean_id", matchedBean.id);
+        } catch {}
+      }
+
+      const matchedProfile =
+        allAvailableProfiles.find((p) => p.id === preset.profileId) ||
+        allAvailableProfiles.find(
+          (p) => p.title.toLowerCase() === preset.profileTitle.toLowerCase()
+        ) ||
+        activeProfile ||
+        allAvailableProfiles[0];
+
+      const ratio = preset.dose > 0 ? (preset.output / preset.dose).toFixed(1) : "2.0";
+      setCoffeeConfig((prev) => ({
+        ...prev,
+        dose: preset.dose,
+        targetYield: preset.output,
+        ratioText: `1:${ratio}`,
+        profileId: matchedProfile?.id || matchedProfile?.title || preset.profileId,
+      }));
+
+      if (matchedProfile) {
+        setActiveProfileTitle(matchedProfile.title);
+        setActiveProfile(matchedProfile);
+        decaid.selectProfile(matchedProfile, {
+          dose: preset.dose,
+          targetYield: preset.output,
+          coffeeName: matchedBean?.name || preset.beanName,
+          coffeeRoaster: matchedBean?.roaster || preset.beanRoaster,
+          beanId: matchedBean?.id || preset.beanId || undefined,
+          grinderModel: activeEquipment?.grinder,
+          grinderBurrs: activeEquipment?.burrs,
+          grinderSetting: matchedBean?.targetGrind,
+          basketName: activeEquipment?.basket,
+          equipment: activeEquipment,
+          steamConfig,
+        });
+      }
+
+      setActivePresetSlot(preset.slotIndex);
+    },
+    [beans, allAvailableProfiles, activeProfile, activeEquipment, steamConfig]
+  );
+
+  const handleSavePresetSlot = useCallback(
+    (slotIndex: PresetSlotIndex, presetData: Omit<SimplicityPreset, "slotIndex">) => {
+      setSimplicityPresets((prev) => {
+        const next = updatePresetSlot(prev, slotIndex, presetData);
+        saveSimplicityPresets(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleClearPresetSlot = useCallback((slotIndex: PresetSlotIndex) => {
+    setSimplicityPresets((prev) => {
+      const next = clearPresetSlot(prev, slotIndex);
+      saveSimplicityPresets(next);
+      return next;
+    });
+    setActivePresetSlot((prev) => (prev === slotIndex ? null : prev));
+  }, []);
+
   const handleNavigateToMaintenanceContext = (actionType: "cleaning" | "descale" | "both" | "none") => {
+    setIsLeftPaneCollapsed(false);
     setActiveTab("maintenance");
     if (actionType === "cleaning" || actionType === "both") {
       const customProfs = loadCustomProfilesFromStorage();
@@ -390,12 +569,16 @@ export function App() {
     };
   }, []);
 
-  // Screensaver State Transitions: Idle on activation, Heat on wake
+  // Screensaver State Transitions: Idle on activation (unless sleeping), Heat on wake
   const handleScreensaverActivate = useCallback(() => {
     decaid.setScreensaverIdle();
-  }, []);
+    decaid.setWakeLock(false);
+    decaid.setDisplayBrightness(Math.round((screensaverConfig.dimmingLevel ?? 0.3) * 100));
+  }, [screensaverConfig.dimmingLevel]);
 
   const handleScreensaverWake = useCallback(() => {
+    decaid.setWakeLock(true);
+    decaid.setDisplayBrightness(100);
     const targetGroupTemp = Number(activeProfile?.target_temperature || activeProfile?.steps?.[0]?.temperature || 93.0);
     const targetSteamTemp = steamConfig.heaterEnabled === false ? 0 : (steamConfig.temperature >= 135 ? steamConfig.temperature : 0);
     decaid.triggerHeating({
@@ -406,7 +589,8 @@ export function App() {
     });
   }, [activeProfile, steamConfig]);
 
-  // Initial Boot & Profile Auto-Heat Trigger
+  // Initial Profile Resolution & Safe Live-Connect Sync (only syncs when idle, never wakes sleeping)
+  const bootSyncedRef = useRef(false);
   useEffect(() => {
     const profs = loadCustomProfilesFromStorage();
     const matched = profs.find(
@@ -419,13 +603,30 @@ export function App() {
     const targetGroupTemp = Number(profToUse?.target_temperature || profToUse?.steps?.[0]?.temperature || 93.0);
     const targetSteamTemp = steamConfig.heaterEnabled === false ? 0 : (steamConfig.temperature >= 135 ? steamConfig.temperature : 0);
 
-    decaid.triggerHeating({
-      targetGroupTemp,
-      targetSteamTemp,
-      profile: profToUse,
-      steamConfig,
-    });
+    if (!decaid.isLiveConnected()) {
+      simulator.setTargetTemperatures(targetGroupTemp, targetSteamTemp);
+    }
   }, []);
+
+  useEffect(() => {
+    if (machineStatus !== "connected" || bootSyncedRef.current) return;
+    if (machine.state !== "idle") return;
+    bootSyncedRef.current = true;
+    if (activeProfile) {
+      decaid.selectProfile(activeProfile, {
+        dose: coffeeConfig.dose,
+        targetYield: coffeeConfig.targetYield,
+        coffeeName: activeBean?.name,
+        coffeeRoaster: activeBean?.roaster,
+        grinderModel: activeEquipment?.grinder,
+        grinderBurrs: activeEquipment?.burrs,
+        grinderSetting: activeBean?.targetGrind,
+        basketName: activeEquipment?.basket,
+        equipment: activeEquipment,
+        steamConfig,
+      });
+    }
+  }, [machineStatus, machine.state]);
 
   const handleEquipmentSelectionChange = (newSelection: ActiveEquipmentSelection) => {
     setActiveEquipment(newSelection);
@@ -465,21 +666,51 @@ export function App() {
     };
   }, []);
 
-  // Monitor shot completion
+  // Monitor shot completion & canonical 20-state MachineActivity
+  const machineActivity = useMemo(
+    () => machine.activity ?? deriveMachineActivity(machine.rawState ?? machine.state, machine.rawSubstate),
+    [machine.activity, machine.rawState, machine.state, machine.rawSubstate]
+  );
+
+  // Sync display brightness/wakelock when external sleep transitions
+  const prevExternalSleepingRef = useRef(false);
+  useEffect(() => {
+    const isSleeping = machineActivity.kind === "sleeping";
+    if (isSleeping && !prevExternalSleepingRef.current) {
+      decaid.setWakeLock(false);
+      decaid.setDisplayBrightness(Math.round((screensaverConfig.dimmingLevel ?? 0.3) * 100));
+    } else if (!isSleeping && prevExternalSleepingRef.current) {
+      decaid.setWakeLock(true);
+      decaid.setDisplayBrightness(100);
+    }
+    prevExternalSleepingRef.current = isSleeping;
+  }, [machineActivity.kind, screensaverConfig.dimmingLevel]);
+
   const isExtracting = machine.state === "espresso";
   const isWarmingUp = useMemo(() => {
     if (!machine) return false;
-    const isTargetSet = (machine.targetGroupTemp ?? 0) >= 50;
-    const isTempBelowTarget = isTargetSet && (machine.groupTemperature < (machine.targetGroupTemp - 1.0));
-    const isHeatingState =
-      machine.state === "heating" ||
-      machine.state === "preheating" ||
-      machine.state === "booting";
-    return isHeatingState || isTempBelowTarget;
-  }, [machine.groupTemperature, machine.targetGroupTemp, machine.state]);
+    // Explicitly false when sleeping, heaterOff, error, needsWater, fwUpgrade, or offline
+    if (
+      machineActivity.kind === "sleeping" ||
+      machineActivity.kind === "heaterOff" ||
+      machineActivity.kind === "error" ||
+      machineActivity.kind === "needsWater" ||
+      machineActivity.kind === "fwUpgrade" ||
+      machineActivity.kind === "offline"
+    ) {
+      return false;
+    }
+    if (isWarmingActivity(machineActivity)) return true;
+    if (machineActivity.kind === "idle") {
+      const isTargetSet = (machine.targetGroupTemp ?? 0) >= 50;
+      return isTargetSet && machine.groupTemperature < machine.targetGroupTemp - 1.0;
+    }
+    return false;
+  }, [machine, machineActivity]);
 
   const isMachineActive =
     isExtracting ||
+    isActiveOpActivity(machineActivity) ||
     machine.state === "steam" ||
     machine.state === "water" ||
     machine.state === "rinse" ||
@@ -487,6 +718,40 @@ export function App() {
     currentPoint.phase === "soak" ||
     currentPoint.phase === "extraction";
   const wasExtractingRef = useRef(false);
+
+  // Keep fresh snapshot of UI state so shot-completion effect never reads stale closures
+  const latestShotContextRef = useRef({
+    activeBean,
+    activeProfileTitle,
+    activeEquipment,
+    coffeeConfig,
+    beans,
+    shots,
+    headerConfig,
+    clockPaletteId,
+    fluidEnabled,
+    screensaverConfig,
+    steamConfig,
+    waterConfig,
+    maintenanceConfig,
+    machineMaintenanceConfig,
+  });
+  latestShotContextRef.current = {
+    activeBean,
+    activeProfileTitle,
+    activeEquipment,
+    coffeeConfig,
+    beans,
+    shots,
+    headerConfig,
+    clockPaletteId,
+    fluidEnabled,
+    screensaverConfig,
+    steamConfig,
+    waterConfig,
+    maintenanceConfig,
+    machineMaintenanceConfig,
+  };
 
   useEffect(() => {
     if (!wasExtractingRef.current && isExtracting) {
@@ -499,20 +764,37 @@ export function App() {
         setActiveTab("coffee");
       }
     } else if (wasExtractingRef.current && !isExtracting) {
-      // Shot just completed or stopped
-      const points =
-        telemetryHistoryRef.current.length > 3
-          ? [...telemetryHistoryRef.current]
-          : simulator.getTelemetryHistory();
+      const snapCtx = latestShotContextRef.current;
+      const isLive = decaid.isLiveConnected();
 
-      if (points.length > 0) {
+      const finalizeShot = async () => {
+        // NEVER fall back to simulator telemetry when connected to a real DE1
+        const points =
+          telemetryHistoryRef.current.length > 0
+            ? [...telemetryHistoryRef.current]
+            : isLive
+            ? []
+            : simulator.getTelemetryHistory();
+
+        if (points.length === 0) return;
+
+        // Resolve canonical Decaid shotId if connected to live gateway
+        let resolvedShotId: string | undefined;
+        if (isLive) {
+          resolvedShotId = decaid.getLatestShotId() || undefined;
+          if (!resolvedShotId) {
+            const latest = await decaid.fetchLatestShot().catch(() => null);
+            if (latest?.id) resolvedShotId = String(latest.id);
+          }
+        }
+
         const finalPt = points[points.length - 1];
         const peakP = points.reduce((max, p) => Math.max(max, p.pressure), 0);
-        const ey = (finalPt.weight * 9.5) / (coffeeConfig.dose || 18.0);
+        const ey = (finalPt.weight * 9.5) / (snapCtx.coffeeConfig.dose || 18.0);
 
         setCompletedShotHistory(points);
-        setLastShotBean(activeBean);
-        setLastShotProfileTitle(activeProfileTitle);
+        setLastShotBean(snapCtx.activeBean);
+        setLastShotProfileTitle(snapCtx.activeProfileTitle);
         setLastShotSummary({
           extractionTime: finalPt.timeSeconds,
           yieldGrams: finalPt.weight,
@@ -520,18 +802,20 @@ export function App() {
           eyPercentage: Math.round(ey * 10) / 10,
         });
 
-        // Automatically archive completed shot into persistent history
-        const newRecord = createShotRecord({
+        const baseRecord = createShotRecord({
           telemetry: points,
-          bean: activeBean,
-          profileTitle: activeProfileTitle,
-          profileId: coffeeConfig.profileId,
-          targetDose: coffeeConfig.dose,
-          targetYield: coffeeConfig.targetYield,
-          grindSetting: activeBean?.targetGrind,
-          basket: activeEquipment.basket || activeBean?.preferredBasket,
-          equipment: activeEquipment,
+          bean: snapCtx.activeBean,
+          profileTitle: snapCtx.activeProfileTitle,
+          profileId: snapCtx.coffeeConfig.profileId,
+          targetDose: snapCtx.coffeeConfig.dose,
+          targetYield: snapCtx.coffeeConfig.targetYield,
+          grindSetting: snapCtx.activeBean?.targetGrind,
+          basket: snapCtx.activeEquipment.basket || snapCtx.activeBean?.preferredBasket,
+          equipment: snapCtx.activeEquipment,
         });
+        const newRecord: ShotRecord = resolvedShotId
+          ? { ...baseRecord, id: resolvedShotId }
+          : baseRecord;
 
         let updatedShots: ShotRecord[] = [];
         setShots((prev) => {
@@ -540,32 +824,28 @@ export function App() {
           return updatedShots;
         });
 
-        // Write completed shot to Decaid system-defined history location (/api/v1/shots & history/ folder)
-        decaid.saveShot(newRecord).catch((e) => console.warn("[PantaRhei] Error writing shot to Decaid system folder:", e));
-
-        // Describe Your Espresso (DYE2) Standard Integration
+        // Persist ShotAnnotations to Decaid (which triggers DYE2 via events.shots)
+        decaid.saveShot(newRecord).catch((e) => console.warn("[PantaRhei] Error updating shot in Decaid:", e));
         syncShotToDYE(decaid.getBaseUrl(), newRecord).catch(() => {});
 
-        // Visualizer.coffee Cloud Auto-Upload
         const visCfg = loadVisualizerSettings();
         if (visCfg.autoUpload && visCfg.userToken) {
           uploadShotToVisualizer(decaid.getBaseUrl(), newRecord, visCfg).catch(() => {});
         }
 
-        // Automatic Rolling Snapshot
         try {
           const autoEnvelope = buildBackupEnvelope({
             type: "full",
             settings: {
-              headerConfig,
-              clockPaletteId,
-              fluidEnabled,
-              screensaverConfig,
+              headerConfig: snapCtx.headerConfig,
+              clockPaletteId: snapCtx.clockPaletteId,
+              fluidEnabled: snapCtx.fluidEnabled,
+              screensaverConfig: snapCtx.screensaverConfig,
               cockpitConfigs: {
-                coffee: coffeeConfig,
-                steam: steamConfig,
-                water: waterConfig,
-                maintenance: maintenanceConfig,
+                coffee: snapCtx.coffeeConfig,
+                steam: snapCtx.steamConfig,
+                water: snapCtx.waterConfig,
+                maintenance: snapCtx.maintenanceConfig,
               },
               scaleConfig: {
                 autoTareShot: true,
@@ -576,23 +856,25 @@ export function App() {
                 port: decaid.getPort(),
                 dontShowStartupModal: localStorage.getItem("pantarhei_dont_show_startup_connect") === "true",
               },
-              machineMaintenanceConfig: machineMaintenanceConfig,
+              machineMaintenanceConfig: snapCtx.machineMaintenanceConfig,
               pluginSettings: {
                 visualizer: visCfg,
               },
             },
             profiles: loadCustomProfilesFromStorage(),
-            beans,
-            shots: updatedShots.length > 0 ? updatedShots : [newRecord, ...shots],
+            beans: snapCtx.beans,
+            shots: updatedShots.length > 0 ? updatedShots : [newRecord, ...snapCtx.shots],
           });
           saveAutoBackup(autoEnvelope);
         } catch {}
 
         setShowSummaryModal(true);
-      }
+      };
+
+      finalizeShot().catch(() => {});
     }
     wasExtractingRef.current = isExtracting;
-  }, [isExtracting, coffeeConfig.dose]);
+  }, [isExtracting]);
 
   // Action Triggers
   const handleStartAction = async () => {
@@ -608,8 +890,8 @@ export function App() {
       setTelemetryHistory([]);
       setShotStartTime(Date.now());
       const res = await decaid.startEspresso(coffeeConfig.targetYield, activeProfile || undefined);
-      if (res && res.ulRestricted) {
-        setUlNotice(res.error || "UL Safety Mode Active: Software trigger disabled. Please tap the Group Head Controller on your DE1.");
+      if (res && !res.ok && res.error) {
+        setUlNotice(res.error);
       }
     } else if (activeTab === "steam") {
       const res = await decaid.startSteam();
@@ -919,7 +1201,29 @@ export function App() {
             groupTemperature={machine.groupTemperature}
             targetGroupTemp={machine.targetGroupTemp}
             isWarmingUp={isWarmingUp}
+            machineActivity={machineActivity}
+            isSimplicityMode={isSimplicityMode}
+            onToggleSimplicityMode={handleToggleSimplicityMode}
           />
+
+          {/* Floating Active Operation or Machine Fault Banner */}
+          {(machineActivity.kind === "heaterOff" ||
+            machineActivity.kind === "needsWater" ||
+            machineActivity.kind === "error" ||
+            (isActiveOpActivity(machineActivity) && !isExtracting)) && (
+            <div className="mx-3 mt-1.5 px-3.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs font-semibold flex items-center justify-between shadow-lg">
+              <span>{activityBadgeLabel(machineActivity)}</span>
+              {isActiveOpActivity(machineActivity) && (
+                <button
+                  type="button"
+                  onClick={handleStopShot}
+                  className="px-2.5 py-0.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold text-[11px] cursor-pointer"
+                >
+                  Stop
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Floating UL Compliance or Safety Notice */}
           {ulNotice && (
@@ -938,44 +1242,93 @@ export function App() {
           {/* Main 2-Pane Cockpit Body: Recipe & Controls (Left), Expanded Live Telemetry & Full-Room Views (Right) */}
           <main className="flex-1 w-full min-h-0 flex items-stretch overflow-hidden">
             {/* Left Pane: 4 Dedicated Tabs (Coffee, Steam, Water, Maintenance) */}
-            <LeftMenuPane
-              activeTab={activeTab}
-              onTabChange={(tab) => {
-                setActiveTab(tab);
-                setMainPaneView("graph");
-              }}
-              coffeeConfig={coffeeConfig}
-              onCoffeeConfigChange={handleCoffeeConfigChange}
-              steamConfig={steamConfig}
-              onSteamConfigChange={handleSteamConfigChange}
-              waterConfig={waterConfig}
-              onWaterConfigChange={setWaterConfig}
-              maintenanceConfig={maintenanceConfig}
-              onMaintenanceConfigChange={setMaintenanceConfig}
-              activeBean={activeBean}
-              activeProfileTitle={activeProfileTitle}
-              onOpenBeanDrawer={() => setMainPaneView((v) => (v === "beans" ? "graph" : "beans"))}
-              onOpenProfileDrawer={() => setMainPaneView((v) => (v === "profiles" ? "graph" : "profiles"))}
-              onOpenHistory={() => setMainPaneView((v) => (v === "history" ? "graph" : "history"))}
-              onOpenSettings={() => handleOpenSettingsWithTab("appearance")}
-              onTriggerFlush={() => decaid.startFlush()}
-              activeEquipment={activeEquipment}
-              onOpenEquipmentSelection={() => setMainPaneView((v) => (v === "equipment" ? "graph" : "equipment"))}
-              onOpenSettingsEquipment={() => handleOpenSettingsWithTab("equipment")}
-              activeSection={mainPaneView}
-            />
+            <div className={isLeftPaneCollapsed ? "hidden" : "flex h-full shrink-0"}>
+              <LeftMenuPane
+                activeTab={activeTab}
+                onTabChange={(tab) => {
+                  setActiveTab(tab);
+                  setMainPaneView("graph");
+                }}
+                coffeeConfig={coffeeConfig}
+                onCoffeeConfigChange={handleCoffeeConfigChange}
+                steamConfig={steamConfig}
+                onSteamConfigChange={handleSteamConfigChange}
+                waterConfig={waterConfig}
+                onWaterConfigChange={handleWaterConfigChange}
+                maintenanceConfig={maintenanceConfig}
+                onMaintenanceConfigChange={handleCockpitMaintenanceConfigChange}
+                activeBean={activeBean}
+                activeProfileTitle={activeProfileTitle}
+                onOpenBeanDrawer={() => setMainPaneView((v) => (v === "beans" ? "graph" : "beans"))}
+                onOpenProfileDrawer={() => setMainPaneView((v) => (v === "profiles" ? "graph" : "profiles"))}
+                onOpenHistory={() => setMainPaneView((v) => (v === "history" ? "graph" : "history"))}
+                onOpenSettings={() => handleOpenSettingsWithTab("appearance")}
+                onTriggerFlush={() => decaid.startFlush()}
+                activeEquipment={activeEquipment}
+                onOpenEquipmentSelection={() => setMainPaneView((v) => (v === "equipment" ? "graph" : "equipment"))}
+                onOpenSettingsEquipment={() => handleOpenSettingsWithTab("equipment")}
+                activeSection={mainPaneView}
+              />
+            </div>
+
+            {/* Divider with Centered Minimize / Maximize Toggle Handle */}
+            <div
+              className={
+                isLeftPaneCollapsed
+                  ? "relative w-5 shrink-0 z-30 flex items-center justify-center bg-slate-950/90 border-r border-slate-700/80 select-none"
+                  : "relative w-0 shrink-0 z-30 flex items-center justify-center select-none"
+              }
+            >
+              <button
+                type="button"
+                onClick={() => setIsLeftPaneCollapsed((collapsed) => !collapsed)}
+                aria-label={isLeftPaneCollapsed ? "Restore left pane" : "Maximize main pane"}
+                aria-expanded={!isLeftPaneCollapsed}
+                title={isLeftPaneCollapsed ? "Restore left panel" : "Maximize main pane (hide left panel)"}
+                className={
+                  isLeftPaneCollapsed
+                    ? "w-5 h-16 rounded-r-lg bg-slate-900/95 hover:bg-slate-800 border border-l-0 border-slate-600/90 hover:border-amber-400/80 text-amber-300 hover:text-amber-200 shadow-lg flex items-center justify-center cursor-pointer transition-all active:scale-95"
+                    : "absolute left-0 -translate-x-1/2 w-6 h-14 rounded-full bg-slate-900/95 hover:bg-slate-800 border border-slate-600/90 hover:border-amber-400/80 text-slate-300 hover:text-amber-300 shadow-lg flex items-center justify-center cursor-pointer transition-all active:scale-95"
+                }
+              >
+                {isLeftPaneCollapsed ? (
+                  <ChevronRight className="w-4 h-4 shrink-0" />
+                ) : (
+                  <ChevronLeft className="w-4 h-4 shrink-0" />
+                )}
+              </button>
+            </div>
 
             {/* Main Content Area: Seamlessly switches between Telemetry Graph and Full-Room Data Views (Beans, Profiles, Equipment, History) */}
             <div className="flex-1 min-w-0 h-full p-2 lg:p-3 overflow-hidden flex flex-col min-h-0">
               {mainPaneView === "graph" && (
-                <CenterStatusPane
-                  machine={machine}
-                  lastShotSummary={lastShotSummary}
-                  lastShotBean={lastShotBean}
-                  lastShotProfileTitle={lastShotProfileTitle}
-                  lastShotHistory={completedShotHistory}
-                  onOpenSummaryModal={() => setShowSummaryModal(true)}
-                />
+                isSimplicityMode ? (
+                  <SimplicityMainPane
+                    machine={machine}
+                    isWarmingUp={isWarmingUp}
+                    presets={simplicityPresets}
+                    activePresetSlot={activePresetSlot}
+                    onActivatePreset={handleActivatePreset}
+                    onEditPreset={(slotIdx) => setEditingPresetSlot(slotIdx)}
+                    lastShotSummary={lastShotSummary}
+                    lastShotBean={lastShotBean}
+                    lastShotProfileTitle={lastShotProfileTitle}
+                    onOpenSummaryModal={() => setShowSummaryModal(true)}
+                    activeBeanName={activeBean?.name}
+                    activeProfileTitle={activeProfileTitle}
+                    activeDose={coffeeConfig.dose}
+                    activeTargetYield={coffeeConfig.targetYield}
+                  />
+                ) : (
+                  <CenterStatusPane
+                    machine={machine}
+                    lastShotSummary={lastShotSummary}
+                    lastShotBean={lastShotBean}
+                    lastShotProfileTitle={lastShotProfileTitle}
+                    lastShotHistory={completedShotHistory}
+                    onOpenSummaryModal={() => setShowSummaryModal(true)}
+                  />
+                )
               )}
 
               {mainPaneView === "beans" && (
@@ -993,7 +1346,7 @@ export function App() {
 
                     // Automatically load bean's preferred profile and communicate to Decaid
                     const customProfs = loadCustomProfilesFromStorage();
-                    const targetProfId = selected.preferredProfileId || selected.preferredProfileTitle;
+                    const targetProfId = selected.preferredProfileId;
                     if (targetProfId) {
                       const matchedProf = customProfs.find(
                         (p) =>
@@ -1008,7 +1361,12 @@ export function App() {
                           targetYield: selected.targetYield || coffeeConfig.targetYield,
                           coffeeName: selected.name,
                           coffeeRoaster: selected.roaster,
+                          beanId: selected.id,
                           grinderModel: activeEquipment?.grinder,
+                          grinderBurrs: activeEquipment?.burrs,
+                          grinderSetting: selected.targetGrind,
+                          basketName: activeEquipment?.basket,
+                          equipment: activeEquipment,
                           steamConfig,
                         });
                         setCoffeeConfig((prev) => ({
@@ -1025,7 +1383,12 @@ export function App() {
                         targetYield: selected.targetYield || coffeeConfig.targetYield,
                         coffeeName: selected.name,
                         coffeeRoaster: selected.roaster,
+                        beanId: selected.id,
                         grinderModel: activeEquipment?.grinder,
+                        grinderBurrs: activeEquipment?.burrs,
+                        grinderSetting: selected.targetGrind,
+                        basketName: activeEquipment?.basket,
+                        equipment: activeEquipment,
                         steamConfig,
                       });
                     }
@@ -1037,6 +1400,9 @@ export function App() {
                       saveBeansToStorage(updated);
                       return updated;
                     });
+                    if (decaid.isLiveConnected()) {
+                      saveBeanToDecaid(decaid.getBaseUrl(), newBean).catch(() => {});
+                    }
                   }}
                 />
               )}
@@ -1241,6 +1607,7 @@ export function App() {
       <ScreensaverOverlay
         config={screensaverConfig}
         isMachineActive={isMachineActive}
+        isMachineSleeping={machineActivity.kind === "sleeping"}
         onScreensaverActivate={handleScreensaverActivate}
         onScreensaverWake={handleScreensaverWake}
       />
@@ -1253,6 +1620,24 @@ export function App() {
           onContinueSimulator={handleCloseConnectModal}
           onImportData={handleImportMigratedData}
           existingShots={shots}
+        />
+      )}
+
+      {/* Simplicity Mode Quick-Shot Preset Editor */}
+      {editingPresetSlot !== null && (
+        <PresetEditorModal
+          isOpen={true}
+          slotIndex={editingPresetSlot}
+          initialPreset={simplicityPresets[editingPresetSlot]}
+          beans={beans}
+          profiles={allAvailableProfiles}
+          currentBean={activeBean}
+          currentProfileTitle={activeProfileTitle}
+          currentDose={coffeeConfig.dose}
+          currentOutput={coffeeConfig.targetYield}
+          onClose={() => setEditingPresetSlot(null)}
+          onSave={(presetData) => handleSavePresetSlot(editingPresetSlot, presetData)}
+          onClear={() => handleClearPresetSlot(editingPresetSlot)}
         />
       )}
     </div>

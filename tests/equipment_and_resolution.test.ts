@@ -171,13 +171,17 @@ describe("Equipment Inventory & Shot Selection Tests", () => {
     assert.strictEqual(record.equipment?.grinder, "Weber EG-1");
     assert.strictEqual(record.equipment?.basket, "Wafo Spirit 18-20g");
 
-    // Verify DYE formatting
+    // Verify DYE formatting (Decaid ShotAnnotations + WorkflowContext + equipmentNames)
     const dyePayload = formatShotForDYE(record);
-    assert.strictEqual(dyePayload.recipe.basket, "Wafo Spirit 18-20g");
-    assert.strictEqual(dyePayload.equipment?.grinder, "Weber EG-1");
-    assert.strictEqual(dyePayload.equipment?.burrs, "Ultra Low Fines 80mm");
-    assert.deepStrictEqual(dyePayload.equipment?.tampers, ["Force Tamper 58.5mm"]);
-    assert.deepStrictEqual(dyePayload.equipment?.wdt, ["Umikot Planetary WDT"]);
+    assert.strictEqual(dyePayload.annotations.extras?.basketName, "Wafo Spirit 18-20g");
+    assert.strictEqual(dyePayload.workflow?.context?.grinderModel, "Weber EG-1");
+    assert.strictEqual(dyePayload.workflow?.context?.grinderBurrs, "Ultra Low Fines 80mm");
+    const eqNames = dyePayload.annotations.extras?.equipmentNames as string[];
+    assert.ok(eqNames.includes("Force Tamper 58.5mm"));
+    assert.ok(eqNames.includes("Umikot Planetary WDT"));
+    const legacyEq = dyePayload.annotations.extras?.equipment as ActiveEquipmentSelection;
+    assert.deepStrictEqual(legacyEq?.tampers, ["Force Tamper 58.5mm"]);
+    assert.deepStrictEqual(legacyEq?.wdt, ["Umikot Planetary WDT"]);
   });
 
   it("Decaid shot files (JSON and TCL) record equipment and puck prep technique and roundtrip cleanly", () => {

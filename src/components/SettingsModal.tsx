@@ -1808,7 +1808,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="flex items-center space-x-2">
                         <span className="text-xs font-bold text-white">System Updates (DE1 & Decaid)</span>
                         <span className="text-[9.5px] px-1.5 py-0.2 rounded bg-slate-800 text-decent-muted font-mono">
-                          REST /api/v1/system
+                          REST /api/v1/info · /api/v1/update
                         </span>
                       </div>
                       <div className="text-[10px] text-decent-muted mt-0.5">
@@ -1849,7 +1849,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClick={handleCheckUpdates}
                       disabled={isCheckingUpdates || isUpdatingFirmware || isUpdatingSoftware}
                       className="px-3 py-1.5 rounded-xl bg-decent-surface hover:bg-slate-800 border border-decent-border text-xs font-semibold text-white flex items-center space-x-1.5 cursor-pointer disabled:opacity-50 transition-all active:scale-95 shadow-sm"
-                      title="Check Decaid REST endpoint /api/v1/system/version for updates"
+                      title="Check Decaid REST endpoint /api/v1/update and /api/v1/machine/firmware for updates"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdates ? "animate-spin text-amber-400" : "text-decent-muted"}`} />
                       <span>{isCheckingUpdates ? "Checking..." : "Check"}</span>
@@ -1881,7 +1881,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         )}
                       </div>
                       <div className="text-[10px] text-decent-muted mt-0.5 font-mono">
-                        POST /api/v1/firmware/update · OTA BLE Flash
+                        POST /api/v1/machine/firmware/apply · OTA BLE Flash
                       </div>
                     </div>
                     <div className="shrink-0 ml-2">
@@ -1921,7 +1921,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         )}
                       </div>
                       <div className="text-[10px] text-decent-muted mt-0.5 font-mono">
-                        POST /api/v1/system/update · Tablet Gateway
+                        GET /api/v1/update · Tablet Gateway
                       </div>
                     </div>
                     <div className="shrink-0 ml-2">
@@ -2879,12 +2879,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             {plugin.hasSettings && (
                               <button
                                 type="button"
-                                onClick={() => setSelectedPluginConfigId(plugin.id === "visualizer" ? "visualizer" : plugin.id === "dye2" ? "dye2" : null)}
+                                onClick={() =>
+                                  setSelectedPluginConfigId(
+                                    plugin.id.includes("visualizer")
+                                      ? "visualizer"
+                                      : plugin.id.includes("dye2")
+                                      ? "dye2"
+                                      : null
+                                  )
+                                }
                                 className="px-2.5 py-1 rounded-lg bg-decent-dark hover:bg-slate-800 text-slate-300 hover:text-white border border-decent-border flex items-center space-x-1 text-[11px] font-semibold cursor-pointer transition-colors"
                               >
                                 <SettingsIcon className="w-3 h-3 text-amber-400" />
                                 <span>Settings</span>
                               </button>
+                            )}
+
+                            {plugin.id.includes("dye2") && (
+                              <a
+                                href={`http://${hostInput}:${portInput}/api/v1/plugins/dye2.reaplugin/dashboard`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-white border border-amber-500/40 flex items-center space-x-1 text-[11px] font-semibold transition-colors"
+                                title="Open DYE2 Plugin Dashboard in new tab"
+                              >
+                                <span>Open DYE2 Dashboard</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
                             )}
 
                             <label className="relative inline-flex items-center cursor-pointer">

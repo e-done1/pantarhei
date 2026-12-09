@@ -44,6 +44,7 @@ export interface ProfileItem {
   beverage_type?: BeverageType | string;
   notes?: string;
   target_temperature?: number | string;
+  tank_temperature?: number;
   target_weight?: number | string;
   target_volume?: number | string;
   target_dose?: number | string;
@@ -285,29 +286,114 @@ export function serializeToDecaidV2(profile: ProfileItem): Record<string, any> {
 }
 
 /**
- * Strips legacy TCL fields and validates pump discrimination for Decaid's Rea Gateway API (PUT /workflow, POST /machine/profile)
- * Prevents Rea's strict Dart deserializer from stalling or failing with 400.
+ * Strips legacy TCL fields and enforces Decaid OpenAPI schemas
+ * (rest_v1.yml#/components/schemas/Profile & ProfileStep) before PUT /workflow or POST /profiles.
  */
-export function sanitizeProfileForRea(profileData: Record<string, any>): Record<string, any> {
-  const profile = JSON.parse(JSON.stringify(profileData));
-  profile.version = profile.version || "2";
+const VALID_BEVERAGE_TYPES = new Set([
+  "espresso",
+  "calibrate",
+  "cleaning",
+  "manual",
+  "pourover",
+]);
 
-  for (const k of ["type", "legacy_profile_type", "lang", "hidden", "reference_file", "changes_since_last_espresso"]) {
+function toFiniteNumber(val: unknown, fallback = 0): number {
+  const num = Number(val);
+  return Number.isFinite(num) ? num : fallback;
+}
+
+export function sanitizeProfileForRea(
+  profileData: Record<string, any>,
+  sourceProfile?: ProfileItem
+): Record<string, any> {
+  const profile = JSON.parse(JSON.stringify(profileData));
+  profile.version = String(profile.version || "2");
+
+  const explicitTankTemp =
+    sourceProfile?.tank_temperature ??
+    (profile._explicitTankTemp !== undefined ? profile._explicitTankTemp : undefined);
+  delete profile._explicitTankTemp;
+
+  for (const k of [
+    "type",
+    "legacy_profile_type",
+    "lang",
+    "hidden",
+    "reference_file",
+    "changes_since_last_espresso",
+  ]) {
     delete profile[k];
+  }
+
+  // Enforce Profile.beverage_type enum
+  const rawBev = String(profile.beverage_type || "espresso").toLowerCase();
+  profile.beverage_type = VALID_BEVERAGE_TYPES.has(rawBev) ? rawBev : "espresso";
+
+  // Coerce Profile top-level numeric/integer fields per rest_v1.yml
+  if (profile.target_weight !== undefined && profile.target_weight !== null) {
+    profile.target_weight = toFiniteNumber(profile.target_weight, 36);
+  }
+  if (profile.target_volume !== undefined && profile.target_volume !== null) {
+    profile.target_volume = toFiniteNumber(profile.target_volume, 0);
+  }
+  profile.target_volume_count_start = Math.trunc(
+    toFiniteNumber(profile.target_volume_count_start, 0)
+  );
+
+  // tank_temperature is the water-tank preheat setpoint (typically 0), NOT brew temperature
+  if (explicitTankTemp !== undefined && explicitTankTemp !== null) {
+    profile.tank_temperature = toFiniteNumber(explicitTankTemp, 0);
+  } else {
+    const rawTank = Number(profile.tank_temperature);
+    profile.tank_temperature =
+      Number.isFinite(rawTank) && rawTank > 0 && rawTank < 70 ? rawTank : 0;
   }
 
   if (Array.isArray(profile?.steps)) {
     for (const step of profile.steps) {
+      step.pump = step.pump === "flow" ? "flow" : "pressure";
+      step.transition = step.transition === "smooth" ? "smooth" : "fast";
+      step.sensor = step.sensor === "water" ? "water" : "coffee";
+
+      step.temperature = toFiniteNumber(step.temperature, 93);
+      step.seconds = toFiniteNumber(step.seconds, 10);
+      step.volume = toFiniteNumber(step.volume, 0);
+      if (step.weight !== undefined && step.weight !== null && step.weight !== "") {
+        step.weight = toFiniteNumber(step.weight, 0);
+      } else {
+        delete step.weight;
+      }
+
       if (step.pump === "flow") {
+        step.flow = toFiniteNumber(step.flow, 0);
         delete step.pressure;
-      } else if (step.pump === "pressure") {
+      } else {
+        step.pressure = toFiniteNumber(step.pressure, 0);
         delete step.flow;
       }
-      if (step.limiter && (step.limiter.value === 0 || step.limiter.value === "0")) {
-        delete step.limiter;
+
+      if (step.limiter) {
+        const limVal = toFiniteNumber(step.limiter.value, 0);
+        if (limVal <= 0) {
+          delete step.limiter;
+        } else {
+          step.limiter = {
+            value: limVal,
+            range: toFiniteNumber(step.limiter.range, 1.0),
+          };
+        }
       }
-      if (step.exit && step.exit.type !== "pressure" && step.exit.type !== "flow") {
-        delete step.exit;
+
+      if (step.exit) {
+        if (step.exit.type !== "pressure" && step.exit.type !== "flow") {
+          delete step.exit;
+        } else {
+          step.exit = {
+            type: step.exit.type,
+            condition: step.exit.condition === "under" ? "under" : "over",
+            value: toFiniteNumber(step.exit.value, 0),
+          };
+        }
       }
     }
   }

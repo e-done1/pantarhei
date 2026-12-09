@@ -18,8 +18,13 @@ context.md
 .agents/
 AGENTS.md
 GEMINI.md
-docs/
-scripts/
+docs/*
+!docs/api/
+docs/api/*
+!docs/api/rest_v1.yml
+!docs/api/websocket_v1.yml
+scripts/*
+!scripts/check-decaid-contract.mjs
 
 # Decaid local test / dev artifacts
 *.zip

@@ -3,7 +3,21 @@ import type { CafeHeaderConfig } from "../types/header.ts";
 import type { MaintenanceStatus } from "../types/maintenance.ts";
 import { calculateHeaderFit } from "../services/headerFit.ts";
 import { DigitalClock } from "./DigitalClock.tsx";
-import { Paintbrush, Wrench, Play, Thermometer, CheckCircle2 } from "lucide-react";
+import { AnalogClock } from "./AnalogClock.tsx";
+import {
+  Paintbrush,
+  Wrench,
+  Play,
+  Thermometer,
+  CheckCircle2,
+  Moon,
+  PowerOff,
+  AlertTriangle,
+  Droplet,
+  RefreshCw,
+  Flame,
+} from "lucide-react";
+import { activityBadgeLabel, type MachineActivity } from "../services/machineActivity.ts";
 
 interface HomeCafeHeaderProps {
   config: CafeHeaderConfig;
@@ -21,6 +35,9 @@ interface HomeCafeHeaderProps {
   groupTemperature?: number;
   targetGroupTemp?: number;
   isWarmingUp?: boolean;
+  machineActivity?: MachineActivity;
+  isSimplicityMode?: boolean;
+  onToggleSimplicityMode?: () => void;
 }
 
 export const HomeCafeHeader: React.FC<HomeCafeHeaderProps> = ({
@@ -39,6 +56,9 @@ export const HomeCafeHeader: React.FC<HomeCafeHeaderProps> = ({
   groupTemperature = 93.0,
   targetGroupTemp = 93.0,
   isWarmingUp = false,
+  machineActivity,
+  isSimplicityMode = false,
+  onToggleSimplicityMode,
 }) => {
   const isCompactHeight = typeof window !== "undefined" && window.innerHeight < 650;
   const fit = calculateHeaderFit(config, {
@@ -56,9 +76,49 @@ export const HomeCafeHeader: React.FC<HomeCafeHeaderProps> = ({
         maxHeight: `${Math.max(52, fit.maxAllowedHeight)}px`,
       }}
     >
-      {/* 1. Left Corner: Compact Digital Clock */}
-      <div className="flex items-center shrink-0 z-20">
-        <DigitalClock paletteId={clockPaletteId} compact />
+      {/* 1. Left Corner: Clock & Saab-Inspired Simplicity Mode Toggle */}
+      <div className="flex items-center space-x-1.5 shrink-0 z-20">
+        {isSimplicityMode ? (
+          <>
+            <div
+              className="flex items-center space-x-1.5 px-2 py-0.5 rounded-xl bg-slate-900 border border-slate-700/90 shadow-sm"
+              title="Simplicity Mode active"
+            >
+              <AnalogClock size={32} muted={false} paletteId={clockPaletteId} />
+              <span className="hidden sm:inline text-[9.5px] font-mono font-bold uppercase tracking-widest text-amber-300/90">
+                Simple
+              </span>
+            </div>
+            {onToggleSimplicityMode && (
+              <button
+                type="button"
+                onClick={onToggleSimplicityMode}
+                aria-pressed={true}
+                aria-label="Switch back to Standard Telemetry Mode"
+                title="Switch back to Standard Telemetry Mode"
+                className="cursor-pointer rounded-lg transition-all active:scale-95 focus:outline-none"
+              >
+                <DigitalClock paletteId={clockPaletteId} compact miniMuted />
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <DigitalClock paletteId={clockPaletteId} compact />
+            {onToggleSimplicityMode && (
+              <button
+                type="button"
+                onClick={onToggleSimplicityMode}
+                aria-pressed={false}
+                aria-label="Switch to Simplicity Mode"
+                title="Simplicity Mode (Saab Night-Panel view with 4 shot presets)"
+                className="p-1 rounded-xl bg-slate-900/50 hover:bg-slate-800/80 border border-slate-800 hover:border-slate-600 opacity-55 hover:opacity-100 grayscale hover:grayscale-0 transition-all cursor-pointer active:scale-95 flex items-center justify-center"
+              >
+                <AnalogClock size={24} muted paletteId={clockPaletteId} />
+              </button>
+            )}
+          </>
+        )}
       </div>
 
       {/* 2. Center: Customizable Cafe Title & Subtitle */}
@@ -144,7 +204,17 @@ export const HomeCafeHeader: React.FC<HomeCafeHeaderProps> = ({
 
         {/* In Emulator/Simulator mode: keep the simulator action button */}
         {isSimulatorMode && onStartAction && !isExtracting && (
-          isWarmingUp ? (
+          machineActivity?.kind === "sleeping" ? (
+            <button
+              type="button"
+              disabled
+              className="px-2.5 sm:px-3 py-1 rounded-xl bg-slate-900 border border-indigo-500/50 text-indigo-300 text-xs font-semibold flex items-center space-x-1 cursor-not-allowed opacity-80 shadow-md"
+              title="Machine is sleeping. Wake from screensaver before running simulated extraction."
+            >
+              <Moon className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+              <span className="font-bold">Sleeping</span>
+            </button>
+          ) : isWarmingUp ? (
             <button
               type="button"
               disabled
@@ -168,25 +238,131 @@ export const HomeCafeHeader: React.FC<HomeCafeHeaderProps> = ({
           )
         )}
 
-        {/* When NOT in emulator mode: replaces the irrelevant Go button with Heating / Ready status */}
-        {!isSimulatorMode && isMachineConnected && !isExtracting && (
-          isWarmingUp ? (
-            <button
-              type="button"
-              onClick={onOpenPairing}
-              className="px-2.5 sm:px-3 py-1 rounded-xl bg-amber-950/70 hover:bg-amber-900/80 border border-amber-500/60 text-amber-300 text-xs font-semibold flex items-center space-x-1.5 transition-all cursor-pointer shadow-md active:scale-95"
-              title={`Group head warming up (${groupTemperature.toFixed(1)}°C / ${targetGroupTemp.toFixed(1)}°C). Extraction is disabled until ready. Tap to view status.`}
-            >
-              <Thermometer className="w-3.5 h-3.5 text-amber-400 shrink-0 animate-pulse" />
-              <span className="font-extrabold tracking-wide uppercase">Heating</span>
-              <span className="hidden sm:inline font-mono text-[11px] text-amber-200/90 font-medium">
-                {groupTemperature.toFixed(1)}°C → {targetGroupTemp.toFixed(1)}°C
-              </span>
-              <span className="sm:hidden font-mono text-[10px] text-amber-200/90 font-medium">
-                {groupTemperature.toFixed(0)}°→{targetGroupTemp.toFixed(0)}°
-              </span>
-            </button>
-          ) : (
+        {/* When NOT in emulator mode: replaces the irrelevant Go button with state-aware status */}
+        {!isSimulatorMode && isMachineConnected && !isExtracting && (() => {
+          const kind = machineActivity?.kind;
+          if (kind === "sleeping") {
+            return (
+              <button
+                type="button"
+                onClick={onOpenPairing}
+                className="px-2.5 sm:px-3 py-1 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-indigo-500/50 text-indigo-200 text-xs font-semibold flex items-center space-x-1.5 transition-all cursor-pointer shadow-md active:scale-95"
+                title={`DE1 is sleeping (${groupTemperature.toFixed(1)}°C). Tap to inspect or wake.`}
+              >
+                <Moon className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+                <span className="font-extrabold tracking-wide uppercase">SLEEPING</span>
+                <span className="hidden sm:inline font-mono text-[11px] text-slate-400 font-medium">
+                  {groupTemperature.toFixed(1)}°C
+                </span>
+              </button>
+            );
+          }
+          if (kind === "heaterOff") {
+            return (
+              <button
+                type="button"
+                onClick={onOpenPairing}
+                className="px-2.5 sm:px-3 py-1 rounded-xl bg-rose-950/80 hover:bg-rose-900/90 border border-rose-500/70 text-rose-200 text-xs font-semibold flex items-center space-x-1.5 transition-all cursor-pointer shadow-md active:scale-95"
+                title="DE1 front heater switch is off (errorNoAC). Turn on heater switch before brewing."
+              >
+                <PowerOff className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+                <span className="font-extrabold tracking-wide uppercase">HEATER OFF</span>
+                <span className="hidden sm:inline font-mono text-[11px] text-rose-200/80 font-medium">No AC</span>
+              </button>
+            );
+          }
+          if (kind === "error" && machineActivity?.kind === "error") {
+            return (
+              <button
+                type="button"
+                onClick={onOpenPairing}
+                className="px-2.5 sm:px-3 py-1 rounded-xl bg-red-950/90 hover:bg-red-900 border border-red-500 text-red-200 text-xs font-semibold flex items-center space-x-1.5 transition-all cursor-pointer shadow-md active:scale-95"
+                title={`DE1 reported fault: ${machineActivity.fault}. Tap for status.`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5 text-red-300 shrink-0" />
+                <span className="font-extrabold tracking-wide uppercase">FAULT: {machineActivity.fault}</span>
+              </button>
+            );
+          }
+          if (kind === "needsWater") {
+            return (
+              <button
+                type="button"
+                onClick={onOpenPairing}
+                className="px-2.5 sm:px-3 py-1 rounded-xl bg-rose-950/80 hover:bg-rose-900/90 border border-sky-400/80 text-sky-100 text-xs font-semibold flex items-center space-x-1.5 transition-all cursor-pointer shadow-md active:scale-95"
+                title="Water tank needs refilling before extraction."
+              >
+                <Droplet className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                <span className="font-extrabold tracking-wide uppercase">REFILL WATER</span>
+              </button>
+            );
+          }
+          if (kind === "fwUpgrade") {
+            return (
+              <button
+                type="button"
+                onClick={onOpenPairing}
+                className="px-2.5 sm:px-3 py-1 rounded-xl bg-purple-950/80 hover:bg-purple-900/80 border border-purple-400/70 text-purple-200 text-xs font-semibold flex items-center space-x-1.5 transition-all cursor-pointer shadow-md active:scale-95"
+                title="DE1 firmware upgrade in progress."
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-purple-300 shrink-0 animate-spin" />
+                <span className="font-extrabold tracking-wide uppercase">FW UPDATE</span>
+              </button>
+            );
+          }
+          if (kind === "calibration" || kind === "selfTest" || kind === "busy") {
+            return (
+              <button
+                type="button"
+                onClick={onOpenPairing}
+                className="px-2.5 sm:px-3 py-1 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-sky-500/60 text-sky-200 text-xs font-semibold flex items-center space-x-1.5 transition-all cursor-pointer shadow-md active:scale-95"
+                title={`DE1 status: ${activityBadgeLabel(machineActivity!)}`}
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                <span className="font-extrabold tracking-wide uppercase">{activityBadgeLabel(machineActivity!)}</span>
+              </button>
+            );
+          }
+          if (
+            kind === "steam" ||
+            kind === "hotWater" ||
+            kind === "flush" ||
+            kind === "steamRinse" ||
+            kind === "cleaning" ||
+            kind === "descaling"
+          ) {
+            return (
+              <button
+                type="button"
+                onClick={onOpenPairing}
+                className="px-2.5 sm:px-3 py-1 rounded-xl bg-amber-950/75 hover:bg-amber-900/80 border border-sky-400/60 text-amber-200 text-xs font-semibold flex items-center space-x-1.5 transition-all cursor-pointer shadow-md active:scale-95 animate-pulse"
+                title={`Active operation: ${activityBadgeLabel(machineActivity!)}`}
+              >
+                <Flame className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span className="font-extrabold tracking-wide uppercase">{activityBadgeLabel(machineActivity!)}</span>
+              </button>
+            );
+          }
+          if (kind === "booting" || kind === "warmingUp" || isWarmingUp) {
+            return (
+              <button
+                type="button"
+                onClick={onOpenPairing}
+                className="px-2.5 sm:px-3 py-1 rounded-xl bg-amber-950/70 hover:bg-amber-900/80 border border-amber-500/60 text-amber-300 text-xs font-semibold flex items-center space-x-1.5 transition-all cursor-pointer shadow-md active:scale-95"
+                title={`Group head warming up (${groupTemperature.toFixed(1)}°C / ${targetGroupTemp.toFixed(1)}°C). Extraction is disabled until ready. Tap to view status.`}
+              >
+                <Thermometer className="w-3.5 h-3.5 text-amber-400 shrink-0 animate-pulse" />
+                <span className="font-extrabold tracking-wide uppercase">Heating</span>
+                <span className="hidden sm:inline font-mono text-[11px] text-amber-200/90 font-medium">
+                  {groupTemperature.toFixed(1)}°C → {targetGroupTemp.toFixed(1)}°C
+                </span>
+                <span className="sm:hidden font-mono text-[10px] text-amber-200/90 font-medium">
+                  {groupTemperature.toFixed(0)}°→{targetGroupTemp.toFixed(0)}°
+                </span>
+              </button>
+            );
+          }
+          return (
             <button
               type="button"
               onClick={onOpenPairing}
@@ -199,8 +375,8 @@ export const HomeCafeHeader: React.FC<HomeCafeHeaderProps> = ({
                 {groupTemperature.toFixed(1)}°C
               </span>
             </button>
-          )
-        )}
+          );
+        })()}
 
         {/* Machine Pairing / Connection Status Indicator (High Contrast: White on Slate-900) */}
         {isMachineConnected && !isSimulatorMode && (

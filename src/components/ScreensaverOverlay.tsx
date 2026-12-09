@@ -8,6 +8,7 @@ import {
 interface ScreensaverOverlayProps {
   config: ScreensaverConfig;
   isMachineActive: boolean; // True if espresso, steam, or rinse is running
+  isMachineSleeping?: boolean;
   onScreensaverActivate?: () => void;
   onScreensaverWake?: () => void;
 }
@@ -15,6 +16,7 @@ interface ScreensaverOverlayProps {
 export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
   config,
   isMachineActive,
+  isMachineSleeping = false,
   onScreensaverActivate,
   onScreensaverWake,
 }) => {
@@ -40,24 +42,46 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
   const [quadrant, setQuadrant] = useState(0);
 
   const lastActivityRef = useRef<number>(Date.now());
+  const wakingLockRef = useRef<boolean>(false);
+  const prevExternalSleepRef = useRef<boolean | undefined>(undefined);
 
-  // Activity tracking: Reset idle timer on any pointer, touch, or key action
+  const dismissAndWake = () => {
+    lastActivityRef.current = Date.now();
+    if (!isActive || wakingLockRef.current) return;
+    wakingLockRef.current = true;
+    setIsActive(false);
+    onScreensaverWake?.();
+    setTimeout(() => {
+      wakingLockRef.current = false;
+    }, 400);
+  };
+
+  // Sync screensaver with external DE1 sleep / wake events (Apple Home, physical button)
+  useEffect(() => {
+    const prev = prevExternalSleepRef.current;
+    if (isMachineSleeping === true && !isActive) {
+      setIsActive(true);
+    } else if (prev === true && isMachineSleeping === false && isActive) {
+      lastActivityRef.current = Date.now();
+      setIsActive(false);
+    }
+    prevExternalSleepRef.current = isMachineSleeping;
+  }, [isMachineSleeping, isActive]);
+
+  // Activity tracking: Reset idle timer on explicit press/touch/key action (never pointermove)
   useEffect(() => {
     const handleUserActivity = () => {
       lastActivityRef.current = Date.now();
       if (isActive) {
-        setIsActive(false);
-        onScreensaverWake?.();
+        dismissAndWake();
       }
     };
 
-    window.addEventListener("pointermove", handleUserActivity, { passive: true });
     window.addEventListener("pointerdown", handleUserActivity, { passive: true });
     window.addEventListener("touchstart", handleUserActivity, { passive: true });
     window.addEventListener("keydown", handleUserActivity, { passive: true });
 
     return () => {
-      window.removeEventListener("pointermove", handleUserActivity);
       window.removeEventListener("pointerdown", handleUserActivity);
       window.removeEventListener("touchstart", handleUserActivity);
       window.removeEventListener("keydown", handleUserActivity);
@@ -79,6 +103,11 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
         return;
       }
 
+      if (isMachineSleeping) {
+        lastActivityRef.current = Date.now();
+        return;
+      }
+
       const idleMs = Date.now() - lastActivityRef.current;
       const timeoutMs = config.idleTimeoutMinutes * 60 * 1000;
 
@@ -89,7 +118,7 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
     }, 2000);
 
     return () => clearInterval(interval);
-  }, [config.enabled, config.idleTimeoutMinutes, isMachineActive, isActive]);
+  }, [config.enabled, config.idleTimeoutMinutes, isMachineActive, isMachineSleeping, isActive]);
 
   // Live time ticker
   useEffect(() => {
@@ -155,7 +184,7 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
 
   return (
     <div
-      onClick={() => setIsActive(false)}
+      onClick={dismissAndWake}
       className="fixed inset-0 z-50 overflow-hidden bg-black select-none cursor-pointer animate-in fade-in duration-700"
     >
       {/* Background Slideshow Image with Dimming */}
@@ -201,7 +230,7 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
         {/* Subtle Machine Status Indicator */}
         <div className="flex items-center space-x-2 mt-3 text-xs text-slate-400 font-sans">
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span>Decent DE1 · Standing by</span>
+          <span>{isMachineSleeping ? "Decent DE1 · Sleeping" : "Decent DE1 · Standing by"}</span>
         </div>
       </div>
 

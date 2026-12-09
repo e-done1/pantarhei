@@ -83,20 +83,20 @@ test("Screensaver Image Pool: Default monochromatic collection provides complete
 
 test("Decaid Plugins: Manifest includes key ecosystem integrations", () => {
   const ids = KNOWN_DECAID_PLUGINS.map((p) => p.id);
-  assert.ok(ids.includes("dye2"), "Includes Describe Your Espresso (DYE2)");
-  assert.ok(ids.includes("visualizer"), "Includes Visualizer.coffee cloud uploader");
+  assert.ok(ids.includes("dye2.reaplugin"), "Includes Describe Your Espresso (DYE2)");
+  assert.ok(ids.includes("visualizer.reaplugin"), "Includes Visualizer.coffee cloud uploader");
   assert.ok(ids.includes("smart_grinder"), "Includes Smart Grinder BLE bridge");
   assert.ok(ids.includes("auto_tare"), "Includes Gravimetric Auto-Tare Engine");
 
   // DYE2 verification
-  const dye2 = KNOWN_DECAID_PLUGINS.find((p) => p.id === "dye2");
+  const dye2 = KNOWN_DECAID_PLUGINS.find((p) => p.id === "dye2.reaplugin");
   assert.ok(dye2);
   assert.equal(dye2.category, "sensory");
   assert.equal(dye2.hasSettings, true);
   assert.ok(dye2.homepageUrl?.includes("dye2"));
 
   // Visualizer verification
-  const visualizer = KNOWN_DECAID_PLUGINS.find((p) => p.id === "visualizer");
+  const visualizer = KNOWN_DECAID_PLUGINS.find((p) => p.id === "visualizer.reaplugin");
   assert.ok(visualizer);
   assert.equal(visualizer.category, "cloud");
   assert.ok(visualizer.homepageUrl?.includes("visualizer.coffee"));

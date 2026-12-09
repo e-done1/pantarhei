@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import type { TelemetryPoint } from "../services/telemetrySimulator.ts";
+import { decaid } from "../services/decaidConnection.ts";
 import type { PantaBean } from "../types/bean.ts";
 import { generateShotCardBlob } from "../services/shotCardGenerator.ts";
 import QRCode from "qrcode";
@@ -26,6 +27,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [downloadUrl, setDownloadUrl] = useState<string>("");
   const [copied, setCopied] = useState(false);
+  const [cardDataUrl, setCardDataUrl] = useState<string>("");
   const [isGenerating, setIsGenerating] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -170,28 +172,17 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     async function initCardAndQr() {
       setIsGenerating(true);
       try {
-        // 1. Resolve network host IP for Wi-Fi mobile scanning
-        let hostIp = window.location.hostname;
-        const port = window.location.port || "3000";
+        // 1. Resolve network host IP from Decaid /api/v1/info
+        const gwIp = decaid.getGatewayLocalIp();
+        const hostIp = gwIp && gwIp !== "localhost" ? gwIp : window.location.hostname;
+        const port = window.location.port || (gwIp ? String(decaid.getPort()) : "3000");
 
-        try {
-          const res = await fetch("/api/network-info");
-          if (res.ok) {
-            const data = await res.json();
-            if (data.ip && data.ip !== "localhost") {
-              hostIp = data.ip;
-            }
-          }
-        } catch {
-          // Keep window.location.hostname
-        }
-
-        const directPngUrl = `http://${hostIp}:${port}/latest_shot.png`;
+        const directPngUrl = `http://${hostIp}:${port}/`;
         if (isCancelled) return;
         setDownloadUrl(directPngUrl);
 
-        // 2. Render high-res shot card & upload to /api/shot/save
-        await generateShotCardBlob({
+        // 2. Render high-res shot card PNG DataURL & Blob directly in browser
+        const { dataUrl } = await generateShotCardBlob({
           bean,
           history,
           dose,
@@ -204,8 +195,11 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
           rating,
           tags: selectedTags,
         });
+        if (!isCancelled) {
+          setCardDataUrl(dataUrl);
+        }
 
-        // 3. Generate scannable QR Code PNG DataURL pointing directly to latest_shot.png
+        // 3. Generate scannable QR Code PNG DataURL pointing directly to Decaid Gateway URL
         const qrUrl = await QRCode.toDataURL(directPngUrl, {
           margin: 1,
           width: 150,
@@ -235,9 +229,10 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   }, [bean, history, dose, finalYield, extractionTime, peakPressure, avgFlow, tds, calculatedEy, rating, selectedTags]);
 
   const handleDownloadDirectly = () => {
+    if (!cardDataUrl) return;
     const link = document.createElement("a");
-    link.href = "/latest_shot.png";
-    link.download = "latest_shot.png";
+    link.href = cardDataUrl;
+    link.download = `shot_card_${Date.now()}.png`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

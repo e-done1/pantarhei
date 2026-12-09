@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { MachineSnapshot, TelemetryPoint } from "../services/telemetrySimulator.ts";
+import { decaid } from "../services/decaidConnection.ts";
 import type { PantaBean } from "../types/bean.ts";
 import QRCode from "qrcode";
 import {
@@ -94,8 +95,36 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   lastShotHistory = [],
   onOpenSummaryModal,
 }) => {
-  const isWaterLow = machine.waterLevelMl < 250;
+  const isPlumbed = Boolean(machine.hasRefillKit);
+  const hasLiveWaterMm = typeof machine.waterLevelMm === "number";
+  const isWaterLow = isPlumbed
+    ? false
+    : hasLiveWaterMm
+    ? (machine.waterLevelMm ?? 0) <= (machine.waterRefillLevelMm ?? 5)
+    : machine.waterLevelMl < 250;
+  const isSleepingOrOff =
+    machine.state === "sleeping" ||
+    machine.activity?.kind === "sleeping" ||
+    machine.activity?.kind === "heaterOff";
   const graphCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [canvasSize, setCanvasSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
+
+  useEffect(() => {
+    const canvas = graphCanvasRef.current;
+    if (!canvas || typeof ResizeObserver === "undefined") return;
+    const updateSize = () => {
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      setCanvasSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+    };
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, []);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [hoveredPoint, setHoveredPoint] = useState<TelemetryPoint | null>(null);
 
@@ -248,22 +277,11 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
 
     async function generateDirectQr() {
       try {
-        let hostIp = window.location.hostname;
-        const port = window.location.port || "3000";
+        const gwIp = decaid.getGatewayLocalIp();
+        const hostIp = gwIp && gwIp !== "localhost" ? gwIp : window.location.hostname;
+        const port = window.location.port || (gwIp ? String(decaid.getPort()) : "3000");
 
-        try {
-          const res = await fetch("/api/network-info");
-          if (res.ok) {
-            const data = await res.json();
-            if (data.ip && data.ip !== "localhost") {
-              hostIp = data.ip;
-            }
-          }
-        } catch {
-          // Keep window.location.hostname
-        }
-
-        const directPngUrl = `http://${hostIp}:${port}/latest_shot.png`;
+        const directPngUrl = `http://${hostIp}:${port}/`;
         const qrUrl = await QRCode.toDataURL(directPngUrl, {
           margin: 1,
           width: 90,
@@ -879,7 +897,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       ctx.textBaseline = "middle";
       ctx.fillText("Cockpit Standby · Telemetry live · Ready to brew", padLeft + plotW / 2, padTop + plotH / 2);
     }
-  }, [lastShotHistory, lastShotSummary, visibility, stepMarkers, hoveredPoint, dRdtSeries, channelingEvents]);
+  }, [lastShotHistory, lastShotSummary, visibility, stepMarkers, hoveredPoint, dRdtSeries, channelingEvents, canvasSize]);
 
   // Pointer & Touch Handlers for Non-Obscured Continuous Graph Scrubbing
   const handlePointerInteraction = (clientX: number) => {
@@ -979,7 +997,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
             <span className="text-[9px] sm:text-[10px] lg:text-[11px] font-bold font-mono text-white">
               {machine.groupTemperature.toFixed(1)}°C
             </span>
-            {machine.groupTemperature < (machine.targetGroupTemp - 1.5) && (
+            {!isSleepingOrOff && machine.groupTemperature < (machine.targetGroupTemp - 1.5) && (
               <span className="text-[8.5px] lg:text-[9.5px] font-mono text-amber-400 font-medium">
                 → {machine.targetGroupTemp.toFixed(1)}°C
               </span>
@@ -992,7 +1010,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
             <span className="text-[9px] sm:text-[10px] lg:text-[11px] font-bold font-mono text-white">
               {machine.targetSteamTemp === 0 ? "Off" : `${machine.steamTemperature.toFixed(0)}°C`}
             </span>
-            {machine.targetSteamTemp > 0 && machine.steamTemperature < (machine.targetSteamTemp - 3.0) && (
+            {!isSleepingOrOff && machine.targetSteamTemp > 0 && machine.steamTemperature < (machine.targetSteamTemp - 3.0) && (
               <span className="text-[8.5px] lg:text-[9.5px] font-mono text-amber-400 font-medium">
                 → {machine.targetSteamTemp.toFixed(0)}°C
               </span>
@@ -1010,7 +1028,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
           </span>
         </div>
 
-        {/* Right: Water Level in Milliliters */}
+        {/* Right: Water Level (live mm / Plumbed or simulator ml) */}
         <div
           className={`flex items-center space-x-1 lg:space-x-1.5 px-2 py-0.5 lg:py-1 rounded-full border transition-all shrink-0 ${
             isWaterLow
@@ -1023,7 +1041,11 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
             Water:
           </span>
           <span className="text-[9px] sm:text-[10px] lg:text-[11px] font-bold font-mono text-white">
-            {Math.round(machine.waterLevelMl)} ml
+            {isPlumbed
+              ? "Plumbed"
+              : hasLiveWaterMm
+              ? `${Math.round(machine.waterLevelMm!)} mm`
+              : `${Math.round(machine.waterLevelMl)} ml`}
           </span>
         </div>
       </div>
@@ -1247,10 +1269,6 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
               {visibility.channelFlags ? <Eye className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5" />}
             </button>
           </div>
-
-          <span className="text-[10px] text-decent-muted font-mono hidden md:inline">
-            {hoveredPoint ? "Scrubbing Active" : "Touch / hover to inspect"}
-          </span>
         </div>
 
         {/* 3. Expanded Full-Size Telemetry Graph Canvas (Dominates the Middle Pane, Adapts Dynamically) */}
@@ -1268,78 +1286,69 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
             onPointerLeave={() => setHoveredPoint(null)}
           />
 
-          {/* Vertical Non-Numeric Sensitivity Slider (Appears when Flags toggle is ON) */}
-          {visibility.channelFlags && (
-            <div className="absolute right-2 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center bg-slate-950 border border-slate-700 rounded-xl p-1 shadow-2xl transition-all duration-300 select-none">
-              {/* Header with mini warning icon */}
-              <div className="flex flex-col items-center mb-0.5 pb-0.5 border-b border-white/10" title="Channeling Sensitivity">
-                <AlertTriangle className="w-3 h-3 text-red-400" />
-                <span className="text-[7.5px] uppercase font-bold text-slate-300 tracking-tighter mt-0.5">
-                  Sens
-                </span>
-              </div>
-
-              {/* 3-Step Vertical Non-Numeric Track */}
-              <div className="flex flex-col space-y-0.5 my-0.5">
-                {/* 1. Sensitive (High) */}
-                <button
-                  type="button"
-                  onClick={() => handleSensitivityChange("sensitive")}
-                  className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex flex-col items-center justify-center transition-all cursor-pointer ${
-                    channelSensitivity === "sensitive"
-                      ? "bg-amber-400 text-slate-950 font-black shadow-md border border-amber-300 scale-105"
-                      : "hover:bg-slate-800 text-slate-300 hover:text-white border border-transparent"
-                  }`}
-                  title="Sensitive: Flags subtle micro-fissures and minor flow surges"
-                >
-                  <span className="text-[8px] sm:text-[9px] font-bold font-mono">HIGH</span>
-                </button>
-
-                {/* Vertical track line */}
-                <div className="w-0.5 h-1 bg-white/20 self-center rounded-full" />
-
-                {/* 2. Moderate (Med - Default) */}
-                <button
-                  type="button"
-                  onClick={() => handleSensitivityChange("moderate")}
-                  className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex flex-col items-center justify-center transition-all cursor-pointer ${
-                    channelSensitivity === "moderate"
-                      ? "bg-sky-400 text-slate-950 font-black shadow-md border border-sky-300 scale-105"
-                      : "hover:bg-slate-800 text-slate-300 hover:text-white border border-transparent"
-                  }`}
-                  title="Moderate: Flags standard structural fissures and notable surges"
-                >
-                  <span className="text-[8px] sm:text-[9px] font-bold font-mono">MED</span>
-                </button>
-
-                {/* Vertical track line */}
-                <div className="w-0.5 h-1 bg-white/20 self-center rounded-full" />
-
-                {/* 3. Low (Macro / Blowouts only) */}
-                <button
-                  type="button"
-                  onClick={() => handleSensitivityChange("low")}
-                  className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex flex-col items-center justify-center transition-all cursor-pointer ${
-                    channelSensitivity === "low"
-                      ? "bg-purple-400 text-slate-950 font-black shadow-md border border-purple-300 scale-105"
-                      : "hover:bg-slate-800 text-slate-300 hover:text-white border border-transparent"
-                  }`}
-                  title="Low: Flags only major crater blowouts and puck collapse"
-                >
-                  <span className="text-[8px] sm:text-[9px] font-bold font-mono">LOW</span>
-                </button>
-              </div>
-
-              {/* Active mode indicator */}
-              <div className="mt-0.5 pt-0.5 border-t border-white/10 text-[7px] font-mono text-center uppercase tracking-tighter text-amber-400 font-bold">
-                {channelSensitivity === "sensitive" ? "Sens." : channelSensitivity === "moderate" ? "Mod." : "Low"}
-              </div>
+          {/* Non-blocking Touch / Hover Inspect Hint inside Plot Area */}
+          {lastShotHistory.length > 0 && (
+            <div className="absolute bottom-8 left-14 z-10 pointer-events-none px-2.5 py-0.5 rounded-full bg-slate-950/80 border border-slate-700/60 text-[10.5px] text-slate-300/90 font-mono backdrop-blur-sm">
+              {hoveredPoint ? "Scrubbing Active" : "Touch / hover graph to inspect"}
             </div>
           )}
 
-          {/* Dynamic Floating Readout Bubble in a Fixed, Non-Obscured Position (Top-Right) */}
+          {/* Larger, Readable Horizontal Sensitivity Control anchored at Top-Right of Graph */}
+          {visibility.channelFlags && (
+            <div
+              className="absolute top-2.5 right-3 z-20 flex items-center space-x-1.5 bg-slate-950/95 border border-slate-600/85 rounded-xl px-3 py-1.5 shadow-2xl backdrop-blur-md select-none"
+              title="Channeling Detection Sensitivity"
+            >
+              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+              <span className="text-[11px] uppercase font-bold text-slate-300 tracking-wider pr-1 border-r border-white/15">
+                Sensitivity
+              </span>
+              <button
+                type="button"
+                onClick={() => handleSensitivityChange("sensitive")}
+                className={`px-3 py-1 rounded-lg text-xs font-extrabold font-mono transition-all cursor-pointer ${
+                  channelSensitivity === "sensitive"
+                    ? "bg-amber-400 text-slate-950 shadow-md border border-amber-300"
+                    : "hover:bg-slate-800 text-slate-300 hover:text-white border border-transparent"
+                }`}
+                title="Sensitive: Flags subtle micro-fissures and minor flow surges"
+              >
+                High
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSensitivityChange("moderate")}
+                className={`px-3 py-1 rounded-lg text-xs font-extrabold font-mono transition-all cursor-pointer ${
+                  channelSensitivity === "moderate"
+                    ? "bg-sky-400 text-slate-950 shadow-md border border-sky-300"
+                    : "hover:bg-slate-800 text-slate-300 hover:text-white border border-transparent"
+                }`}
+                title="Moderate: Flags standard structural fissures and notable surges"
+              >
+                Med
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSensitivityChange("low")}
+                className={`px-3 py-1 rounded-lg text-xs font-extrabold font-mono transition-all cursor-pointer ${
+                  channelSensitivity === "low"
+                    ? "bg-purple-400 text-slate-950 shadow-md border border-purple-300"
+                    : "hover:bg-slate-800 text-slate-300 hover:text-white border border-transparent"
+                }`}
+                title="Low: Flags only major crater blowouts and puck collapse"
+              >
+                Low
+              </button>
+            </div>
+          )}
+
+          {/* Dynamic Floating Readout Bubble in a Fixed, Non-Obscured Position */}
           {hoveredPoint && (
-            <div className="absolute top-3 right-14 z-20 pointer-events-none p-3 rounded-2xl bg-slate-950/90 border border-slate-700/80 backdrop-blur-md shadow-2xl flex flex-col space-y-1.5 min-w-[220px] animate-in fade-in zoom-in-95 duration-100">
+            <div
+              className={`absolute ${
+                visibility.channelFlags ? "top-14 right-3" : "top-3 right-3"
+              } z-20 pointer-events-none p-3 rounded-2xl bg-slate-950/90 border border-slate-700/80 backdrop-blur-md shadow-2xl flex flex-col space-y-1.5 min-w-[220px] animate-in fade-in zoom-in-95 duration-100`}
+            >
               {/* Channeling Warning Alert Banner (if near suspect event) */}
               {hoveredChannelEvent && visibility.channelFlags && (
                 <div className="px-2.5 py-1 rounded-xl bg-red-950/90 border border-red-500/80 text-red-200 flex items-center space-x-1.5 text-[10px] font-bold shadow-sm animate-pulse">

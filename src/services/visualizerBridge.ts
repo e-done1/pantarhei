@@ -43,12 +43,14 @@ export function saveVisualizerSettings(cfg: VisualizerPluginConfig): void {
   } catch {}
 }
 
+export const VISUALIZER_PLUGIN_ID = "visualizer.reaplugin";
+
 /**
- * Loads Visualizer settings from Decaid's plugin endpoint
+ * Loads Visualizer settings from Decaid's plugin endpoint (/api/v1/plugins/visualizer.reaplugin/settings)
  */
 export async function fetchVisualizerSettings(baseUrl: string): Promise<VisualizerPluginConfig> {
   try {
-    const res = await fetch(`${baseUrl}/api/v1/plugins/visualizer/settings`, {
+    const res = await fetch(`${baseUrl}/api/v1/plugins/${VISUALIZER_PLUGIN_ID}/settings`, {
       signal: AbortSignal.timeout(3000),
     });
     if (res.ok) {
@@ -72,7 +74,7 @@ export async function persistVisualizerSettings(
   saveVisualizerSettings(cfg);
 
   try {
-    const res = await fetch(`${baseUrl}/api/v1/plugins/visualizer/settings`, {
+    const res = await fetch(`${baseUrl}/api/v1/plugins/${VISUALIZER_PLUGIN_ID}/settings`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(cfg),
@@ -80,7 +82,7 @@ export async function persistVisualizerSettings(
     });
     return res.ok;
   } catch {
-    return true; // Local cached fallback
+    return false;
   }
 }
 
@@ -154,7 +156,7 @@ export async function uploadShotToVisualizer(
   }
 
   try {
-    const res = await fetch(`${baseUrl}/api/v1/plugins/visualizer/upload`, {
+    const res = await fetch(`${baseUrl}/api/v1/plugins/${VISUALIZER_PLUGIN_ID}/upload`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

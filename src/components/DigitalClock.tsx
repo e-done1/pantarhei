@@ -71,12 +71,14 @@ interface DigitalClockProps {
   paletteId?: string;
   customPalette?: Partial<ClockPalette>;
   compact?: boolean;
+  miniMuted?: boolean;
 }
 
 export const DigitalClock: React.FC<DigitalClockProps> = ({
   paletteId = "cyberpunk",
   customPalette,
   compact = false,
+  miniMuted = false,
 }) => {
   const [now, setNow] = useState(new Date());
 
@@ -97,6 +99,18 @@ export const DigitalClock: React.FC<DigitalClockProps> = ({
     month: "short",
     day: "numeric",
   });
+
+  if (compact && miniMuted) {
+    return (
+      <div className="flex items-center justify-center px-1.5 py-0.5 rounded-lg bg-slate-900/60 border border-slate-800/90 opacity-60 hover:opacity-90 grayscale transition-opacity select-none">
+        <div className="font-mono text-[11px] font-semibold tracking-wider text-slate-400 flex items-baseline leading-none">
+          <span>{hours}</span>
+          <span className="mx-0.5 text-slate-500">:</span>
+          <span>{minutes}</span>
+        </div>
+      </div>
+    );
+  }
 
   if (compact) {
     return (

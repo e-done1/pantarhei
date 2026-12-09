@@ -1,0 +1,416 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  deriveMachineActivity,
+  isWarmingActivity,
+  isHeaterOffActivity,
+  isBrewingActivity,
+  isActiveOpActivity,
+  activityBadgeLabel,
+  parseShotLifecycle,
+} from "../src/services/machineActivity.ts";
+import { sanitizeProfileForRea } from "../src/types/profile.ts";
+import {
+  DYE2_PLUGIN_ID,
+  normalizeEnjoymentScore,
+  formatShotForDYE,
+  syncShotToDYE,
+  readDYE2Store,
+} from "../src/services/dyeBridge.ts";
+import {
+  setDecaidPluginEnabled,
+  KNOWN_DECAID_PLUGINS,
+} from "../src/types/plugin.ts";
+import { DecaidClient } from "../src/services/decaidConnection.ts";
+
+test("deriveMachineActivity: maps all 20 Decaid states, substates, and predicates", () => {
+  const states = [
+    "booting",
+    "busy",
+    "idle",
+    "sleeping",
+    "heating",
+    "preheating",
+    "espresso",
+    "hotWater",
+    "flush",
+    "steam",
+    "steamRinse",
+    "skipStep",
+    "cleaning",
+    "descaling",
+    "calibration",
+    "selfTest",
+    "airPurge",
+    "needsWater",
+    "error",
+    "fwUpgrade",
+    "schedIdle",
+    "disconnected",
+    null,
+  ];
+
+  const substates = [
+    "idle",
+    "preparingForShot",
+    "preinfusion",
+    "pouring",
+    "pouringDone",
+    "cleaningStart",
+    "cleaingGroup",
+    "cleaningGroup",
+    "cleanSoaking",
+    "cleaningSteam",
+    "pausedSteam",
+    "puffing",
+    "refillStopped",
+    "errorNaN",
+    "errorTSensor",
+    "errorNoAC",
+  ];
+
+  for (const state of states) {
+    for (const substate of substates) {
+      const activity = deriveMachineActivity(state, substate);
+      assert.ok(activity && activity.kind, `Expected valid activity for ${state}/${substate}`);
+      assert.equal(typeof activityBadgeLabel(activity), "string");
+    }
+  }
+
+  // Specific critical edge cases
+  const heaterOff = deriveMachineActivity("idle", "errorNoAC");
+  assert.deepEqual(heaterOff, { kind: "heaterOff" });
+  assert.equal(isHeaterOffActivity(heaterOff), true);
+  assert.equal(isWarmingActivity(heaterOff), false);
+  assert.equal(isActiveOpActivity(heaterOff), false);
+
+  const warming = deriveMachineActivity("idle", "preparingForShot");
+  assert.deepEqual(warming, { kind: "warmingUp" });
+  assert.equal(isWarmingActivity(warming), true);
+
+  assert.deepEqual(deriveMachineActivity("idle", "errorTSensor"), {
+    kind: "error",
+    fault: "errorTSensor",
+  });
+
+  const brewHeat = deriveMachineActivity("espresso", "preparingForShot");
+  assert.deepEqual(brewHeat, { kind: "espresso", phase: "heating" });
+  assert.equal(isBrewingActivity(brewHeat), true);
+  assert.equal(isActiveOpActivity(brewHeat), true);
+
+  assert.deepEqual(deriveMachineActivity("espresso", "preinfusion"), {
+    kind: "espresso",
+    phase: "preinfusion",
+  });
+  assert.deepEqual(deriveMachineActivity("espresso", "pouring"), {
+    kind: "espresso",
+    phase: "pouring",
+  });
+  assert.deepEqual(deriveMachineActivity("espresso", "pouringDone"), {
+    kind: "espresso",
+    phase: "done",
+  });
+
+  assert.deepEqual(deriveMachineActivity("cleaning", "cleaingGroup"), {
+    kind: "cleaning",
+    phase: "group",
+  });
+  assert.deepEqual(deriveMachineActivity("cleaning", "cleaningGroup"), {
+    kind: "cleaning",
+    phase: "group",
+  });
+  assert.deepEqual(deriveMachineActivity("cleaning", "cleaningStart"), {
+    kind: "cleaning",
+    phase: "start",
+  });
+  assert.deepEqual(deriveMachineActivity("cleaning", "cleanSoaking"), {
+    kind: "cleaning",
+    phase: "soak",
+  });
+  assert.deepEqual(deriveMachineActivity("cleaning", "cleaningSteam"), {
+    kind: "cleaning",
+    phase: "steam",
+  });
+  assert.deepEqual(deriveMachineActivity("airPurge", null), {
+    kind: "steam",
+    phase: "purging",
+  });
+  assert.deepEqual(deriveMachineActivity("disconnected", null), { kind: "offline" });
+  assert.deepEqual(deriveMachineActivity(null, null), { kind: "offline" });
+});
+
+test("parseShotLifecycle: parses /ws/v1/machine/shotState lifecycle frames", () => {
+  const pouring = parseShotLifecycle({ state: "pouring", shotId: "abc-123" });
+  assert.ok(pouring);
+  assert.equal(pouring.state, "pouring");
+  assert.equal(pouring.shotId, "abc-123");
+
+  const finished = parseShotLifecycle({ state: "finished", shotId: "abc-123", scaleLost: true });
+  assert.ok(finished);
+  assert.equal(finished.state, "finished");
+  assert.equal(finished.scaleLost, true);
+
+  const aborted = parseShotLifecycle({
+    state: "idle",
+    decision: { kind: "abort", reason: "noScale" },
+  });
+  assert.ok(aborted);
+  assert.equal(aborted.decisionKind, "abort");
+  assert.equal(aborted.decisionReason, "noScale");
+
+  assert.equal(parseShotLifecycle({ state: "unknown" }), null);
+});
+
+test("sanitizeProfileForRea: enforces OpenAPI numeric types, tank_temperature default 0, and pump discriminator", () => {
+  const raw = {
+    title: "Test Flow Profile",
+    version: "2",
+    beverage_type: "espresso",
+    target_weight: "36.5",
+    target_volume: "42",
+    target_volume_count_start: "2.9",
+    tank_temperature: 93, // mistakenly copied brew temp should be zeroed
+    type: "advanced",
+    legacy_profile_type: "settings_2c",
+    lang: "en",
+    hidden: "0",
+    steps: [
+      {
+        name: "Preinfuse",
+        pump: "flow",
+        transition: "fast",
+        sensor: "coffee",
+        temperature: "93.2",
+        seconds: "10",
+        volume: "0",
+        pressure: "9.0",
+        flow: "2.4",
+      },
+      {
+        name: "Extract",
+        pump: "pressure",
+        transition: "smooth",
+        sensor: "water",
+        temperature: "92.0",
+        seconds: "25",
+        volume: "36",
+        pressure: "8.5",
+        flow: "1.8",
+      },
+    ],
+  };
+
+  const sanitized = sanitizeProfileForRea(raw);
+  assert.equal(sanitized.target_weight, 36.5);
+  assert.equal(sanitized.target_volume, 42);
+  assert.equal(sanitized.target_volume_count_start, 2);
+  assert.equal(sanitized.tank_temperature, 0);
+  assert.equal(sanitized.type, undefined);
+  assert.equal(sanitized.legacy_profile_type, undefined);
+  assert.equal(sanitized.lang, undefined);
+  assert.equal(sanitized.hidden, undefined);
+
+  assert.equal(sanitized.steps[0].temperature, 93.2);
+  assert.equal(sanitized.steps[0].seconds, 10);
+  assert.equal(sanitized.steps[0].flow, 2.4);
+  assert.equal("pressure" in sanitized.steps[0], false);
+
+  assert.equal(sanitized.steps[1].pressure, 8.5);
+  assert.equal("flow" in sanitized.steps[1], false);
+
+  // Explicit low tank_temperature (e.g. 45C) from sourceProfile is preserved
+  const withExplicitTank = sanitizeProfileForRea(raw, {
+    id: "p1",
+    title: "Warm Tank",
+    author: "Test",
+    category: "classic",
+    tank_temperature: 45,
+  } as any);
+  assert.equal(withExplicitTank.tank_temperature, 45);
+});
+
+test("dyeBridge: enjoyment normalization, DecaidShotUpdatePayload, PUT-only syncShotToDYE, and read-only store", async () => {
+  assert.equal(normalizeEnjoymentScore(8.5), 8.5);
+  assert.equal(normalizeEnjoymentScore(85), 8.5);
+  assert.equal(normalizeEnjoymentScore(105), 10);
+  assert.equal(normalizeEnjoymentScore(-2), 0);
+
+  const payload = formatShotForDYE({
+    id: "shot-xyz",
+    timestamp: 1700000000000,
+    beanName: "Worka Sakaro",
+    roaster: "Sey",
+    profileTitle: "Blooming",
+    targetDose: 18,
+    actualDose: 18.2,
+    targetYield: 40,
+    actualYield: 41.5,
+    durationSeconds: 31,
+    tds: 9.4,
+    ey: 21.4,
+    rating: 88,
+    baristaNotes: undefined,
+    equipment: {
+      grinder: "Weber EG-1",
+      burrs: "Ultra Low Fines",
+      basket: "VST 18g",
+      tampers: ["Force Tamper"],
+    },
+  } as any);
+
+  assert.equal(payload.annotations.actualDoseWeight, 18.2);
+  assert.equal(payload.annotations.actualYield, 41.5);
+  assert.equal(payload.annotations.enjoyment, 8.8);
+  assert.equal(payload.annotations.espressoNotes, "");
+  assert.ok(Array.isArray(payload.annotations.extras?.equipmentIds));
+  assert.ok(Array.isArray(payload.annotations.extras?.equipmentNames));
+  assert.equal(
+    (payload.annotations.extras?.equipmentIds as string[]).length,
+    (payload.annotations.extras?.equipmentNames as string[]).length
+  );
+
+  const originalFetch = globalThis.fetch;
+  const requests: Array<{ url: string; method?: string; body?: string }> = [];
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({
+        url: String(input),
+        method: init?.method,
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+      return { ok: true, json: async () => null } as any;
+    }) as typeof fetch;
+
+    const ok = await syncShotToDYE("http://localhost:8080", {
+      id: "shot-xyz",
+      timestamp: 1700000000000,
+      beanName: "Worka",
+      roaster: "Sey",
+      profileTitle: "Blooming",
+      targetDose: 18,
+      actualDose: 18,
+      targetYield: 36,
+      actualYield: 36,
+      durationSeconds: 28,
+    } as any);
+
+    assert.equal(ok, true);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].method, "PUT");
+    assert.equal(requests[0].url, "http://localhost:8080/api/v1/shots/shot-xyz");
+    assert.equal(requests[0].url.includes("/plugins/dye2/shots"), false);
+    assert.equal(requests[0].url.includes("/annotation"), false);
+
+    const storeItems = await readDYE2Store("http://localhost:8080", "recipes");
+    assert.deepEqual(storeItems, []);
+    assert.equal(requests[1].method, "GET");
+    assert.equal(
+      requests[1].url,
+      `http://localhost:8080/api/v1/store/${DYE2_PLUGIN_ID}/recipes`
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("plugin: official .reaplugin IDs and POST enable/disable endpoints", async () => {
+  const ids = KNOWN_DECAID_PLUGINS.map((p) => p.id);
+  assert.equal(ids.includes("dye2.reaplugin"), true);
+  assert.equal(ids.includes("visualizer.reaplugin"), true);
+
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; method?: string }> = [];
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), method: init?.method });
+      return { ok: true, json: async () => ({}) } as any;
+    }) as typeof fetch;
+
+    assert.equal(await setDecaidPluginEnabled("http://localhost:8080", "dye2.reaplugin", true), true);
+    assert.equal(await setDecaidPluginEnabled("http://localhost:8080", "dye2.reaplugin", false), true);
+    assert.equal(calls[0].method, "POST");
+    assert.equal(calls[0].url, "http://localhost:8080/api/v1/plugins/dye2.reaplugin/enable");
+    assert.equal(calls[1].method, "POST");
+    assert.equal(calls[1].url, "http://localhost:8080/api/v1/plugins/dye2.reaplugin/disable");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("DecaidClient: setScreensaverIdle and startEspresso state guards & block_no_scale handling", async () => {
+  const client = new DecaidClient();
+  const calls: Array<{ url: string; method?: string }> = [];
+  const originalFetch = globalThis.fetch;
+
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, method: init?.method });
+      if (url.endsWith("/api/v1/machine/state/espresso")) {
+        return {
+          ok: false,
+          status: 400,
+          json: async () => ({
+            type: "block_no_scale",
+            details: "Stop-at-weight requires a connected scale.",
+          }),
+        } as any;
+      }
+      return { ok: true, status: 200, json: async () => ({}) } as any;
+    }) as typeof fetch;
+
+    (client as any).isLiveMachineConnected = true;
+    (client as any).baseUrl = "http://localhost:8080";
+
+    // 1. Sleeping -> setScreensaverIdle must NOT wake machine by calling /machine/state/idle
+    (client as any).lastMachineSnapshot = {
+      state: "sleeping",
+      rawState: "sleeping",
+      rawSubstate: "idle",
+      activity: { kind: "sleeping" },
+      groupTemperature: 25,
+      targetGroupTemp: 93,
+    };
+    (client as any).machineInfo.state = "sleeping";
+    await client.setScreensaverIdle();
+    assert.equal(calls.length, 0);
+
+    // 2. Idle -> setScreensaverIdle calls PUT /api/v1/machine/state/idle
+    (client as any).lastMachineSnapshot.state = "idle";
+    (client as any).lastMachineSnapshot.activity = { kind: "idle" };
+    (client as any).machineInfo.state = "idle";
+    await client.setScreensaverIdle();
+    assert.equal(calls.some((c) => c.method === "PUT" && c.url.endsWith("/api/v1/machine/state/idle")), true);
+
+    // 3. startEspresso pre-flight guards block without HTTP espresso call
+    for (const guardKind of ["heaterOff", "sleeping", "needsWater", "warmingUp"] as const) {
+      calls.length = 0;
+      (client as any).lastMachineSnapshot = {
+        state: guardKind === "sleeping" ? "sleeping" : guardKind === "needsWater" ? "needsWater" : "idle",
+        activity: { kind: guardKind },
+        groupTemperature: guardKind === "warmingUp" ? 72 : 93,
+        targetGroupTemp: 93,
+      };
+      const blocked = await client.startEspresso(36);
+      assert.equal(blocked.ok, false);
+      assert.ok(blocked.error);
+      assert.equal(calls.some((c) => c.url.endsWith("/api/v1/machine/state/espresso")), false);
+    }
+
+    // 4. Ready state with 400 block_no_scale surfaces error cleanly without throwing
+    calls.length = 0;
+    (client as any).lastMachineSnapshot = {
+      state: "idle",
+      rawState: "idle",
+      rawSubstate: "idle",
+      activity: { kind: "idle" },
+      groupTemperature: 93,
+      targetGroupTemp: 93,
+    };
+    const noScale = await client.startEspresso(36);
+    assert.equal(noScale.ok, false);
+    assert.ok(noScale.error?.includes("Stop-at-weight requires a connected scale"));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

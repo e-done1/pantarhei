@@ -21,18 +21,18 @@ export interface DecaidPluginManifest {
 
 export const KNOWN_DECAID_PLUGINS: DecaidPluginManifest[] = [
   {
-    id: "dye2",
+    id: "dye2.reaplugin",
     name: "Describe Your Espresso (DYE2)",
     author: "Decent Community / reaplugin",
-    version: "2.4.1",
-    description: "Deep sensory profiling, interactive flavor wheel annotations, and taste descriptors for pulled shots.",
+    version: "0.1.46",
+    description: "Deep sensory profiling, beans & batches tracking, recipes, and taste descriptors for pulled shots.",
     category: "sensory",
     enabled: true,
     hasSettings: true,
     homepageUrl: "https://github.com/decentespresso/dye2",
   },
   {
-    id: "visualizer",
+    id: "visualizer.reaplugin",
     name: "Visualizer.coffee Cloud Uploader",
     author: "Miha Rekar",
     version: "1.8.0",
@@ -123,20 +123,24 @@ export async function discoverDecaidPlugins(baseUrl: string): Promise<DecaidPlug
 }
 
 /**
- * Updates plugin active/enabled status in Decaid
+ * Enables or disables a plugin in Decaid using the official
+ * POST /api/v1/plugins/{id}/enable or /disable endpoints.
  */
 export async function setDecaidPluginEnabled(
   baseUrl: string,
   pluginId: string,
   enabled: boolean
 ): Promise<boolean> {
+  const action = enabled ? "enable" : "disable";
   try {
-    const res = await fetch(`${baseUrl}/api/v1/plugins/${pluginId}/settings`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled }),
-      signal: AbortSignal.timeout(3000),
-    });
+    const res = await fetch(
+      `${baseUrl}/api/v1/plugins/${encodeURIComponent(pluginId)}/${action}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(3000),
+      }
+    );
     return res.ok;
   } catch {
     return false;

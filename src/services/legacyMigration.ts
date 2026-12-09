@@ -324,7 +324,18 @@ export function parseDecaidProfile(item: any): ProfileItem | null {
   const notes = String(p.notes || "").trim();
   const author = String(p.author || "Decent").trim();
   const beverage_type = p.beverage_type || "espresso";
-  const target_temperature = Number(p.tank_temperature || p.target_temperature || 93.0);
+  const tank_temperature =
+    typeof p.tank_temperature === "number"
+      ? p.tank_temperature
+      : p.tank_temperature !== undefined && !isNaN(Number(p.tank_temperature))
+      ? Number(p.tank_temperature)
+      : 0;
+  const target_temperature = Number(
+    p.target_temperature ||
+      p.steps?.[0]?.temperature ||
+      (tank_temperature >= 70 ? tank_temperature : 0) ||
+      93.0
+  );
   const target_weight = Number(p.target_weight || p.final_desired_shot_weight || 36.0);
   const target_volume = Number(p.target_volume || 0);
 
@@ -353,6 +364,7 @@ export function parseDecaidProfile(item: any): ProfileItem | null {
     beverage_type,
     notes,
     target_temperature,
+    tank_temperature,
     target_weight,
     target_volume,
     steps: steps.length > 0 ? steps : undefined,
@@ -419,6 +431,21 @@ export function parseDecaidShot(item: any): ShotRecord | null {
 
   const coffee = parseCoffeeDetails(ctx.coffeeName, ctx.coffeeRoaster);
   const eq = parseEquipmentDetails(ctx.grinderModel, ctx.grinderSetting);
+  const extras = annotations.extras || {};
+  const ctxExtras = ctx.extras || {};
+  const extraEq = extras.equipment || {};
+  const extraEquipmentNames: string[] = Array.isArray(extras.equipmentNames)
+    ? extras.equipmentNames.map(String)
+    : [];
+  const basketFromExtras =
+    extras.basketName || ctxExtras.basketName || extraEq.basket || eq.basket;
+  const grinderFromShot = extraEq.grinder || eq.grinder;
+  const burrsFromShot = ctx.grinderBurrs || extraEq.burrs || eq.burrs;
+  const tampersFromShot: string[] = Array.isArray(extraEq.tampers) && extraEq.tampers.length > 0
+    ? extraEq.tampers
+    : extraEquipmentNames.filter((n) => n.toLowerCase().includes("tamper")).length > 0
+    ? extraEquipmentNames.filter((n) => n.toLowerCase().includes("tamper"))
+    : eq.tampers;
 
   const targetDose = Number(ctx.targetDoseWeight || annotations.actualDoseWeight || 18.0);
   const targetYield = Number(ctx.targetYield || annotations.actualYield || 36.0);
@@ -429,27 +456,34 @@ export function parseDecaidShot(item: any): ShotRecord | null {
   const profileTitle = item.workflow?.name || item.workflow?.profile?.title || "Decent Profile";
   const profileId = item.workflow?.id;
 
-  const tags: string[] = [
-    "Imported from Decaid",
-    coffee.countryOfOrigin,
-    coffee.process,
-    coffee.roaster,
-    eq.grinder,
-    eq.burrs,
-    eq.basket,
-    ...eq.tampers,
-  ].filter(Boolean) as string[];
+  const extraTags = Array.isArray(extras.tags) ? extras.tags.map(String) : [];
+  const tags: string[] = extraTags.length > 0
+    ? extraTags
+    : [
+        "Imported from Decaid",
+        coffee.countryOfOrigin,
+        coffee.process,
+        coffee.roaster,
+        grinderFromShot,
+        burrsFromShot,
+        basketFromExtras,
+        ...tampersFromShot,
+      ].filter(Boolean) as string[];
 
   const baristaNotesParts: string[] = [];
-  if (ctx.baristaName) baristaNotesParts.push(`Barista: ${ctx.baristaName}`);
-  if (ctx.drinkerName) baristaNotesParts.push(`Drinker: ${ctx.drinkerName}`);
-  if (ctx.grinderSetting) baristaNotesParts.push(`Prep: ${ctx.grinderSetting}`);
+  if (annotations.espressoNotes) {
+    baristaNotesParts.push(String(annotations.espressoNotes));
+  } else {
+    if (ctx.baristaName) baristaNotesParts.push(`Barista: ${ctx.baristaName}`);
+    if (ctx.drinkerName) baristaNotesParts.push(`Drinker: ${ctx.drinkerName}`);
+    if (ctx.grinderSetting) baristaNotesParts.push(`Prep: ${ctx.grinderSetting}`);
+  }
 
   return {
     id: item.id || `decaid-${timestamp}`,
     timestamp,
     dateFormatted,
-    beanId: `bean-${normalizeProfileTitle(coffee.name)}`,
+    beanId: String(ctxExtras.beanId || `bean-${normalizeProfileTitle(coffee.name)}`),
     beanName: coffee.name,
     roaster: coffee.roaster,
     countryOfOrigin: coffee.countryOfOrigin,
@@ -459,17 +493,17 @@ export function parseDecaidShot(item: any): ShotRecord | null {
     targetDose,
     targetYield,
     grindSetting: eq.grindSetting,
-    basket: eq.basket || "CB",
+    basket: basketFromExtras || "CB",
     waterTemperature: 93.0,
     equipment: {
-      grinder: eq.grinder,
-      burrs: eq.burrs,
-      basket: eq.basket,
-      scale: eq.scale,
-      tampers: eq.tampers,
-      distributors: eq.distributors,
-      wdt: [],
-      rdt: [],
+      grinder: grinderFromShot,
+      burrs: burrsFromShot,
+      basket: basketFromExtras,
+      scale: extraEq.scale || eq.scale,
+      tampers: tampersFromShot,
+      distributors: Array.isArray(extraEq.distributors) ? extraEq.distributors : eq.distributors,
+      wdt: Array.isArray(extraEq.wdt) ? extraEq.wdt : [],
+      rdt: Array.isArray(extraEq.rdt) ? extraEq.rdt : [],
     },
     actualDose,
     actualYield,
@@ -1087,23 +1121,35 @@ export async function syncFromDecaidGateway(
       else if (rl.includes("medium")) roastProfile = "Medium";
       else if (rl.includes("dark")) roastProfile = "Dark";
 
+      const altitudeText = Array.isArray(rb.altitude) && rb.altitude.length > 0
+        ? `${rb.altitude.join("-")}m`
+        : details.altitude;
+
+      const totalGrams =
+        typeof batch?.weight === "number" && batch.weight > 0 ? batch.weight : 250;
+      const remainingGrams =
+        typeof batch?.weightRemaining === "number" && batch.weightRemaining >= 0
+          ? batch.weightRemaining
+          : totalGrams;
+
       const beanEntry = createNewBeanEntry({
         id: rb.id,
         name: details.name,
         roaster: details.roaster,
-        countryOfOrigin: details.countryOfOrigin,
-        region: details.region,
-        process: details.process,
-        varietal: details.varietal,
-        altitude: details.altitude,
+        countryOfOrigin: rb.country || details.countryOfOrigin,
+        region: rb.region || details.region,
+        process: rb.processing || details.process,
+        varietal: Array.isArray(rb.variety) && rb.variety.length > 0 ? rb.variety : details.varietal,
+        altitude: altitudeText,
+        roastDate: batch?.roastDate || undefined,
         roastProfile,
         isFrozen: Boolean(batch?.frozen),
         baristaNotes: rb.notes || undefined,
         archived: Boolean(rb.archived || batch?.archived),
         createdAt: rb.createdAt,
         updatedAt: rb.updatedAt,
-        totalGrams: 250,
-        remainingGrams: 250,
+        totalGrams,
+        remainingGrams,
       });
 
       discoveredBeansMap.set(beanKey, beanEntry);
@@ -1365,4 +1411,67 @@ export async function processMigrationFiles(
       duplicateCount: dedupShots.duplicateCount,
     },
   };
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Persists a PantaBean back to Decaid Gateway (/api/v1/beans) so DYE2 and
+ * other skins stay synchronized when beans are created or edited in PantaRhei.
+ */
+export async function saveBeanToDecaid(
+  baseUrl: string,
+  bean: PantaBean
+): Promise<string | null> {
+  if (!bean.name || !bean.roaster) return null;
+
+  const variety = Array.isArray(bean.varietal)
+    ? bean.varietal
+    : typeof bean.varietal === "string" && bean.varietal.trim()
+    ? bean.varietal.split(/[,/]/).map((s) => s.trim()).filter(Boolean)
+    : undefined;
+
+  let altitudeNumbers: number[] | undefined;
+  if (typeof bean.altitude === "string") {
+    const matches = bean.altitude.match(/\d{3,4}/g);
+    if (matches && matches.length > 0) {
+      altitudeNumbers = matches.slice(0, 2).map((n) => parseInt(n, 10));
+    }
+  }
+
+  const patchPayload: Record<string, unknown> = {
+    roaster: bean.roaster,
+    name: bean.name,
+    ...(bean.countryOfOrigin ? { country: bean.countryOfOrigin } : {}),
+    ...(bean.region ? { region: bean.region } : {}),
+    ...(bean.process ? { processing: bean.process } : {}),
+    ...(variety && variety.length > 0 ? { variety } : {}),
+    ...(altitudeNumbers ? { altitude: altitudeNumbers } : {}),
+    ...(bean.baristaNotes ? { notes: bean.baristaNotes } : {}),
+    ...(bean.archived !== undefined ? { archived: Boolean(bean.archived) } : {}),
+  };
+
+  try {
+    if (bean.id && UUID_REGEX.test(bean.id)) {
+      const res = await fetch(`${baseUrl}/api/v1/beans/${encodeURIComponent(bean.id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patchPayload),
+        signal: createTimeoutSignal(4000),
+      });
+      if (res.ok) return bean.id;
+    }
+
+    const createRes = await fetch(`${baseUrl}/api/v1/beans`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patchPayload),
+      signal: createTimeoutSignal(4000),
+    });
+    if (!createRes.ok) return null;
+    const created = await createRes.json().catch(() => null);
+    return created?.id || null;
+  } catch {
+    return null;
+  }
 }

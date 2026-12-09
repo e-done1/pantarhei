@@ -284,22 +284,25 @@ test("Import Preview: Generates accurate diff counts before import", () => {
   assert.equal(preview.shotsDiff.duplicateCount, 1);
 });
 
-test("DYE2 Integration: formatShotForDYE matches Decaid DYE2 standard schema", () => {
+test("DYE2 Integration: formatShotForDYE matches Decaid ShotAnnotations + WorkflowContext schema", () => {
   const dyePayload = formatShotForDYE(SAMPLE_SHOTS[0]);
-  assert.equal(dyePayload.version, 2);
-  assert.equal(dyePayload.id, "shot-1");
-  assert.equal(dyePayload.bean.name, "Worka Sakaro");
-  assert.equal(dyePayload.profile.title, "Sey Nordic Flow");
-  assert.equal(dyePayload.recipe.dose_grams, 18);
-  assert.equal(dyePayload.recipe.actual_yield_grams, 45.2);
-  assert.equal(dyePayload.sensory.rating, 9.0);
-  assert.ok(dyePayload.sensory.tags.includes("Floral"));
+  assert.equal(dyePayload.workflow?.context?.coffeeName, "Worka Sakaro");
+  assert.equal(dyePayload.workflow?.context?.targetDoseWeight, 18);
+  assert.equal(dyePayload.annotations.actualDoseWeight, 18);
+  assert.equal(dyePayload.annotations.actualYield, 45.2);
+  assert.equal(dyePayload.annotations.enjoyment, 9.0);
+  const tags = dyePayload.annotations.extras?.tags as string[];
+  assert.ok(tags.includes("Floral"));
 });
 
-test("DYE2 Integration: syncHistoryToDYE processes historical archive with progress", async () => {
+test("DYE2 Integration: syncHistoryToDYE processes historical archive with progress via PUT /api/v1/shots/{id}", async () => {
   const originalFetch = globalThis.fetch;
   try {
-    globalThis.fetch = (async () => ({ ok: true, json: async () => ({ status: "ok" }) } as any));
+    const requests: Array<{ url: string; method?: string }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({ url: String(input), method: init?.method });
+      return { ok: true, json: async () => ({ status: "ok" }) } as any;
+    });
     let progressCount = 0;
     const result = await syncHistoryToDYE("http://localhost:8080", SAMPLE_SHOTS, (current, total) => {
       progressCount++;
@@ -309,6 +312,9 @@ test("DYE2 Integration: syncHistoryToDYE processes historical archive with progr
     assert.equal(result.synced, 1);
     assert.equal(result.failed, 0);
     assert.equal(progressCount, 1);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].method, "PUT");
+    assert.ok(requests[0].url.includes("/api/v1/shots/shot-1"));
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -349,13 +355,12 @@ test("DYE2 Edit Synchronization: Edited shot TDS, EY, tasting notes, and recipe 
   };
 
   const dyePayload = formatShotForDYE(updatedShot);
-  assert.equal(dyePayload.id, originalShot.id, "Shot ID preserved for in-place edit");
-  assert.equal(dyePayload.extraction.tds, 9.8, "TDS updated in DYE extraction schema");
-  assert.equal(dyePayload.extraction.ey, 24.61, "EY% updated in DYE extraction schema");
-  assert.equal(dyePayload.sensory.rating, 9.5, "Sensory rating updated");
-  assert.deepEqual(dyePayload.sensory.tags, ["Sweet", "Floral", "Bergamot"], "Sensory tags updated");
-  assert.equal(dyePayload.sensory.barista_notes, "VST refractometer reading 9.8% TDS. Very floral, sweet finish.");
-  assert.equal(dyePayload.recipe.grind_setting, "4.0", "Grind setting updated");
+  assert.equal(dyePayload.annotations.drinkTds, 9.8, "TDS updated in Decaid ShotAnnotations schema");
+  assert.equal(dyePayload.annotations.drinkEy, 24.61, "EY% updated in Decaid ShotAnnotations schema");
+  assert.equal(dyePayload.annotations.enjoyment, 9.5, "Sensory enjoyment updated on 0-10 scale");
+  assert.deepEqual(dyePayload.annotations.extras?.tags, ["Sweet", "Floral", "Bergamot"], "Sensory tags updated");
+  assert.equal(dyePayload.annotations.espressoNotes, "VST refractometer reading 9.8% TDS. Very floral, sweet finish.");
+  assert.equal(dyePayload.workflow?.context?.grinderSetting, "4.0", "Grind setting updated");
 
   // Verify syncShotToDYE handles the edited shot without error
   const origFetch = globalThis.fetch;
