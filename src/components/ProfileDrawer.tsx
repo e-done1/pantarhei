@@ -171,7 +171,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
             category: catKey,
             beverage_type: p.beverage_type,
             notes: p.notes,
-            target_temperature: p.tank_temperature ? parseFloat(p.tank_temperature) : 93.0,
+            target_temperature: p.steps?.[0]?.temperature ? parseFloat(p.steps[0].temperature) : 93.0,
             target_weight: p.target_weight ? parseFloat(p.target_weight) : 36.0,
             steps: p.steps,
             isCustom: false,

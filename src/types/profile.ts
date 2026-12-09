@@ -249,6 +249,16 @@ export function generateProfileFilename(title: string, extension: "json" | "tcl"
  * Serializes a PantaRhei Profile into standard Decaid v2 JSON format
  * Matches Decaid's defaultProfiles/*.json structure.
  */
+/**
+ * Clamps DE1 water-tank preheat temperature to valid operating range (0 or < 70°C).
+ * High values (>= 70°C, mistakenly copied from brew temperature) make DE1 firmware
+ * enter `heatWaterTank` and run the pump continuously during warmup.
+ */
+export function sanitizeTankTemperature(value: unknown): number {
+  const num = Number(value);
+  return Number.isFinite(num) && num > 0 && num < 70 ? num : 0;
+}
+
 export function serializeToDecaidV2(profile: ProfileItem): Record<string, any> {
   const steps = (profile.steps || createDefaultProfileSteps()).map((step) => ({
     name: step.name || "Step",
@@ -272,7 +282,7 @@ export function serializeToDecaidV2(profile: ProfileItem): Record<string, any> {
     notes: profile.notes?.trim() || "",
     beverage_type: profile.beverage_type || "espresso",
     steps,
-    tank_temperature: String(profile.target_temperature || "93.0"),
+    tank_temperature: String(sanitizeTankTemperature(profile.tank_temperature)),
     target_weight: String(profile.target_weight || "36"),
     target_volume: String(profile.target_volume || "0"),
     target_volume_count_start: "0",
@@ -342,11 +352,9 @@ export function sanitizeProfileForRea(
 
   // tank_temperature is the water-tank preheat setpoint (typically 0), NOT brew temperature
   if (explicitTankTemp !== undefined && explicitTankTemp !== null) {
-    profile.tank_temperature = toFiniteNumber(explicitTankTemp, 0);
+    profile.tank_temperature = sanitizeTankTemperature(explicitTankTemp);
   } else {
-    const rawTank = Number(profile.tank_temperature);
-    profile.tank_temperature =
-      Number.isFinite(rawTank) && rawTank > 0 && rawTank < 70 ? rawTank : 0;
+    profile.tank_temperature = sanitizeTankTemperature(profile.tank_temperature);
   }
 
   if (Array.isArray(profile?.steps)) {

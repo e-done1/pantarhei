@@ -227,6 +227,18 @@ test("sanitizeProfileForRea: enforces OpenAPI numeric types, tank_temperature de
     tank_temperature: 45,
   } as any);
   assert.equal(withExplicitTank.tank_temperature, 45);
+
+  // Poisoned high tank_temperature (>= 70C) from sourceProfile MUST be zeroed to 0
+  for (const badTemp of [87, 93]) {
+    const cleansed = sanitizeProfileForRea(raw, {
+      id: "p2",
+      title: "Poisoned",
+      author: "Test",
+      category: "peony",
+      tank_temperature: badTemp,
+    } as any);
+    assert.equal(cleansed.tank_temperature, 0);
+  }
 });
 
 test("dyeBridge: enjoyment normalization, DecaidShotUpdatePayload, PUT-only syncShotToDYE, and read-only store", async () => {
@@ -410,6 +422,106 @@ test("DecaidClient: setScreensaverIdle and startEspresso state guards & block_no
     const noScale = await client.startEspresso(36);
     assert.equal(noScale.ok, false);
     assert.ok(noScale.error?.includes("Stop-at-weight requires a connected scale"));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("DecaidClient: connectLiveMachine hydrates state read-only and selectProfile strips steamSettings and >=70 tank_temperature", async () => {
+  const client = new DecaidClient();
+  const calls: Array<{ url: string; method?: string; body?: string }> = [];
+  const originalFetch = globalThis.fetch;
+
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method || "GET";
+      const body = typeof init?.body === "string" ? init.body : undefined;
+      calls.push({ url, method, body });
+
+      if (url.endsWith("/api/v1/machine/state")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            state: { state: "heating", substate: "heatWaterHeater" },
+            groupTemperature: 76.4,
+            targetGroupTemperature: 87.0,
+            steamTemperature: 132,
+            targetSteamTemperature: 134,
+          }),
+        } as any;
+      }
+      if (url.endsWith("/api/v1/machine/info")) {
+        return { ok: true, status: 200, json: async () => ({ model: "DE1PRO", GHC: true }) } as any;
+      }
+      if (url.endsWith("/api/v1/info")) {
+        return { ok: true, status: 200, json: async () => ({ version: "0.9.3" }) } as any;
+      }
+      if (url.endsWith("/api/v1/machine/waterLevels")) {
+        return { ok: true, status: 200, json: async () => ({ currentLevel: 30, refillLevel: 5 }) } as any;
+      }
+      if (url.endsWith("/api/v1/devices")) {
+        return { ok: true, status: 200, json: async () => [] } as any;
+      }
+      if (url.endsWith("/api/v1/workflow") && method === "GET") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ name: "Peony/FlowHUNB1.6", steamSettings: { targetTemperature: 134 } }),
+        } as any;
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) } as any;
+    }) as typeof fetch;
+
+    const connected = await client.connectLiveMachine("127.0.0.1", 8080);
+    assert.equal(connected, true);
+
+    // 1. connectLiveMachine must perform zero PUT/POST calls
+    const writeCalls = calls.filter((c) => c.method && c.method !== "GET");
+    assert.equal(writeCalls.length, 0, "connectLiveMachine must never issue PUT/POST writes");
+    assert.equal(client.getMachineInfo().state, "heating");
+    assert.equal(client.getMachineInfo().headTemp, 76.4);
+    assert.equal(client.getMachineInfo().targetHeadTemp, 87.0);
+    assert.equal(client.getMachineInfo().targetSteamTemp, 134);
+
+    // 2. fetchWorkflow reads GET /api/v1/workflow
+    const wf = await client.fetchWorkflow();
+    assert.equal(wf?.name, "Peony/FlowHUNB1.6");
+
+    // 3. selectProfile strips >=70 tank_temperature and omits steamSettings unless requested
+    calls.length = 0;
+    await client.selectProfile(
+      {
+        id: "peony-test",
+        title: "Peony/FlowHUNB1.6",
+        author: "Decent",
+        category: "peony",
+        target_temperature: 87,
+        tank_temperature: 87,
+        target_weight: 34,
+        steps: [
+          {
+            name: "Fill",
+            pump: "flow",
+            transition: "fast",
+            sensor: "coffee",
+            temperature: "87.0",
+            flow: "6.0",
+            seconds: "6.0",
+            volume: "100",
+            weight: "0",
+          },
+        ],
+      } as any,
+      { dose: 18.6, targetYield: 34.0 }
+    );
+
+    const putWf = calls.find((c) => c.method === "PUT" && c.url.endsWith("/api/v1/workflow"));
+    assert.ok(putWf?.body);
+    const parsedBody = JSON.parse(putWf!.body!);
+    assert.equal(parsedBody.profile.tank_temperature, 0);
+    assert.equal("steamSettings" in parsedBody, false);
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -18,7 +18,7 @@ import { uploadShotToVisualizer, loadVisualizerSettings } from "./services/visua
 import { buildBackupEnvelope, saveAutoBackup } from "./services/backupManager.ts";
 import curatedProfilesData from "./assets/profiles/curated_profiles.json";
 import { loadCustomProfilesFromStorage } from "./types/profile.ts";
-import { syncFromDecaidGateway, saveBeanToDecaid } from "./services/legacyMigration.ts";
+import { syncFromDecaidGateway, saveBeanToDecaid, parseDecaidProfile } from "./services/legacyMigration.ts";
 import {
   loadSimplicityMode,
   saveSimplicityMode,
@@ -436,7 +436,10 @@ export function App() {
             beverage_type: p.beverage_type,
             notes: p.notes,
             target_temperature: Number.isFinite(step0Temp) ? step0Temp : 93.0,
-            tank_temperature: p.tank_temperature ? parseFloat(p.tank_temperature) : 0,
+            tank_temperature: (() => {
+              const rawTank = p.tank_temperature ? parseFloat(p.tank_temperature) : 0;
+              return Number.isFinite(rawTank) && rawTank > 0 && rawTank < 70 ? rawTank : 0;
+            })(),
             target_weight: p.target_weight ? parseFloat(p.target_weight) : 36.0,
             steps: p.steps,
             isCustom: false,
@@ -587,7 +590,6 @@ export function App() {
     decaid.triggerHeating({
       targetGroupTemp,
       targetSteamTemp,
-      profile: activeProfile,
       steamConfig,
     });
   }, [activeProfile, steamConfig]);
@@ -613,23 +615,112 @@ export function App() {
 
   useEffect(() => {
     if (machineStatus !== "connected" || bootSyncedRef.current) return;
-    if (machine.state !== "idle") return;
     bootSyncedRef.current = true;
-    if (activeProfile) {
-      decaid.selectProfile(activeProfile, {
-        dose: coffeeConfig.dose,
-        targetYield: coffeeConfig.targetYield,
-        coffeeName: activeBean?.name,
-        coffeeRoaster: activeBean?.roaster,
-        grinderModel: activeEquipment?.grinder,
-        grinderBurrs: activeEquipment?.burrs,
-        grinderSetting: activeBean?.targetGrind,
-        basketName: activeEquipment?.basket,
-        equipment: activeEquipment,
-        steamConfig,
-      });
-    }
-  }, [machineStatus, machine.state]);
+    void (async () => {
+      const wf = await decaid.fetchWorkflow();
+      if (!wf) return;
+
+      let resolvedProfileId: string | undefined;
+      if (wf.profile) {
+        const parsed = parseDecaidProfile(wf.profile);
+        if (parsed) {
+          const matched = allAvailableProfiles.find(
+            (p) => p.title.toLowerCase() === parsed.title.toLowerCase() || p.id === parsed.id
+          );
+          const resolved: ProfileItem =
+            parsed.steps && parsed.steps.length > 0
+              ? { ...(matched || {}), ...parsed, id: matched?.id || parsed.id }
+              : matched || parsed;
+          resolvedProfileId = resolved.id || resolved.title;
+          setActiveProfile(resolved);
+          setActiveProfileTitle(resolved.title);
+          try {
+            localStorage.setItem("pantarhei_active_profile_title", resolved.title);
+          } catch {}
+        }
+      }
+
+      if (wf.context || wf.profile?.target_weight != null) {
+        const rawDose = Number(wf.context?.targetDoseWeight);
+        const rawYield = Number(wf.context?.targetYield ?? wf.profile?.target_weight);
+        setCoffeeConfig((prev) => {
+          const nextDose = Number.isFinite(rawDose) && rawDose > 0 ? rawDose : prev.dose;
+          const nextYield = Number.isFinite(rawYield) && rawYield > 0 ? rawYield : prev.targetYield;
+          const ratio = nextDose > 0 ? (nextYield / nextDose).toFixed(1) : "2.0";
+          const nextCfg = {
+            ...prev,
+            dose: nextDose,
+            targetYield: nextYield,
+            ratioText: `1:${ratio}`,
+            profileId: resolvedProfileId || prev.profileId,
+          };
+          try {
+            localStorage.setItem("pantarhei_coffee_config", JSON.stringify(nextCfg));
+          } catch {}
+          return nextCfg;
+        });
+
+        const ctxBeanId = wf.context?.extras?.dye?.beanId ?? wf.context?.beanId;
+        const ctxCoffeeName = wf.context?.coffeeName;
+        if (ctxBeanId || ctxCoffeeName) {
+          const matchedBean =
+            beans.find((b) => ctxBeanId && b.id === ctxBeanId) ||
+            beans.find(
+              (b) => ctxCoffeeName && b.name.toLowerCase() === String(ctxCoffeeName).toLowerCase()
+            );
+          if (matchedBean) {
+            setActiveBean(matchedBean);
+            try {
+              localStorage.setItem("pantarhei_active_bean_id", matchedBean.id);
+            } catch {}
+          }
+        }
+      }
+
+      if (wf.steamSettings && typeof wf.steamSettings === "object") {
+        const ss = wf.steamSettings;
+        const targetTemp = Number(ss.targetTemperature);
+        const dur = Number(ss.duration);
+        const fl = Number(ss.flow);
+        setSteamConfig((prev) => {
+          const heaterEnabled = Number.isFinite(targetTemp) ? targetTemp >= 135 : prev.heaterEnabled;
+          const nextSteam: SteamTabConfig = {
+            ...prev,
+            heaterEnabled,
+            temperature:
+              Number.isFinite(targetTemp) && targetTemp >= 135 ? targetTemp : prev.temperature,
+            durationSeconds: Number.isFinite(dur) && dur > 0 ? dur : prev.durationSeconds,
+            flowRate: Number.isFinite(fl) && fl > 0 ? fl : prev.flowRate,
+          };
+          saveSteamConfigToStorage(nextSteam);
+          return nextSteam;
+        });
+      }
+
+      if (wf.hotWaterData && typeof wf.hotWaterData === "object") {
+        const hw = wf.hotWaterData;
+        const t = Number(hw.targetTemperature);
+        const v = Number(hw.volume);
+        const fl = Number(hw.flow);
+        setWaterConfig((prev) => ({
+          ...prev,
+          temperature: Number.isFinite(t) && t > 0 ? t : prev.temperature,
+          volumeMl: Number.isFinite(v) && v > 0 ? v : prev.volumeMl,
+          flowRate: Number.isFinite(fl) && fl > 0 ? fl : prev.flowRate,
+        }));
+      }
+
+      if (wf.rinseData && typeof wf.rinseData === "object") {
+        const dur = Number(wf.rinseData.duration);
+        if (Number.isFinite(dur) && dur > 0) {
+          setMaintenanceConfig((prev) => ({
+            ...prev,
+            flushDurationSeconds: dur,
+          }));
+        }
+      }
+    })();
+  }, [machineStatus]);
 
   const handleEquipmentSelectionChange = (newSelection: ActiveEquipmentSelection) => {
     setActiveEquipment(newSelection);

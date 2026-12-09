@@ -324,16 +324,17 @@ export function parseDecaidProfile(item: any): ProfileItem | null {
   const notes = String(p.notes || "").trim();
   const author = String(p.author || "Decent").trim();
   const beverage_type = p.beverage_type || "espresso";
-  const tank_temperature =
+  const rawTankTemp =
     typeof p.tank_temperature === "number"
       ? p.tank_temperature
       : p.tank_temperature !== undefined && !isNaN(Number(p.tank_temperature))
       ? Number(p.tank_temperature)
       : 0;
+  const tank_temperature = rawTankTemp > 0 && rawTankTemp < 70 ? rawTankTemp : 0;
   const target_temperature = Number(
     p.target_temperature ||
       p.steps?.[0]?.temperature ||
-      (tank_temperature >= 70 ? tank_temperature : 0) ||
+      (rawTankTemp >= 70 ? rawTankTemp : 0) ||
       93.0
   );
   const target_weight = Number(p.target_weight || p.final_desired_shot_weight || 36.0);

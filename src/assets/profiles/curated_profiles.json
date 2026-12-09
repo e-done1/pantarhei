@@ -2381,7 +2381,7 @@
           }
         }
       ],
-      "tank_temperature": "87.0",
+      "tank_temperature": "0",
       "target_weight": "34",
       "target_volume": "95",
       "archetype": "peony",
@@ -2506,7 +2506,7 @@
           }
         }
       ],
-      "tank_temperature": "87.0",
+      "tank_temperature": "0",
       "target_weight": "34",
       "target_volume": "95",
       "archetype": "peony",
@@ -2631,7 +2631,7 @@
           }
         }
       ],
-      "tank_temperature": "87.0",
+      "tank_temperature": "0",
       "target_weight": "34",
       "target_volume": "95",
       "archetype": "peony",
@@ -6312,7 +6312,7 @@
           }
         }
       ],
-      "tank_temperature": "87.0",
+      "tank_temperature": "0",
       "target_weight": "34",
       "target_volume": "95",
       "archetype": "hmc",
@@ -6437,7 +6437,7 @@
           }
         }
       ],
-      "tank_temperature": "87.0",
+      "tank_temperature": "0",
       "target_weight": "34",
       "target_volume": "95",
       "archetype": "hmc",
@@ -6562,7 +6562,7 @@
           }
         }
       ],
-      "tank_temperature": "87.0",
+      "tank_temperature": "0",
       "target_weight": "34",
       "target_volume": "95",
       "archetype": "hmc",

@@ -133,9 +133,15 @@ test("Decaid Standards: serializeToDecaidV2 produces valid profiles_v2 JSON stru
   assert.equal(v2.title, "Adaptive Flow 6-Bar");
   assert.equal(v2.author, "Scott Rao");
   assert.equal(v2.target_weight, "40");
-  assert.equal(v2.tank_temperature, "94");
+  assert.equal(v2.tank_temperature, "0");
   assert.ok(Array.isArray(v2.steps), "Steps must be an array");
   assert.equal(v2.steps.length, 4);
+
+  // Valid low pour-over tank_temperature (e.g. 30C) is preserved, while >= 70C is zeroed
+  const pourOverV2 = serializeToDecaidV2({ ...profile, tank_temperature: 30 });
+  assert.equal(pourOverV2.tank_temperature, "30");
+  const poisonedV2 = serializeToDecaidV2({ ...profile, tank_temperature: 93 });
+  assert.equal(poisonedV2.tank_temperature, "0");
 
   // Check step formatting
   const step0 = v2.steps[0];

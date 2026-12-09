@@ -228,8 +228,13 @@ export class DecaidClient {
         const data = await res.json();
         // Handle data.state as object ({ state: "...", substate: "..." }) or string
         const stateValue = typeof data.state === "object" && data.state !== null ? data.state.state : data.state;
-        const rawState = String(stateValue || "").toLowerCase();
-        const isMachineDisconnected = rawState === "disconnected" || data.connected === false;
+        const substateValue =
+          typeof data.state === "object" && data.state !== null
+            ? String(data.state.substate || "")
+            : String(data.substate || "");
+        const rawStateStr = String(stateValue || "idle");
+        const rawStateLower = rawStateStr.toLowerCase();
+        const isMachineDisconnected = rawStateLower === "disconnected" || data.connected === false;
 
         if (isMachineDisconnected) {
           this.isLiveMachineConnected = false;
@@ -239,6 +244,54 @@ export class DecaidClient {
           this.scheduleAutoReconnect();
           return false;
         }
+
+        const activity = deriveMachineActivity(rawStateStr, substateValue);
+        const normalizedState = this.normalizeMachineState(activity, rawStateLower);
+        const headTemp =
+          typeof data.groupTemperature === "number"
+            ? data.groupTemperature
+            : typeof data.headTemp === "number"
+            ? data.headTemp
+            : this.lastMachineSnapshot.groupTemperature;
+        const targetHeadTemp =
+          typeof data.targetGroupTemperature === "number"
+            ? data.targetGroupTemperature
+            : typeof data.targetGroupTemp === "number"
+            ? data.targetGroupTemp
+            : this.lastMachineSnapshot.targetGroupTemp;
+        const steamTemp =
+          typeof data.steamTemperature === "number"
+            ? data.steamTemperature
+            : typeof data.steamTemp === "number"
+            ? data.steamTemp
+            : this.lastMachineSnapshot.steamTemperature;
+        const targetSteamTemp =
+          typeof data.targetSteamTemperature === "number"
+            ? data.targetSteamTemperature
+            : typeof data.targetSteamTemp === "number"
+            ? data.targetSteamTemp
+            : this.lastMachineSnapshot.targetSteamTemp;
+
+        this.machineInfo.state = normalizedState;
+        this.machineInfo.substate = substateValue;
+        this.machineInfo.headTemp = headTemp;
+        this.machineInfo.targetHeadTemp = targetHeadTemp;
+        this.machineInfo.steamTemp = steamTemp;
+        this.machineInfo.targetSteamTemp = targetSteamTemp;
+        this.lastMachineSnapshot = {
+          ...this.lastMachineSnapshot,
+          state: normalizedState,
+          rawState: rawStateStr,
+          rawSubstate: substateValue,
+          activity,
+          groupTemperature: headTemp,
+          targetGroupTemp: targetHeadTemp,
+          steamTemperature: steamTemp,
+          targetSteamTemp: targetSteamTemp,
+          pressure: typeof data.pressure === "number" ? data.pressure : this.lastMachineSnapshot.pressure,
+          flow: typeof data.flow === "number" ? data.flow : this.lastMachineSnapshot.flow,
+          profileFrame: typeof data.profileFrame === "number" ? data.profileFrame : this.lastMachineSnapshot.profileFrame,
+        };
 
         this.isLiveMachineConnected = true;
         this.machineStatus = "connected";
@@ -479,6 +532,54 @@ export class DecaidClient {
     }, 3000);
   }
 
+  private normalizeMachineState(
+    activity: ReturnType<typeof deriveMachineActivity>,
+    rawStateLower: string
+  ): MachineSnapshotState {
+    switch (activity.kind) {
+      case "sleeping":
+        return "sleeping";
+      case "booting":
+        return "booting";
+      case "warmingUp":
+        return rawStateLower === "preheating" ? "preheating" : "heating";
+      case "needsWater":
+        return "needsWater";
+      case "busy":
+        return "busy";
+      case "schedIdle":
+        return "schedIdle";
+      case "skipStep":
+        return "skipStep";
+      case "calibration":
+        return "calibration";
+      case "selfTest":
+        return "selfTest";
+      case "fwUpgrade":
+        return "fwUpgrade";
+      case "espresso":
+        return "espresso";
+      case "steam":
+        return "steam";
+      case "hotWater":
+        return "water";
+      case "flush":
+        return "rinse";
+      case "steamRinse":
+        return "steamRinse";
+      case "cleaning":
+        return "cleaning";
+      case "descaling":
+        return "descaling";
+      case "error":
+        return "error";
+      case "heaterOff":
+      case "idle":
+      default:
+        return "idle";
+    }
+  }
+
   private setupMachineWebSocket(): void {
     if (typeof window === "undefined") return;
     try {
@@ -527,70 +628,7 @@ export class DecaidClient {
           }
 
           const activity = deriveMachineActivity(rawStateStr, substateValue);
-
-          // Faithful mapping across all 20 Decaid MachineState values
-          let normalizedState: MachineSnapshotState = "idle";
-          switch (activity.kind) {
-            case "sleeping":
-              normalizedState = "sleeping";
-              break;
-            case "booting":
-              normalizedState = "booting";
-              break;
-            case "warmingUp":
-              normalizedState = rawStateLower === "preheating" ? "preheating" : "heating";
-              break;
-            case "needsWater":
-              normalizedState = "needsWater";
-              break;
-            case "busy":
-              normalizedState = "busy";
-              break;
-            case "schedIdle":
-              normalizedState = "schedIdle";
-              break;
-            case "skipStep":
-              normalizedState = "skipStep";
-              break;
-            case "calibration":
-              normalizedState = "calibration";
-              break;
-            case "selfTest":
-              normalizedState = "selfTest";
-              break;
-            case "fwUpgrade":
-              normalizedState = "fwUpgrade";
-              break;
-            case "espresso":
-              normalizedState = "espresso";
-              break;
-            case "steam":
-              normalizedState = "steam";
-              break;
-            case "hotWater":
-              normalizedState = "water";
-              break;
-            case "flush":
-              normalizedState = "rinse";
-              break;
-            case "steamRinse":
-              normalizedState = "steamRinse";
-              break;
-            case "cleaning":
-              normalizedState = "cleaning";
-              break;
-            case "descaling":
-              normalizedState = "descaling";
-              break;
-            case "error":
-              normalizedState = "error";
-              break;
-            case "heaterOff":
-            case "idle":
-            default:
-              normalizedState = "idle";
-              break;
-          }
+          const normalizedState = this.normalizeMachineState(activity, rawStateLower);
 
           const isExtracting = normalizedState === "espresso";
           const isBrewingPhase = activity.kind === "espresso" && activity.phase !== "heating";
@@ -1196,6 +1234,23 @@ export class DecaidClient {
   }
 
   /**
+   * Reads the gateway's active workflow (profile, context, steam/water/rinse settings)
+   * without mutating machine state.
+   */
+  public async fetchWorkflow(): Promise<any | null> {
+    if (!this.isLiveMachineConnected) return null;
+    try {
+      const res = await fetch(`${this.baseUrl}/api/v1/workflow`, {
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Sends a partial deep-merge update to PUT /api/v1/workflow.
    */
   public async updateWorkflowPartial(patch: Record<string, any>): Promise<boolean> {
@@ -1281,6 +1336,7 @@ export class DecaidClient {
     targetSteamTemp?: number;
     profile?: ProfileItem | null;
     steamConfig?: Partial<SteamTabConfig>;
+    syncSteam?: boolean;
   }): Promise<boolean> {
     const targetGroupTemp =
       options?.targetGroupTemp != null && !isNaN(options.targetGroupTemp)
@@ -1307,7 +1363,10 @@ export class DecaidClient {
     // Update internal tracking and snapshot
     this.machineInfo.targetHeadTemp = targetGroupTemp;
     this.lastMachineSnapshot.targetGroupTemp = targetGroupTemp;
-    this.lastMachineSnapshot.targetSteamTemp = targetSteamTemp;
+    if (!this.isLiveMachineConnected || options?.syncSteam) {
+      this.machineInfo.targetSteamTemp = targetSteamTemp;
+      this.lastMachineSnapshot.targetSteamTemp = targetSteamTemp;
+    }
 
     if (this.machineStatus === "simulator" || !this.isLiveMachineConnected) {
       this.machineInfo.state = "idle";
@@ -1321,44 +1380,50 @@ export class DecaidClient {
 
     let success = true;
 
-    // 1. Ensure machine is in idle state (wakes if sleeping)
-    try {
-      await fetch(`${this.baseUrl}/api/v1/machine/state/idle`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(3000),
-      });
-      this.machineInfo.state = "idle";
-    } catch (e) {
-      console.warn("[DecaidClient] triggerHeating: State change to idle failed:", e);
-      success = false;
+    // 1. Only transition sleeping -> idle (never re-push state/idle if already awake/heating)
+    const isSleeping =
+      this.lastMachineSnapshot.state === "sleeping" || this.machineInfo.state === "sleeping";
+    if (isSleeping) {
+      try {
+        await fetch(`${this.baseUrl}/api/v1/machine/state/idle`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(3000),
+        });
+        this.machineInfo.state = "idle";
+      } catch (e) {
+        console.warn("[DecaidClient] triggerHeating: State change to idle failed:", e);
+        success = false;
+      }
     }
 
-    // 2. Synchronize active workflow (profile & steam settings) via Decaid PUT /api/v1/workflow.
-    // The gateway deep-merges and uploads profile & steam registers to DE1 firmware natively.
-    // Do NOT send redundant POST /api/v1/machine/shotSettings afterward.
-    try {
-      const workflowPatch: Record<string, any> = {
-        steamSettings: {
-          targetTemperature: targetSteamTemp,
-          duration: Math.round(options?.steamConfig?.durationSeconds ?? 45),
-          flow: options?.steamConfig?.flowRate ?? 0.8,
-          stopAtTemperature: 0.0,
-        },
-      };
-      if (options?.profile) {
-        const v2Profile = serializeToDecaidV2(options.profile);
-        workflowPatch.profile = sanitizeProfileForRea(v2Profile, options.profile);
-        workflowPatch.name = options.profile.title;
+    // 2. Only push workflow updates when explicitly requested (profile or syncSteam);
+    // waking from screensaver leaves the DE1's active workflow & steamSettings untouched.
+    if (options?.profile || options?.syncSteam) {
+      try {
+        const workflowPatch: Record<string, any> = {};
+        if (options?.syncSteam) {
+          workflowPatch.steamSettings = {
+            targetTemperature: targetSteamTemp,
+            duration: Math.round(options?.steamConfig?.durationSeconds ?? 45),
+            flow: options?.steamConfig?.flowRate ?? 0.8,
+            stopAtTemperature: 0.0,
+          };
+        }
+        if (options?.profile) {
+          const v2Profile = serializeToDecaidV2(options.profile);
+          workflowPatch.profile = sanitizeProfileForRea(v2Profile, options.profile);
+          workflowPatch.name = options.profile.title;
+        }
+        await fetch(`${this.baseUrl}/api/v1/workflow`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(workflowPatch),
+          signal: AbortSignal.timeout(3000),
+        });
+      } catch (e) {
+        console.warn("[DecaidClient] triggerHeating: PUT /api/v1/workflow failed:", e);
       }
-      await fetch(`${this.baseUrl}/api/v1/workflow`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(workflowPatch),
-        signal: AbortSignal.timeout(3000),
-      });
-    } catch (e) {
-      console.warn("[DecaidClient] triggerHeating: PUT /api/v1/workflow failed:", e);
     }
 
     this.notifyDeviceListeners();
@@ -1409,6 +1474,7 @@ export class DecaidClient {
       basketName?: string;
       equipment?: import("../types/equipment.ts").ActiveEquipmentSelection;
       steamConfig?: Partial<SteamTabConfig>;
+      includeSteamSettings?: boolean;
     }
   ): Promise<boolean> {
     simulator.setProfile(profile);
@@ -1423,9 +1489,11 @@ export class DecaidClient {
       : Math.round(context?.steamConfig?.temperature ?? 150);
 
     this.machineInfo.targetHeadTemp = targetGroupTemp;
-    this.machineInfo.targetSteamTemp = targetSteamTemp;
     this.lastMachineSnapshot.targetGroupTemp = targetGroupTemp;
-    this.lastMachineSnapshot.targetSteamTemp = targetSteamTemp;
+    if (!this.isLiveMachineConnected || context?.includeSteamSettings) {
+      this.machineInfo.targetSteamTemp = targetSteamTemp;
+      this.lastMachineSnapshot.targetSteamTemp = targetSteamTemp;
+    }
 
     if (this.machineStatus === "simulator" || !this.isLiveMachineConnected) {
       this.machineInfo.state = "idle";
@@ -1473,14 +1541,16 @@ export class DecaidClient {
         ...sanitizedProfile,
         target_weight: isNaN(targetYield) ? 36.0 : targetYield,
       },
-      steamSettings: {
+      context: workflowContext,
+    };
+    if (context?.includeSteamSettings) {
+      workflowPayload.steamSettings = {
         targetTemperature: targetSteamTemp,
         duration: Math.round(context?.steamConfig?.durationSeconds ?? 45),
         flow: context?.steamConfig?.flowRate ?? 0.8,
         stopAtTemperature: 0.0,
-      },
-      context: workflowContext,
-    };
+      };
+    }
 
     let success = false;
 
