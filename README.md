@@ -18,13 +18,17 @@ PantaRhei is a responsive, data-intensive web skin designed for Decaid on Decent
 | :---: | :---: |
 | ![Curated Decaid v2 Profiles](screenshots/05_profile_library.png) | ![Shot History Archive](screenshots/06_shot_history.png) |
 
-| Dedicated Shot Curve Inspector | Machine Maintenance & Pairing |
+| Dedicated Shot Curve & Maximized Graph Inspector | Machine Maintenance & Pairing |
 | :---: | :---: |
-| ![Shot Dial-in & Curve Inspection](screenshots/07_shot_inspection_graph.png) | ![Machine Maintenance Assistant & Pairing](screenshots/08_machine_maintenance_and_pairing.png) |
+| ![Shot Dial-in & Maximized Curve Inspection](screenshots/07_shot_inspection_graph.png) | ![Machine Maintenance Assistant & Pairing](screenshots/08_machine_maintenance_and_pairing.png) |
 
 | Equipment & Puck Prep Routine | DE1 Machine Connection & Setup Wizard |
 | :---: | :---: |
 | ![Equipment Inventory & Puck Prep Routine](screenshots/09_equipment_management.png) | ![DE1 Connection & Setup Wizard](screenshots/10_de1_connection_modal.png) |
+
+| Simplicity Mode & 4 Quick-Shot Presets | Preset Recipe Editor (0.1g Precision) |
+| :---: | :---: |
+| ![Simplicity Mode & 4 Quick-Shot Presets](screenshots/11_simplicity_mode_presets.png) | ![Simplicity Preset Editor](screenshots/12_simplicity_preset_editor.png) |
 
 ---
 
@@ -132,7 +136,12 @@ PantaRhei is a responsive, data-intensive web skin designed for Decaid on Decent
   - **Step 3: One-Tap Decaid Data Sync**: Single-action importer pulling your complete profile library (`/api/v1/profiles`), past extraction history (`/api/v1/shots`), coffee beans (`/api/v1/beans`), and equipment inventory (`/api/v1/grinders`, etc.) from Decaid into Panta Rhei.
 
 ### 13. Built-in Decaid Simulator Fallback
-- **Hardware-Free Testing & Development**: Full offline simulation engine producing realistic DE1 pressure, flow, gravimetric scale weight, resistance, and channeling telemetry, enabling skin evaluation, feature development, and demonstration without physical machine connection.
+- **Built-in Decaid Simulator Fallback**: Full offline simulation engine producing realistic DE1 pressure, flow, gravimetric scale weight, resistance, and channeling telemetry, enabling skin evaluation, feature development, and demonstration without physical machine connection.
+
+### 14. Simplicity Mode (Saab Night-Panel View) & Pane Maximize
+- **Header Clock Toggle (`Simple` / `Advanced View`)**: Click the grayed-out analog clock labeled `Simple` beside the main digital clock to enter **Simplicity Mode**—highlighting the analog clock while minimizing and dimming the digital clock to `Advanced View` for a calm, distraction-free Night-Panel layout (click again anytime to return).
+- **4 Customizable Quick-Shot Presets**: Simplicity Mode replaces the telemetry graph with a scannable QR code and 4 large recipe cards—each storing a custom button title above the card, **Coffee**, **Profile**, **Dose**, and **Output** (`0.1g` precision), plus a dedicated **Edit Preset** button below. Tapping any configured preset loads the entire recipe and prepares the DE1 immediately.
+- **Full-Width Graph Maximize Toggle**: A centered `<` / `>` handle on the divider between the left pane and the main pane collapses or restores the left panel so you can inspect telemetry curves across the full tablet display.
 
 ---
 
@@ -142,12 +151,6 @@ PantaRhei is optimized for the standard Decent DE1 landscape tablet resolution:
 - **Target Resolution**: `1340 × 800`
 - **Minimum Responsive Resolution**: `1005 × 552`
 
----
-
-## Installation in Decaid
-
-1. Copy or clone this repository into the Decaid `skins/` directory on your DE1 tablet:
-   ```bash
 ---
 
 ## Installation & Deployment
