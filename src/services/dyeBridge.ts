@@ -10,7 +10,9 @@
  */
 
 import type { ShotRecord } from "../types/shot.ts";
+import type { PantaBean } from "../types/bean.ts";
 import type { ActiveEquipmentSelection } from "../types/equipment.ts";
+import type { CoffeeDetailsSnapshot } from "./shotCardShare.ts";
 
 export const DYE2_PLUGIN_ID = "dye2.reaplugin";
 export const DYE2_DASHBOARD_PATH = `/api/v1/plugins/${DYE2_PLUGIN_ID}/dashboard`;
@@ -121,6 +123,28 @@ export function buildEquipmentExtras(equipment?: ActiveEquipmentSelection, baske
   };
 }
 
+export function extractCoffeeDetails(
+  bean?: PantaBean | null
+): CoffeeDetailsSnapshot | undefined {
+  if (!bean) return undefined;
+  const details: CoffeeDetailsSnapshot = {};
+  if (bean.countryOfOrigin?.trim()) details.countryOfOrigin = bean.countryOfOrigin.trim();
+  if (bean.region?.trim()) details.region = bean.region.trim();
+  if (bean.farm?.trim()) details.farm = bean.farm.trim();
+  if (bean.altitude?.trim()) details.altitude = bean.altitude.trim();
+  if (Array.isArray(bean.varietal) ? bean.varietal.length > 0 : Boolean(bean.varietal?.trim())) {
+    details.varietal = Array.isArray(bean.varietal)
+      ? bean.varietal.map((v) => String(v).trim()).filter(Boolean)
+      : bean.varietal?.trim();
+  }
+  if (bean.process?.trim()) details.process = bean.process.trim();
+  if (bean.roastDate?.trim()) details.roastDate = bean.roastDate.trim();
+  if (Array.isArray(bean.tastingNotes) && bean.tastingNotes.length > 0) {
+    details.tastingNotes = bean.tastingNotes.map((t) => String(t).trim()).filter(Boolean);
+  }
+  return Object.keys(details).length > 0 ? details : undefined;
+}
+
 /**
  * Builds pre-shot WorkflowContext metadata aligned with Decaid & DYE2.
  */
@@ -131,6 +155,7 @@ export function buildDYE2WorkflowContext(params: {
   coffeeRoaster?: string;
   beanBatchId?: string;
   beanId?: string;
+  coffeeDetails?: CoffeeDetailsSnapshot;
   grinderId?: string;
   grinderModel?: string;
   grinderBurrs?: string;
@@ -141,6 +166,9 @@ export function buildDYE2WorkflowContext(params: {
 }): Record<string, unknown> {
   const extras: Record<string, unknown> = {};
   if (params.beanId) extras.beanId = params.beanId;
+  if (params.coffeeDetails && Object.keys(params.coffeeDetails).length > 0) {
+    extras.coffeeDetails = params.coffeeDetails;
+  }
   if (params.basketId) extras.basketId = params.basketId;
   if (params.basketName || params.equipment?.basket) {
     extras.basketName = params.basketName || params.equipment?.basket;

@@ -1824,6 +1824,7 @@ export class DecaidClient {
       coffeeRoaster?: string;
       beanBatchId?: string;
       beanId?: string;
+      coffeeDetails?: import("./shotCardShare.ts").CoffeeDetailsSnapshot;
       grinderId?: string;
       grinderModel?: string;
       grinderBurrs?: string;
@@ -1885,6 +1886,7 @@ export class DecaidClient {
       coffeeRoaster: context?.coffeeRoaster,
       beanBatchId: context?.beanBatchId,
       beanId: context?.beanId,
+      coffeeDetails: context?.coffeeDetails,
       grinderId: context?.grinderId,
       grinderModel: context?.grinderModel,
       grinderBurrs: context?.grinderBurrs,

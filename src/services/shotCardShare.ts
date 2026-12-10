@@ -18,10 +18,188 @@ export interface MobileShotCardPayload extends ShotCardOptions {
   fileName: string;
 }
 
+export interface CoffeeDetailsSnapshot {
+  countryOfOrigin?: string;
+  region?: string;
+  farm?: string;
+  altitude?: string;
+  varietal?: string | string[];
+  process?: string;
+  roastDate?: string;
+  tastingNotes?: string[];
+}
+
 function isLoopbackHost(host?: string | null): boolean {
   if (!host) return true;
   const normalized = host.trim().toLowerCase();
   return !normalized || normalized === "localhost" || normalized === "127.0.0.1" || normalized === "0.0.0.0";
+}
+
+export function normalizeStringList(val: unknown): string[] {
+  const parts = Array.isArray(val)
+    ? val.map(String)
+    : typeof val === "string"
+    ? val.split(/[,/·]+/)
+    : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of parts) {
+    const clean = raw.trim();
+    const key = clean.toLowerCase();
+    if (clean && !seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+export function formatAltitudeRange(altitude: unknown): string | undefined {
+  if (Array.isArray(altitude)) {
+    const nums = altitude.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+    if (nums.length === 0) return undefined;
+    if (nums.length === 1 || nums[0] === nums[1]) {
+      return `${Math.round(nums[0])}m`;
+    }
+    const min = Math.min(...nums);
+    const max = Math.max(...nums);
+    return `${Math.round(min)}–${Math.round(max)}m`;
+  }
+  if (typeof altitude === "number" && Number.isFinite(altitude) && altitude > 0) {
+    return `${Math.round(altitude)}m`;
+  }
+  if (typeof altitude === "string" && altitude.trim()) {
+    const trimmed = altitude.trim();
+    return /^\d+(\s*-\s*\d+)?$/.test(trimmed) ? `${trimmed}m` : trimmed;
+  }
+  return undefined;
+}
+
+function scoreDecaidBeanMatch(bean: any): number {
+  let score = bean?.archived ? 0 : 100;
+  if (Array.isArray(bean?.variety) && bean.variety.length > 0) score += 10;
+  if (bean?.processing) score += 5;
+  if (bean?.country) score += 5;
+  if (bean?.region) score += 2;
+  if (bean?.producer) score += 2;
+  if (Array.isArray(bean?.altitude) && bean.altitude.length > 0) score += 2;
+  if (bean?.notes) score += 2;
+  return score;
+}
+
+function findMatchingDecaidBean(beans: any[], name?: string, roaster?: string): any | null {
+  const targetName = String(name || "").trim().toLowerCase();
+  if (!targetName) return null;
+  const targetRoaster = String(roaster || "").trim().toLowerCase();
+
+  const byName = beans.filter((b) => String(b?.name || "").trim().toLowerCase() === targetName);
+  if (byName.length === 0) return null;
+
+  const exactRoaster = targetRoaster
+    ? byName.filter((b) => String(b?.roaster || "").trim().toLowerCase() === targetRoaster)
+    : [];
+  const pool = exactRoaster.length > 0 ? exactRoaster : byName;
+  return [...pool].sort((a, b) => scoreDecaidBeanMatch(b) - scoreDecaidBeanMatch(a))[0] || null;
+}
+
+async function resolveDecaidBeanDetails(
+  base: string,
+  rawShot: any,
+  parsed: ShotRecord
+): Promise<{
+  countryOfOrigin: string;
+  region?: string;
+  farm?: string;
+  altitude?: string;
+  varietal?: string[];
+  process: string;
+  roastDate: string;
+  tastingNotes: string[];
+}> {
+  const ctx = rawShot?.workflow?.context || {};
+  const ctxExtras = ctx.extras || {};
+  const coffeeDetails: CoffeeDetailsSnapshot =
+    ctxExtras.coffeeDetails && typeof ctxExtras.coffeeDetails === "object"
+      ? ctxExtras.coffeeDetails
+      : {};
+
+  let matchedBean: any = null;
+  let batchRoastDate = "";
+
+  // 1. Direct lookup via beanBatchId -> /api/v1/bean-batches/{id} -> /api/v1/beans/{beanId}
+  const batchId = typeof ctx.beanBatchId === "string" ? ctx.beanBatchId.trim() : "";
+  if (batchId) {
+    try {
+      const batchRes = await fetch(`${base}/api/v1/bean-batches/${encodeURIComponent(batchId)}`);
+      if (batchRes.ok) {
+        const batch = await batchRes.json();
+        if (batch?.roastDate) {
+          batchRoastDate = String(batch.roastDate).slice(0, 10);
+        }
+        if (batch?.beanId) {
+          const beanRes = await fetch(`${base}/api/v1/beans/${encodeURIComponent(String(batch.beanId))}`);
+          if (beanRes.ok) {
+            matchedBean = await beanRes.json();
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // 2. Direct lookup via workflow.context.extras.beanId -> /api/v1/beans/{id}
+  const ctxBeanId = typeof ctxExtras.beanId === "string" ? ctxExtras.beanId.trim() : "";
+  if (!matchedBean && ctxBeanId) {
+    try {
+      const beanRes = await fetch(`${base}/api/v1/beans/${encodeURIComponent(ctxBeanId)}`);
+      if (beanRes.ok) {
+        matchedBean = await beanRes.json();
+      }
+    } catch {}
+  }
+
+  // 3. Name + Roaster lookup from /api/v1/beans when shot only stores a local PantaRhei UUID
+  if (!matchedBean) {
+    try {
+      const listRes = await fetch(`${base}/api/v1/beans?includeArchived=true`);
+      if (listRes.ok) {
+        const beans = await listRes.json();
+        if (Array.isArray(beans)) {
+          matchedBean = findMatchingDecaidBean(
+            beans,
+            ctx.coffeeName || parsed.beanName,
+            ctx.coffeeRoaster || parsed.roaster
+          );
+        }
+      }
+    } catch {}
+  }
+
+  const varietalList = normalizeStringList(
+    coffeeDetails.varietal ?? matchedBean?.variety
+  );
+  const tastingNotes = normalizeStringList(
+    coffeeDetails.tastingNotes ?? matchedBean?.notes
+  );
+
+  return {
+    countryOfOrigin: String(
+      coffeeDetails.countryOfOrigin || matchedBean?.country || parsed.countryOfOrigin || ""
+    ).trim(),
+    region:
+      String(coffeeDetails.region || matchedBean?.region || "").trim() || undefined,
+    farm:
+      String(coffeeDetails.farm || matchedBean?.producer || "").trim() || undefined,
+    altitude:
+      formatAltitudeRange(coffeeDetails.altitude ?? matchedBean?.altitude) || undefined,
+    varietal: varietalList.length > 0 ? varietalList : undefined,
+    process: String(
+      coffeeDetails.process || matchedBean?.processing || parsed.process || ""
+    ).trim(),
+    roastDate: String(
+      coffeeDetails.roastDate || batchRoastDate || parsed.roastDate || ""
+    ).trim(),
+    tastingNotes,
+  };
 }
 
 /**
@@ -91,8 +269,9 @@ function normalizeEnjoymentRating(rawEnjoyment: unknown): number {
 
 /**
  * Fetches the requested shot (or `/api/v1/shots/latest`, following up with
- * `/api/v1/shots/{id}` when `/shots/latest` omits `measurements`) and computes
- * telemetry-backed infographic metrics for `generateShotCardBlob`.
+ * `/api/v1/shots/{id}` when `/shots/latest` omits `measurements`), hydrates real
+ * coffee metadata from `/api/v1/beans` & `workflow.context.extras.coffeeDetails`,
+ * and computes telemetry-backed infographic metrics for `generateShotCardBlob`.
  */
 export async function fetchDecaidShotForCard(
   gatewayBaseUrl: string,
@@ -131,6 +310,8 @@ export async function fetchDecaidShotForCard(
   if (!parsed) {
     throw new Error("No recorded shot found on Decaid Gateway");
   }
+
+  const resolvedCoffee = await resolveDecaidBeanDetails(base, rawShot, parsed);
 
   const history: TelemetryPoint[] = Array.isArray(rawShot?.measurements) && rawShot.measurements.length > 0
     ? convertDecaidMeasurementsToTelemetry(rawShot.measurements, parsed.timestamp)
@@ -175,21 +356,26 @@ export async function fetchDecaidShotForCard(
 
   const rating = normalizeEnjoymentRating(rawShot?.annotations?.enjoyment);
 
-  const filteredTags = (parsed.tags || [])
-    .filter((t) => t && t !== "Imported from Decaid")
-    .slice(0, 6);
+  const rawAnnotationTags = normalizeStringList(rawShot?.annotations?.extras?.tags);
+  const filteredTags = (
+    rawAnnotationTags.length > 0 ? rawAnnotationTags : resolvedCoffee.tastingNotes
+  ).slice(0, 6);
 
   const bean: PantaBean = {
     id: parsed.beanId,
     name: parsed.beanName,
-    roaster: parsed.roaster,
-    countryOfOrigin: parsed.countryOfOrigin || "Single Origin",
-    process: parsed.process || "Espresso",
-    roastDate: parsed.roastDate || "",
+    roaster: parsed.roaster === "Unknown Roaster" ? "" : parsed.roaster,
+    countryOfOrigin: resolvedCoffee.countryOfOrigin,
+    region: resolvedCoffee.region,
+    farm: resolvedCoffee.farm,
+    altitude: resolvedCoffee.altitude,
+    varietal: resolvedCoffee.varietal,
+    process: resolvedCoffee.process,
+    roastDate: resolvedCoffee.roastDate,
     totalGrams: 0,
     remainingGrams: 0,
     isFrozen: false,
-    tastingNotes: filteredTags,
+    tastingNotes: resolvedCoffee.tastingNotes,
     recommendedRestDays: 0,
     targetDose: dose,
     targetYield: parsed.targetYield,
@@ -208,12 +394,16 @@ export async function fetchDecaidShotForCard(
     shotId: String(rawShot?.id || parsed.id),
     parsedShot: {
       ...parsed,
+      countryOfOrigin: resolvedCoffee.countryOfOrigin || parsed.countryOfOrigin,
+      process: resolvedCoffee.process || parsed.process,
+      roastDate: resolvedCoffee.roastDate || parsed.roastDate,
       actualDose: dose,
       actualYield: finalYield,
       durationSeconds: extractionTime,
       peakPressure,
       avgFlow,
       rating,
+      tags: filteredTags,
       telemetry: history,
     },
     bean,

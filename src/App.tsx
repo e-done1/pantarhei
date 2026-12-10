@@ -14,6 +14,7 @@ import type { PantaBean } from "./types/bean.ts";
 import { loadBeansFromStorage, saveBeansToStorage, createNewBeanEntry, extractBeansFromShots } from "./types/bean.ts";
 import type { CafeHeaderConfig } from "./types/header.ts";
 import { uploadShotToVisualizer, loadVisualizerSettings } from "./services/visualizerBridge.ts";
+import { extractCoffeeDetails } from "./services/dyeBridge.ts";
 import { buildBackupEnvelope, saveAutoBackup } from "./services/backupManager.ts";
 import curatedProfilesData from "./assets/profiles/curated_profiles.json";
 import { loadCustomProfilesFromStorage } from "./types/profile.ts";
@@ -500,6 +501,7 @@ export function App() {
           coffeeName: matchedBean?.name || preset.beanName,
           coffeeRoaster: matchedBean?.roaster || preset.beanRoaster,
           beanId: matchedBean?.id || preset.beanId || undefined,
+          coffeeDetails: extractCoffeeDetails(matchedBean),
           grinderModel: activeEquipment?.grinder,
           grinderBurrs: activeEquipment?.burrs,
           grinderSetting: matchedBean?.targetGrind,
@@ -1468,6 +1470,7 @@ export function App() {
                           coffeeName: selected.name,
                           coffeeRoaster: selected.roaster,
                           beanId: selected.id,
+                          coffeeDetails: extractCoffeeDetails(selected),
                           grinderModel: activeEquipment?.grinder,
                           grinderBurrs: activeEquipment?.burrs,
                           grinderSetting: selected.targetGrind,
@@ -1490,6 +1493,7 @@ export function App() {
                         coffeeName: selected.name,
                         coffeeRoaster: selected.roaster,
                         beanId: selected.id,
+                        coffeeDetails: extractCoffeeDetails(selected),
                         grinderModel: activeEquipment?.grinder,
                         grinderBurrs: activeEquipment?.burrs,
                         grinderSetting: selected.targetGrind,
@@ -1529,7 +1533,13 @@ export function App() {
                       targetYield: targetYield,
                       coffeeName: activeBean?.name,
                       coffeeRoaster: activeBean?.roaster,
+                      beanId: activeBean?.id,
+                      coffeeDetails: extractCoffeeDetails(activeBean),
                       grinderModel: activeEquipment?.grinder,
+                      grinderBurrs: activeEquipment?.burrs,
+                      grinderSetting: activeBean?.targetGrind,
+                      basketName: activeEquipment?.basket,
+                      equipment: activeEquipment,
                       steamConfig,
                     });
                     setCoffeeConfig((prev) => ({

@@ -95,22 +95,52 @@ export async function generateShotCardBlob(
 
   ctx.fillStyle = "#ffffff";
   ctx.font = "bold 24px system-ui, sans-serif";
-  ctx.fillText(options.bean?.name || "Espresso Lot", 56, 154);
+  const coffeeTitle = options.bean?.name || "Espresso Shot";
+  ctx.fillText(
+    coffeeTitle.length > 30 ? `${coffeeTitle.slice(0, 29)}…` : coffeeTitle,
+    56,
+    152
+  );
 
-  ctx.fillStyle = "#cbd5e1";
-  ctx.font = "16px system-ui, sans-serif";
-  const roasterStr = options.bean ? `${options.bean.roaster} · ${options.bean.countryOfOrigin}` : "Fresh Roast · Standby";
-  ctx.fillText(roasterStr, 56, 182);
+  const originLine = [
+    options.bean?.roaster,
+    options.bean?.countryOfOrigin,
+    options.bean?.region,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  if (originLine) {
+    ctx.fillStyle = "#cbd5e1";
+    ctx.font = "15px system-ui, sans-serif";
+    ctx.fillText(
+      originLine.length > 44 ? `${originLine.slice(0, 43)}…` : originLine,
+      56,
+      178
+    );
+  }
 
-  ctx.fillStyle = "#94a3b8";
-  ctx.font = "13px ui-monospace, monospace";
-  const varietals = options.bean
-    ? (Array.isArray(options.bean.varietal)
-        ? options.bean.varietal.join(", ")
-        : options.bean.varietal || "Heirloom")
-    : "Arabica Blend";
-  const processStr = options.bean?.process || "Washed";
-  ctx.fillText(`${processStr} · ${varietals}`, 56, 206);
+  const varietals = options.bean?.varietal
+    ? Array.isArray(options.bean.varietal)
+      ? options.bean.varietal.filter(Boolean).join(", ")
+      : String(options.bean.varietal).trim()
+    : "";
+  const terroirLine = [
+    options.bean?.process,
+    varietals,
+    options.bean?.farm,
+    options.bean?.altitude,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  if (terroirLine) {
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "13px ui-monospace, monospace";
+    ctx.fillText(
+      terroirLine.length > 44 ? `${terroirLine.slice(0, 43)}…` : terroirLine,
+      56,
+      204
+    );
+  }
 
   const profileGrinderLine = [
     options.profileTitle ? `Profile: ${options.profileTitle}` : "",
@@ -302,12 +332,14 @@ export async function generateShotCardBlob(
   ctx.font = "12px ui-monospace, monospace";
   ctx.fillText("Sensory Notes:", 44, 620);
 
+  const effectiveTags =
+    options.tags.length > 0 ? options.tags : options.bean?.tastingNotes || [];
   let tagX = 145;
-  if (options.tags.length === 0) {
+  if (effectiveTags.length === 0) {
     ctx.fillStyle = "#475569";
     ctx.fillText("None logged", tagX, 620);
   } else {
-    options.tags.forEach((tag) => {
+    effectiveTags.forEach((tag) => {
       ctx.fillStyle = "rgba(245, 158, 11, 0.15)";
       const tw = ctx.measureText(tag).width + 16;
       if (tagX + tw > width - 360) return;
