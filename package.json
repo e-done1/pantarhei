@@ -3,7 +3,22 @@
   "private": true,
   "version": "1.0.1",
   "type": "module",
-  "description": "PantaRhei: Modern, data-intensive web skin for the Decent DE1 machine within Decaid",
+  "description": "Decaid WebUI skin for Decent Espresso DE1 & Bengle machines featuring 60 FPS telemetry, channeling detection, Simplicity Mode, offline QR PNG shot cards, and bean cellar physics",
+  "homepage": "https://github.com/e-done1/pantarhei",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/e-done1/pantarhei.git"
+  },
+  "keywords": [
+    "decent-espresso",
+    "decaid",
+    "decaid-skin",
+    "de1",
+    "espresso",
+    "telemetry",
+    "reaprime",
+    "webui-skin"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "vite build",
