@@ -96,7 +96,7 @@ export const SimplicityMainPane: React.FC<SimplicityMainPaneProps> = ({
     machine.activity?.kind !== "error";
 
   return (
-    <div className="w-full h-full flex flex-col justify-between rounded-2xl bg-slate-950/95 border border-slate-800/90 shadow-2xl p-3 lg:p-5 overflow-hidden select-none">
+    <div className="w-full h-full flex flex-col justify-between rounded-2xl bg-slate-950/95 border border-slate-800/90 shadow-2xl p-3 lg:p-5 pb-14 overflow-hidden select-none">
       {/* Saab-Inspired Calm Top Bar: Scannable QR Code + Minimal Status */}
       <div className="pb-3 border-b border-slate-800/80 flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center space-x-3 min-w-0">
