@@ -21,7 +21,7 @@ import {
   setDecaidPluginEnabled,
   KNOWN_DECAID_PLUGINS,
 } from "../src/types/plugin.ts";
-import { DecaidClient } from "../src/services/decaidConnection.ts";
+import { DecaidClient, exitDecaidSkin } from "../src/services/decaidConnection.ts";
 
 test("deriveMachineActivity: maps all 20 Decaid states, substates, and predicates", () => {
   const states = [
@@ -610,4 +610,108 @@ test("DecaidClient: resolveCompletedShotId rejects stale historical shots and ac
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("DecaidClient: setScalePowerMode updates Decaid settings and disconnectScale/syncScaleInfo reset stale weight", async () => {
+  const client = new DecaidClient();
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; method?: string; body?: string }> = [];
+
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method || "GET";
+      calls.push({ url, method, body: typeof init?.body === "string" ? init.body : undefined });
+      if (url.endsWith("/api/v1/devices") && method === "GET") {
+        return { ok: true, status: 200, json: async () => [] } as any;
+      }
+      if (url.endsWith("/api/v1/scale/info") && method === "GET") {
+        return { ok: true, status: 200, json: async () => ({ connected: false }) } as any;
+      }
+      return { ok: true, status: 200, json: async () => ({}) } as any;
+    }) as typeof fetch;
+
+    (client as any).isLiveMachineConnected = true;
+    (client as any).baseUrl = "http://localhost:8080";
+
+    // 1. setScalePowerMode("displayOff") posts {"scalePowerMode":"displayOff"} and caches value
+    assert.equal(await client.setScalePowerMode("displayOff"), true);
+    assert.equal(client.getScalePowerMode(), "displayOff");
+    const postSettings = calls.find((c) => c.method === "POST" && c.url.endsWith("/api/v1/settings"));
+    assert.ok(postSettings?.body);
+    assert.deepEqual(JSON.parse(postSettings!.body!), { scalePowerMode: "displayOff" });
+
+    // 2. disconnectScale() resets stale negative weight/flow back to 0
+    (client as any).scaleStatus = "connected";
+    (client as any).pairedScale = { id: "scale-1", name: "Decent Scale", model: "decent", address: "FF:22", batteryPercentage: 90, weightGrams: -240.7, isConnected: true };
+    (client as any).lastScaleSnapshot = { weight: -240.7, weightFlow: -1.4, battery: 90, isTared: false };
+    await client.disconnectScale();
+    assert.equal(client.getScaleStatus(), "disconnected");
+    assert.equal(client.getPairedScale(), null);
+    assert.equal((client as any).lastScaleSnapshot.weight, 0);
+    assert.equal((client as any).lastScaleSnapshot.weightFlow, 0);
+
+    // 3. syncScaleInfo() resets stale negative weight when gateway reports no connected scale
+    (client as any).scaleStatus = "connected";
+    (client as any).pairedScale = { id: "scale-1", name: "Decent Scale", model: "decent", address: "FF:22", batteryPercentage: 90, weightGrams: -247.0, isConnected: true };
+    (client as any).lastScaleSnapshot = { weight: -247.0, weightFlow: 0.2, battery: 90, isTared: false };
+    await (client as any).syncScaleInfo();
+    assert.equal(client.getScaleStatus(), "disconnected");
+    assert.equal(client.getPairedScale(), null);
+    assert.equal((client as any).lastScaleSnapshot.weight, 0);
+    assert.equal((client as any).lastScaleSnapshot.weightFlow, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("exitDecaidSkin: uses decentApp bridge, /__decent/exit-dashboard on host/localhost, or window.close fallback", () => {
+  // 1. Official Decaid JS bridge when present
+  let bridgeCalled = false;
+  assert.equal(
+    exitDecaidSkin({
+      __DECENT_HOST__: { app: "decent.app" },
+      decentApp: {
+        exitToDashboard: () => {
+          bridgeCalled = true;
+        },
+      },
+    }),
+    "decentApp"
+  );
+  assert.equal(bridgeCalled, true);
+
+  // 2. Fallback to /__decent/exit-dashboard when hosted on Decaid localhost without injected decentApp
+  let assignedUrl = "";
+  assert.equal(
+    exitDecaidSkin({
+      location: {
+        hostname: "localhost",
+        port: "27828",
+        origin: "http://localhost:27828",
+        assign: (u: string) => {
+          assignedUrl = u;
+        },
+      },
+    }),
+    "exit-dashboard"
+  );
+  assert.equal(assignedUrl, "http://localhost:27828/__decent/exit-dashboard");
+
+  // 3. External browser fallback -> window.close()
+  let closed = false;
+  assert.equal(
+    exitDecaidSkin({
+      location: {
+        hostname: "192.168.31.41",
+        port: "27828",
+        origin: "http://192.168.31.41:27828",
+      },
+      close: () => {
+        closed = true;
+      },
+    }),
+    "window-close"
+  );
+  assert.equal(closed, true);
 });

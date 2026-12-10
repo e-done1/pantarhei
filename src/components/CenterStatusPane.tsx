@@ -1418,13 +1418,13 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
         </div>
       </div>
 
-      {/* 4. Subtle Bottom System Readiness */}
-      <div className="w-full flex items-center justify-between text-[11px] text-decent-muted px-2 pt-0.5 shrink-0">
-        <span className="flex items-center space-x-1.5">
-          <Layers className="w-3.5 h-3.5 text-amber-400" />
-          <span>Profile Steps: {stepMarkers.map((m) => m.name).join(" → ")}</span>
+      {/* 4. Subtle Bottom System Readiness (right-padded for bottom-right quick buttons) */}
+      <div className="w-full flex items-center justify-between text-[11px] text-decent-muted pl-2 pr-44 pt-0.5 shrink-0 gap-2">
+        <span className="flex items-center space-x-1.5 min-w-0 truncate">
+          <Layers className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span className="truncate">Profile Steps: {stepMarkers.map((m) => m.name).join(" → ")}</span>
         </span>
-        <span>Decaid WebUI v1 · 10Hz Telemetry Buffer</span>
+        <span className="shrink-0 hidden sm:inline">Decaid WebUI v1 · 10Hz Telemetry Buffer</span>
       </div>
     </div>
   );

@@ -129,6 +129,7 @@ import {
   DEFAULT_OFFLINE_SCREENSAVER_IMAGES,
 } from "../services/screensaverImageStore.ts";
 import type { SystemVersionInfo, ReleaseChannel } from "../types/device.ts";
+import type { ScalePowerMode } from "../services/decaidConnection.ts";
 import type { MachineMaintenanceConfig } from "../types/maintenance.ts";
 import {
   loadMaintenanceConfig,
@@ -437,6 +438,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [machineStatus, setMachineStatus] = useState<MachineConnectionStatus>(() => decaid.getMachineStatus());
   const [machineInfo, setMachineInfo] = useState<DE1MachineInfo>(() => decaid.getMachineInfo());
   const [pairedScale, setPairedScale] = useState<PairedScaleInfo | null>(() => decaid.getPairedScale());
+  const [scalePowerMode, setScalePowerMode] = useState<ScalePowerMode>(() => decaid.getScalePowerMode());
+  const [isSavingScalePowerMode, setIsSavingScalePowerMode] = useState(false);
   const [systemVersion, setSystemVersion] = useState<SystemVersionInfo>(() => decaid.getSystemVersion());
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
   const [isUpdatingFirmware, setIsUpdatingFirmware] = useState(false);
@@ -511,10 +514,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setMachineStatus(decaid.getMachineStatus());
       setMachineInfo(decaid.getMachineInfo());
       setPairedScale(decaid.getPairedScale());
+      setScalePowerMode(decaid.getScalePowerMode());
       setSystemVersion(decaid.getSystemVersion());
     });
     return unsub;
   }, []);
+
+  useEffect(() => {
+    if (isOpen && activeTab === "pairing") {
+      void decaid.fetchScalePowerMode().then((mode) => setScalePowerMode(mode));
+    }
+  }, [isOpen, activeTab]);
 
   const handleCheckUpdates = async () => {
     setIsCheckingUpdates(true);
@@ -2246,6 +2256,46 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   No Bluetooth scale is currently connected. Turn on your scale and pair it in <span className="text-sky-300 font-semibold">Decaid Settings → Devices → Scale</span>.
                 </div>
               )}
+
+              {/* Scale Sleep Mode (Decaid scalePowerMode) */}
+              <div className="p-3 rounded-xl bg-decent-dark/70 border border-decent-border/60 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-white">Scale Sleep Mode (On DE1 Sleep)</span>
+                  <div className="flex items-center space-x-1.5">
+                    {(
+                      [
+                        { id: "displayOff", label: "Display Sleep" },
+                        { id: "disconnect", label: "Disconnect" },
+                        { id: "disabled", label: "Keep On" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={isSavingScalePowerMode}
+                        onClick={async () => {
+                          setIsSavingScalePowerMode(true);
+                          try {
+                            await decaid.setScalePowerMode(opt.id);
+                          } finally {
+                            setIsSavingScalePowerMode(false);
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                          scalePowerMode === opt.id
+                            ? "bg-sky-500/20 text-sky-300 border-sky-400/60"
+                            : "bg-decent-surface/70 text-slate-300 border-decent-border/60 hover:text-white"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p className="text-[11px] text-decent-muted leading-snug">
+                  <span className="text-sky-300 font-medium">Display Sleep</span> dims the scale screen on DE1 sleep while keeping BLE connected so the Decent Scale wakes automatically with the machine.
+                </p>
+              </div>
 
               {discoveredScales.length > 0 && (
                 <div className="space-y-1.5 pt-1">

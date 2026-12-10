@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import { decaid } from "./services/decaidConnection.ts";
+import { ChevronLeft, ChevronRight, LogOut, Moon, Settings } from "lucide-react";
+import { decaid, exitDecaidSkin } from "./services/decaidConnection.ts";
 import {
   deriveMachineActivity,
   isWarmingActivity,
@@ -13,7 +13,6 @@ import { loadSteamConfigFromStorage, saveSteamConfigToStorage } from "./types/co
 import type { PantaBean } from "./types/bean.ts";
 import { loadBeansFromStorage, saveBeansToStorage, createNewBeanEntry, extractBeansFromShots } from "./types/bean.ts";
 import type { CafeHeaderConfig } from "./types/header.ts";
-import { syncShotToDYE } from "./services/dyeBridge.ts";
 import { uploadShotToVisualizer, loadVisualizerSettings } from "./services/visualizerBridge.ts";
 import { buildBackupEnvelope, saveAutoBackup } from "./services/backupManager.ts";
 import curatedProfilesData from "./assets/profiles/curated_profiles.json";
@@ -58,7 +57,7 @@ import {
   saveMaintenanceConfig,
   getMaintenanceStatus,
 } from "./types/maintenance.ts";
-import type { SystemVersionInfo, MachineConnectionStatus } from "./types/device.ts";
+import type { SystemVersionInfo, MachineConnectionStatus, ScaleConnectionStatus } from "./types/device.ts";
 import {
   loadEquipmentInventory,
   saveEquipmentInventory,
@@ -140,6 +139,7 @@ export function App() {
     return [];
   });
   const telemetryHistoryRef = useRef<TelemetryPoint[]>([]);
+  const hadLiveScaleRef = useRef<boolean>(false);
   const [shotStartTime, setShotStartTime] = useState<number>(0);
   const shotStartTimeRef = useRef<number>(0);
   const [showSummaryModal, setShowSummaryModal] = useState(false);
@@ -377,6 +377,7 @@ export function App() {
   const [activePresetSlot, setActivePresetSlot] = useState<PresetSlotIndex | null>(null);
   const [editingPresetSlot, setEditingPresetSlot] = useState<PresetSlotIndex | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [manualScreensaverCount, setManualScreensaverCount] = useState(0);
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(() => {
     try {
       const optOut = localStorage.getItem("pantarhei_dont_show_startup_connect") === "true";
@@ -386,8 +387,9 @@ export function App() {
     }
   });
 
-  // Machine Connection Status (reactive from Decaid Gateway)
+  // Machine & Scale Connection Status (reactive from Decaid Gateway)
   const [machineStatus, setMachineStatus] = useState<MachineConnectionStatus>(() => decaid.getMachineStatus());
+  const [scaleStatus, setScaleStatus] = useState<ScaleConnectionStatus>(() => decaid.getScaleStatus());
 
   // Screensaver Configuration
   const [screensaverConfig, setScreensaverConfig] = useState<ScreensaverConfig>(() => loadScreensaverConfigFromStorage());
@@ -743,6 +745,7 @@ export function App() {
   useEffect(() => {
     const unsubDevice = decaid.addDeviceListener(() => {
       setMachineStatus(decaid.getMachineStatus());
+      setScaleStatus(decaid.getScaleStatus());
     });
 
     const unsubscribe = decaid.subscribe((point, mach, sc) => {
@@ -751,6 +754,9 @@ export function App() {
       setScale(sc);
 
       if (mach.state === "espresso") {
+        if (decaid.getScaleStatus() === "connected") {
+          hadLiveScaleRef.current = true;
+        }
         telemetryHistoryRef.current.push(point);
         setTelemetryHistory([...telemetryHistoryRef.current]);
       }
@@ -854,6 +860,7 @@ export function App() {
       // Shot just started (via software Go button OR physical Group Head Controller on DE1!)
       telemetryHistoryRef.current = [];
       setTelemetryHistory([]);
+      hadLiveScaleRef.current = decaid.getScaleStatus() === "connected";
       decaid.clearLatestShotId();
       const startedAt = Date.now();
       shotStartTimeRef.current = startedAt;
@@ -883,17 +890,21 @@ export function App() {
           : undefined;
 
         const finalPt = points[points.length - 1];
+        const isScalelessLiveShot = isLive && (!hadLiveScaleRef.current || finalPt.weight < 0);
+        const safeFinalYield = isScalelessLiveShot ? 0 : finalPt.weight;
         const peakP = points.reduce((max, p) => Math.max(max, p.pressure), 0);
-        const ey = (finalPt.weight * 9.5) / (snapCtx.coffeeConfig.dose || 18.0);
+        const ey = isScalelessLiveShot
+          ? undefined
+          : (safeFinalYield * 9.5) / (snapCtx.coffeeConfig.dose || 18.0);
 
         setCompletedShotHistory(points);
         setLastShotBean(snapCtx.activeBean);
         setLastShotProfileTitle(snapCtx.activeProfileTitle);
         setLastShotSummary({
           extractionTime: finalPt.timeSeconds,
-          yieldGrams: finalPt.weight,
+          yieldGrams: safeFinalYield,
           peakPressure: peakP,
-          eyPercentage: Math.round(ey * 10) / 10,
+          eyPercentage: ey !== undefined ? Math.round(ey * 10) / 10 : undefined,
         });
 
         const baseRecord = createShotRecord({
@@ -907,9 +918,11 @@ export function App() {
           basket: snapCtx.activeEquipment.basket || snapCtx.activeBean?.preferredBasket,
           equipment: snapCtx.activeEquipment,
         });
-        const newRecord: ShotRecord = resolvedShotId
-          ? { ...baseRecord, id: resolvedShotId }
-          : baseRecord;
+        const newRecord: ShotRecord = {
+          ...baseRecord,
+          ...(resolvedShotId ? { id: resolvedShotId } : {}),
+          ...(isScalelessLiveShot ? { actualYield: 0, ey: 0, ratio: 0 } : {}),
+        };
 
         let updatedShots: ShotRecord[] = [];
         setShots((prev) => {
@@ -1018,11 +1031,8 @@ export function App() {
       return newShotsList;
     });
 
-    // Write updated shot to Decaid system-defined history location (/api/v1/shots & history/ folder)
+    // Write updated shot to Decaid system-defined history location (triggers DYE2 via events.shots natively)
     decaid.saveShot(updatedShot).catch((e) => console.warn("[PantaRhei] Error updating shot in Decaid system folder:", e));
-
-    // Automatically sync edited shot data to DYE2
-    syncShotToDYE(decaid.getBaseUrl(), updatedShot).catch(() => {});
 
     // If Visualizer auto-upload is configured, also update
     const visCfg = loadVisualizerSettings();
@@ -1270,6 +1280,7 @@ export function App() {
           history={telemetryHistory}
           machine={machine}
           scale={scale}
+          isScaleConnected={machineStatus === "simulator" || scaleStatus === "connected"}
           targetYield={coffeeConfig.targetYield}
           shotStartTime={shotStartTime}
           onStopShot={handleStopShot}
@@ -1631,6 +1642,45 @@ export function App() {
         </div>
       )}
 
+      {/* Fixed Bottom-Right Quick Action Buttons (Right-to-Left: Exit, Settings, Sleep) */}
+      {!isExtracting && (
+        <div
+          className="fixed bottom-3 right-4 z-30 flex items-center gap-2.5"
+          aria-label="Quick System Controls"
+        >
+          <button
+            type="button"
+            onClick={() => setManualScreensaverCount((c) => c + 1)}
+            disabled={isMachineActive}
+            aria-label="Sleep (Screensaver)"
+            title="Trigger Screensaver (Sleep)"
+            className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-slate-900/90 hover:bg-indigo-950/90 border border-indigo-400/50 text-indigo-300 hover:text-indigo-200 flex items-center justify-center shadow-lg backdrop-blur-md active:scale-95 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <Moon className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsSettingsOpen(true)}
+            aria-label="Open Settings"
+            title="Settings"
+            className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-slate-900/90 hover:bg-slate-800 border border-sky-400/50 text-sky-300 hover:text-white flex items-center justify-center shadow-lg backdrop-blur-md active:scale-95 transition-all cursor-pointer"
+          >
+            <Settings className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => exitDecaidSkin()}
+            aria-label="Exit PantaRhei"
+            title="Exit PantaRhei to Decaid"
+            className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-slate-900/90 hover:bg-rose-950/90 border border-rose-500/50 text-rose-300 hover:text-rose-200 flex items-center justify-center shadow-lg backdrop-blur-md active:scale-95 transition-all cursor-pointer"
+          >
+            <LogOut className="w-5 h-5" />
+          </button>
+        </div>
+      )}
+
       {/* Post-Shot Summary Modal */}
       {showSummaryModal && (
         <PostShotSummaryModal
@@ -1703,6 +1753,7 @@ export function App() {
         config={screensaverConfig}
         isMachineActive={isMachineActive}
         isMachineSleeping={machineActivity.kind === "sleeping"}
+        manualTriggerCount={manualScreensaverCount}
         onScreensaverActivate={handleScreensaverActivate}
         onScreensaverWake={handleScreensaverWake}
       />

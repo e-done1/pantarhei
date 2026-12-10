@@ -44,6 +44,7 @@ import {
 } from "../types/device.ts";
 
 export type DeviceEventListener = () => void;
+export type ScalePowerMode = "disabled" | "displayOff" | "disconnect";
 
 export class DecaidClient {
   private isLiveMachineConnected = false;
@@ -123,7 +124,17 @@ export class DecaidClient {
   // Bluetooth scale pairing state (populated exclusively from Decaid live gateway)
   private scaleStatus: ScaleConnectionStatus = "disconnected";
   private pairedScale: PairedScaleInfo | null = null;
+  private scalePowerMode: ScalePowerMode = "displayOff";
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private resetScaleSnapshot(): void {
+    this.lastScaleSnapshot = {
+      weight: 0,
+      weightFlow: 0,
+      battery: 0,
+      isTared: false,
+    };
+  }
 
   constructor() {
     const isBrowser = typeof window !== "undefined";
@@ -510,10 +521,9 @@ export class DecaidClient {
       }
     } catch {}
 
-    if (this.lastScaleSnapshot.weight === 0 && !this.lastScaleSnapshot.weightFlow) {
-      this.pairedScale = null;
-      this.scaleStatus = "disconnected";
-    }
+    this.pairedScale = null;
+    this.scaleStatus = "disconnected";
+    this.resetScaleSnapshot();
   }
 
   private armMachineSnapshotWatchdog(): void {
@@ -778,8 +788,8 @@ export class DecaidClient {
             targetPressure,
             flow,
             targetFlow,
-            weightFlow: this.lastScaleSnapshot.weightFlow,
-            weight: this.lastScaleSnapshot.weight,
+            weightFlow: this.scaleStatus === "connected" ? this.lastScaleSnapshot.weightFlow : 0,
+            weight: this.scaleStatus === "connected" ? this.lastScaleSnapshot.weight : 0,
             groupTemperature: headTemp,
             targetGroupTemp: targetHeadTemp,
             steamTemperature: steamTemp,
@@ -845,6 +855,7 @@ export class DecaidClient {
           if (snapshot.status === "disconnected" || snapshot.connected === false || snapshot.state === "disconnected") {
             this.pairedScale = null;
             this.scaleStatus = "disconnected";
+            this.resetScaleSnapshot();
             this.notifyDeviceListeners();
             return;
           }
@@ -999,7 +1010,9 @@ export class DecaidClient {
             this.latestShotId = lifecycle.shotId;
           }
           if (lifecycle.scaleConnected === false || lifecycle.scaleLost === true) {
+            this.pairedScale = null;
             this.scaleStatus = "disconnected";
+            this.resetScaleSnapshot();
           }
           this.notifyDeviceListeners();
         } catch {}
@@ -1048,6 +1061,7 @@ export class DecaidClient {
             } else if (this.scaleStatus === "connected") {
               this.pairedScale = null;
               this.scaleStatus = "disconnected";
+              this.resetScaleSnapshot();
             }
             this.notifyDeviceListeners();
           }
@@ -1196,6 +1210,7 @@ export class DecaidClient {
 
     this.pairedScale = null;
     this.scaleStatus = "disconnected";
+    this.resetScaleSnapshot();
 
     if (typeof window !== "undefined") {
       try {
@@ -1246,6 +1261,13 @@ export class DecaidClient {
       });
       if (!res.ok) return false;
       const settings = await res.json();
+      if (
+        settings?.scalePowerMode === "disabled" ||
+        settings?.scalePowerMode === "displayOff" ||
+        settings?.scalePowerMode === "disconnect"
+      ) {
+        this.scalePowerMode = settings.scalePowerMode;
+      }
       if (settings?.gatewayMode === "full") {
         const postRes = await fetch(`${this.baseUrl}/api/v1/settings`, {
           method: "POST",
@@ -1253,9 +1275,52 @@ export class DecaidClient {
           body: JSON.stringify({ gatewayMode: "tracking" }),
           signal: AbortSignal.timeout(4000),
         });
+        this.notifyDeviceListeners();
         return postRes.ok;
       }
+      this.notifyDeviceListeners();
       return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public getScalePowerMode(): ScalePowerMode {
+    return this.scalePowerMode;
+  }
+
+  public async fetchScalePowerMode(): Promise<ScalePowerMode> {
+    if (!this.isLiveMachineConnected) return this.scalePowerMode;
+    try {
+      const res = await fetch(`${this.baseUrl}/api/v1/settings`, {
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) return this.scalePowerMode;
+      const settings = await res.json();
+      if (
+        settings?.scalePowerMode === "disabled" ||
+        settings?.scalePowerMode === "displayOff" ||
+        settings?.scalePowerMode === "disconnect"
+      ) {
+        this.scalePowerMode = settings.scalePowerMode;
+        this.notifyDeviceListeners();
+      }
+    } catch {}
+    return this.scalePowerMode;
+  }
+
+  public async setScalePowerMode(mode: ScalePowerMode): Promise<boolean> {
+    this.scalePowerMode = mode;
+    this.notifyDeviceListeners();
+    if (!this.isLiveMachineConnected) return true;
+    try {
+      const res = await fetch(`${this.baseUrl}/api/v1/settings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scalePowerMode: mode }),
+        signal: AbortSignal.timeout(4000),
+      });
+      return res.ok;
     } catch {
       return false;
     }
@@ -2369,3 +2434,28 @@ export class DecaidClient {
 }
 
 export const decaid = new DecaidClient();
+
+/**
+ * Exits the PantaRhei WebUI skin back to the Decaid launcher/dashboard
+ * using Decaid's official SkinView host bridge / `/__decent/exit-dashboard` URL.
+ */
+export function exitDecaidSkin(win?: any): "decentApp" | "exit-dashboard" | "window-close" {
+  const target: any = win ?? (typeof window !== "undefined" ? window : null);
+  if (!target) return "window-close";
+
+  if (target.__DECENT_HOST__ && typeof target.decentApp?.exitToDashboard === "function") {
+    target.decentApp.exitToDashboard();
+    return "decentApp";
+  }
+
+  const loc = target.location;
+  const isDecaidLocalhost =
+    loc?.hostname === "localhost" && loc?.port !== "5173" && loc?.port !== "4173";
+  if ((target.__DECENT_HOST__ || isDecaidLocalhost) && loc?.origin && typeof loc?.assign === "function") {
+    loc.assign(`${loc.origin}/__decent/exit-dashboard`);
+    return "exit-dashboard";
+  }
+
+  target.close?.();
+  return "window-close";
+}

@@ -9,6 +9,7 @@ interface ScreensaverOverlayProps {
   config: ScreensaverConfig;
   isMachineActive: boolean; // True if espresso, steam, or rinse is running
   isMachineSleeping?: boolean;
+  manualTriggerCount?: number;
   onScreensaverActivate?: () => void;
   onScreensaverWake?: () => void;
 }
@@ -17,6 +18,7 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
   config,
   isMachineActive,
   isMachineSleeping = false,
+  manualTriggerCount = 0,
   onScreensaverActivate,
   onScreensaverWake,
 }) => {
@@ -44,10 +46,12 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
   const lastActivityRef = useRef<number>(Date.now());
   const wakingLockRef = useRef<boolean>(false);
   const prevExternalSleepRef = useRef<boolean | undefined>(undefined);
+  const lastManualTriggerRef = useRef<number>(manualTriggerCount);
+  const justActivatedUntilRef = useRef<number>(0);
 
   const dismissAndWake = () => {
     lastActivityRef.current = Date.now();
-    if (!isActive || wakingLockRef.current) return;
+    if (!isActive || wakingLockRef.current || Date.now() < justActivatedUntilRef.current) return;
     wakingLockRef.current = true;
     setIsActive(false);
     onScreensaverWake?.();
@@ -55,6 +59,19 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
       wakingLockRef.current = false;
     }, 400);
   };
+
+  // Manual Sleep / Screensaver trigger button
+  useEffect(() => {
+    if (manualTriggerCount > lastManualTriggerRef.current) {
+      lastManualTriggerRef.current = manualTriggerCount;
+      if (!isMachineActive) {
+        justActivatedUntilRef.current = Date.now() + 450;
+        lastActivityRef.current = Date.now();
+        setIsActive(true);
+        onScreensaverActivate?.();
+      }
+    }
+  }, [manualTriggerCount, isMachineActive]);
 
   // Sync screensaver with external DE1 sleep / wake events (Apple Home, physical button)
   useEffect(() => {
@@ -91,7 +108,6 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
   // Idle timer check loop
   useEffect(() => {
     if (!config.enabled) {
-      setIsActive(false);
       return;
     }
 

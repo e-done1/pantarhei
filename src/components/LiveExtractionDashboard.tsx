@@ -11,6 +11,7 @@ interface LiveExtractionDashboardProps {
   history: TelemetryPoint[];
   machine: MachineSnapshot;
   scale: ScaleSnapshot;
+  isScaleConnected?: boolean;
   targetYield: number;
   shotStartTime: number;
   onStopShot: () => void;
@@ -22,6 +23,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
   currentPoint,
   history,
   scale,
+  isScaleConnected = true,
   targetYield,
   shotStartTime,
   onStopShot,
@@ -36,14 +38,24 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
   const safeTargetPressure = typeof currentPoint?.targetPressure === "number" && !isNaN(currentPoint.targetPressure) ? currentPoint.targetPressure : 0;
   const safeFlow = typeof currentPoint?.flow === "number" && !isNaN(currentPoint.flow) ? currentPoint.flow : 0;
   const safeTargetFlow = typeof currentPoint?.targetFlow === "number" && !isNaN(currentPoint.targetFlow) ? currentPoint.targetFlow : 0;
-  const safeWeightFlow = typeof currentPoint?.weightFlow === "number" && !isNaN(currentPoint.weightFlow) ? currentPoint.weightFlow : (scale?.weightFlow ?? 0);
-  const safeWeight = typeof scale?.weight === "number" && !isNaN(scale.weight) ? scale.weight : (currentPoint?.weight ?? 0);
+  const safeWeightFlow = isScaleConnected
+    ? typeof currentPoint?.weightFlow === "number" && !isNaN(currentPoint.weightFlow)
+      ? currentPoint.weightFlow
+      : (scale?.weightFlow ?? 0)
+    : 0;
+  const safeWeight = isScaleConnected
+    ? typeof scale?.weight === "number" && !isNaN(scale.weight)
+      ? scale.weight
+      : (currentPoint?.weight ?? 0)
+    : 0;
   const safeResistance = typeof currentPoint?.puckResistance === "number" && !isNaN(currentPoint.puckResistance) ? currentPoint.puckResistance : 0;
   const safeTargetYield = typeof targetYield === "number" && !isNaN(targetYield) && targetYield > 0 ? targetYield : 36.0;
   const safePhase = currentPoint?.phase || "extraction";
 
   // Dynamic Glass fill percentage (0 to 100%)
-  const fillPercentage = Math.min(100, Math.max(0, (safeWeight / safeTargetYield) * 100));
+  const fillPercentage = isScaleConnected
+    ? Math.min(100, Math.max(0, (safeWeight / safeTargetYield) * 100))
+    : 0;
 
   // Stop button view model
   const stopButtonModel: GoButtonViewModel = {
@@ -263,9 +275,16 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
 
         {/* Center: Dynamic Filling Glass */}
         <div className="flex flex-col items-center justify-center p-3 rounded-2xl bg-decent-surface/85 border border-decent-border/60 shadow-xl">
-          <span className="text-[11px] font-bold tracking-widest uppercase text-amber-400 mb-0.5">
-            YIELD PROGRESS
-          </span>
+          <div className="flex items-center space-x-1.5 mb-0.5">
+            <span className="text-[11px] font-bold tracking-widest uppercase text-amber-400">
+              YIELD PROGRESS
+            </span>
+            {!isScaleConnected && (
+              <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                NO SCALE
+              </span>
+            )}
+          </div>
           <div className="relative w-28 h-36 my-1 flex items-end justify-center">
             {/* Glass Outline Silhouette */}
             <div className="relative w-24 h-32 border-2 border-white/30 rounded-b-2xl overflow-hidden bg-black/40 shadow-inner flex flex-col justify-end p-0.5">
@@ -280,7 +299,15 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
             </div>
           </div>
           <div className="font-mono text-sm font-bold text-white mt-1">
-            <span className="text-amber-400">{safeWeight.toFixed(1)}</span> / {safeTargetYield.toFixed(1)} g
+            {isScaleConnected ? (
+              <>
+                <span className="text-amber-400">{safeWeight.toFixed(1)}</span> / {safeTargetYield.toFixed(1)} g
+              </>
+            ) : (
+              <>
+                <span className="text-amber-300">--.-</span> / {safeTargetYield.toFixed(1)} g
+              </>
+            )}
           </div>
         </div>
 
@@ -342,11 +369,17 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
             </div>
             <div className="flex items-center space-x-1.5">
               <div className="w-2.5 h-2.5 rounded-full bg-[#78350f] shadow-[0_0_6px_#78350f]" />
-              <span className="text-amber-500 font-bold">{safeWeightFlow.toFixed(1)} g/s</span>
+              <span className="text-amber-500 font-bold">
+                {isScaleConnected ? `${safeWeightFlow.toFixed(1)} g/s` : "--.- g/s"}
+              </span>
             </div>
             <div className="flex items-center space-x-1.5">
               <div className="w-2.5 h-2.5 rounded-full bg-[#a855f7] shadow-[0_0_6px_#a855f7]" />
-              <span className="text-purple-400 font-bold">{safeWeight.toFixed(1)} g</span>
+              {isScaleConnected ? (
+                <span className="text-purple-400 font-bold">{safeWeight.toFixed(1)} g</span>
+              ) : (
+                <span className="text-amber-300 font-bold">No Scale</span>
+              )}
             </div>
             <div className="flex items-center space-x-1.5 text-slate-300">
               <span className="text-decent-muted">R:</span>
