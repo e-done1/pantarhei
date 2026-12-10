@@ -46,6 +46,45 @@ import {
 export type DeviceEventListener = () => void;
 export type ScalePowerMode = "disabled" | "displayOff" | "disconnect";
 
+export interface ScaleAutoRetryContext {
+  scaleConnected: boolean;
+  retryCount: number;
+  maxRetries?: number;
+  hasScaleId: boolean;
+  scalePowerMode: ScalePowerMode;
+  machineAsleep: boolean;
+  inWakeGrace: boolean;
+  hostScanning: boolean;
+  waitCount: number;
+  maxWaits?: number;
+}
+
+export type ScaleAutoRetryAction = "stop" | "wait" | "retry";
+
+/**
+ * Pure scale auto-reconnect policy matching Streamline's safe BLE radio guard:
+ * stops when connected/sleeping/disconnect-power-mode/exhausted, waits during
+ * post-wake passive ScaleWatch grace or host BLE scans, and otherwise retries.
+ */
+export function scaleAutoRetryDecision(ctx: ScaleAutoRetryContext): ScaleAutoRetryAction {
+  const maxRetries = ctx.maxRetries ?? 3;
+  const maxWaits = ctx.maxWaits ?? 6;
+  if (
+    ctx.scaleConnected ||
+    ctx.retryCount >= maxRetries ||
+    !ctx.hasScaleId ||
+    ctx.scalePowerMode === "disconnect" ||
+    ctx.machineAsleep ||
+    ctx.waitCount >= maxWaits
+  ) {
+    return "stop";
+  }
+  if (ctx.inWakeGrace || ctx.hostScanning) {
+    return "wait";
+  }
+  return "retry";
+}
+
 export class DecaidClient {
   private isLiveMachineConnected = false;
   private wsMachine: WebSocket | null = null;
@@ -124,7 +163,15 @@ export class DecaidClient {
   // Bluetooth scale pairing state (populated exclusively from Decaid live gateway)
   private scaleStatus: ScaleConnectionStatus = "disconnected";
   private pairedScale: PairedScaleInfo | null = null;
+  private preferredScaleId: string | null = null;
+  private knownScaleName: string | null = null;
   private scalePowerMode: ScalePowerMode = "displayOff";
+  private isHostScaleScanning = false;
+  private wakeGraceUntil = 0;
+  private scaleAutoRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private scaleAutoRetryCount = 0;
+  private scaleAutoWaitCount = 0;
+  private isReconnectingScaleFlag = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   private resetScaleSnapshot(): void {
@@ -371,6 +418,10 @@ export class DecaidClient {
         this.setupShotStateWebSocket();
         this.setupDevicesWebSocket();
         await this.syncScaleInfo();
+        await this.fetchScalePowerMode();
+        if (this.scaleStatus !== "connected" && this.preferredScaleId) {
+          this.scheduleScaleAutoRetry();
+        }
         this.notifyDeviceListeners();
         return true;
       }
@@ -413,6 +464,7 @@ export class DecaidClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    this.stopScaleAutoRetry();
     this.clearWsTimers();
     const sockets = [
       this.wsMachine,
@@ -482,6 +534,10 @@ export class DecaidClient {
             (d: any) => d.type === "scale" && d.state === "connected"
           );
           if (connectedScale) {
+            this.preferredScaleId = connectedScale.id || this.preferredScaleId;
+            if (connectedScale.name) {
+              this.knownScaleName = connectedScale.name;
+            }
             this.pairedScale = {
               id: connectedScale.id,
               name: connectedScale.name || "Bluetooth Scale",
@@ -492,7 +548,18 @@ export class DecaidClient {
               isConnected: true,
             };
             this.scaleStatus = "connected";
+            this.stopScaleAutoRetry();
             return;
+          }
+
+          const knownDisconnectedScale = devices.find((d: any) => d.type === "scale");
+          if (knownDisconnectedScale) {
+            if (knownDisconnectedScale.name) {
+              this.knownScaleName = knownDisconnectedScale.name;
+            }
+            if (!this.preferredScaleId && knownDisconnectedScale.id) {
+              this.preferredScaleId = knownDisconnectedScale.id;
+            }
           }
         }
       }
@@ -506,6 +573,10 @@ export class DecaidClient {
       if (res.ok) {
         const info = await res.json();
         if (info && info.connected !== false && info.name) {
+          if (info.id) {
+            this.preferredScaleId = info.id;
+          }
+          this.knownScaleName = info.name;
           this.pairedScale = {
             id: info.id || "decaid-scale",
             name: info.name,
@@ -516,6 +587,7 @@ export class DecaidClient {
             isConnected: true,
           };
           this.scaleStatus = "connected";
+          this.stopScaleAutoRetry();
           return;
         }
       }
@@ -705,6 +777,17 @@ export class DecaidClient {
               ? snapshot.frame
               : 0;
 
+          const wasSleeping = this.lastMachineSnapshot.state === "sleeping";
+          if (normalizedState === "sleeping") {
+            this.stopScaleAutoRetry();
+          } else if (wasSleeping) {
+            // Wait past Decaid's 3s passive ScaleWatch window before active reconnect scans
+            this.wakeGraceUntil = Date.now() + 4000;
+            if (this.scaleStatus !== "connected" && this.preferredScaleId) {
+              this.scheduleScaleAutoRetry();
+            }
+          }
+
           this.machineInfo.state = normalizedState;
           this.machineInfo.substate = substateValue;
           this.machineInfo.headTemp = headTemp;
@@ -853,15 +936,20 @@ export class DecaidClient {
           const snapshot = JSON.parse(event.data);
           // Scale connection status message: {"status":"connected"} or {"status":"disconnected"}
           if (snapshot.status === "disconnected" || snapshot.connected === false || snapshot.state === "disconnected") {
+            const wasConnected = this.scaleStatus === "connected";
             this.pairedScale = null;
             this.scaleStatus = "disconnected";
             this.resetScaleSnapshot();
+            if (wasConnected) {
+              this.scheduleScaleAutoRetry();
+            }
             this.notifyDeviceListeners();
             return;
           }
 
           if (snapshot.status === "connected") {
             this.scaleStatus = "connected";
+            this.stopScaleAutoRetry();
             this.notifyDeviceListeners();
             return;
           }
@@ -870,6 +958,7 @@ export class DecaidClient {
           if (typeof snapshot.weight === "number") {
             this.lastScaleSnapshot.weight = snapshot.weight;
             this.scaleStatus = "connected";
+            this.stopScaleAutoRetry();
             if (this.pairedScale) {
               this.pairedScale.weightGrams = snapshot.weight;
               if (typeof snapshot.battery === "number") {
@@ -1010,9 +1099,13 @@ export class DecaidClient {
             this.latestShotId = lifecycle.shotId;
           }
           if (lifecycle.scaleConnected === false || lifecycle.scaleLost === true) {
+            const wasConnected = this.scaleStatus === "connected";
             this.pairedScale = null;
             this.scaleStatus = "disconnected";
             this.resetScaleSnapshot();
+            if (wasConnected) {
+              this.scheduleScaleAutoRetry();
+            }
           }
           this.notifyDeviceListeners();
         } catch {}
@@ -1043,12 +1136,20 @@ export class DecaidClient {
       this.wsDevices.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
+          if (data && typeof data.scanning === "boolean") {
+            this.isHostScaleScanning = data.scanning;
+          }
           if (data && Array.isArray(data.devices)) {
             const connectedScale = data.devices.find(
               (d: any) => d.type === "scale" && d.state === "connected"
             );
             if (connectedScale) {
               this.scaleStatus = "connected";
+              this.preferredScaleId = connectedScale.id || this.preferredScaleId;
+              if (connectedScale.name) {
+                this.knownScaleName = connectedScale.name;
+              }
+              this.stopScaleAutoRetry();
               this.pairedScale = {
                 id: connectedScale.id,
                 name: connectedScale.name || "Bluetooth Scale",
@@ -1058,10 +1159,22 @@ export class DecaidClient {
                 weightGrams: this.lastScaleSnapshot.weight,
                 isConnected: true,
               };
-            } else if (this.scaleStatus === "connected") {
-              this.pairedScale = null;
-              this.scaleStatus = "disconnected";
-              this.resetScaleSnapshot();
+            } else {
+              const knownScale = data.devices.find((d: any) => d.type === "scale");
+              if (knownScale) {
+                if (knownScale.name) {
+                  this.knownScaleName = knownScale.name;
+                }
+                if (!this.preferredScaleId && knownScale.id) {
+                  this.preferredScaleId = knownScale.id;
+                }
+              }
+              if (this.scaleStatus === "connected") {
+                this.pairedScale = null;
+                this.scaleStatus = "disconnected";
+                this.resetScaleSnapshot();
+                this.scheduleScaleAutoRetry();
+              }
             }
             this.notifyDeviceListeners();
           }
@@ -1183,7 +1296,10 @@ export class DecaidClient {
       rssi: scale.rssi,
       isConnected: true,
     };
+    this.preferredScaleId = scale.id;
+    this.knownScaleName = scale.name;
     this.scaleStatus = "connected";
+    this.stopScaleAutoRetry();
 
     if (typeof window !== "undefined") {
       try {
@@ -1196,6 +1312,7 @@ export class DecaidClient {
   }
 
   public async disconnectScale(): Promise<void> {
+    this.stopScaleAutoRetry();
     const scaleId = this.pairedScale?.id;
     try {
       if (this.isLiveMachineConnected && scaleId) {
@@ -1221,9 +1338,143 @@ export class DecaidClient {
     this.notifyDeviceListeners();
   }
 
+  private stopScaleAutoRetry(): void {
+    if (this.scaleAutoRetryTimer) {
+      clearTimeout(this.scaleAutoRetryTimer);
+      this.scaleAutoRetryTimer = null;
+    }
+    this.scaleAutoRetryCount = 0;
+    this.scaleAutoWaitCount = 0;
+  }
+
+  private getScaleAutoRetryContext(): ScaleAutoRetryContext {
+    return {
+      scaleConnected: this.scaleStatus === "connected",
+      retryCount: this.scaleAutoRetryCount,
+      hasScaleId: Boolean(this.preferredScaleId || this.pairedScale?.id),
+      scalePowerMode: this.scalePowerMode,
+      machineAsleep:
+        this.lastMachineSnapshot.state === "sleeping" || this.machineInfo.state === "sleeping",
+      inWakeGrace: Date.now() < this.wakeGraceUntil,
+      hostScanning: this.isHostScaleScanning,
+      waitCount: this.scaleAutoWaitCount,
+    };
+  }
+
+  private scheduleScaleAutoRetry(delayMs = 5000): void {
+    if (typeof window === "undefined") return;
+    if (!this.isLiveMachineConnected) return;
+    if (this.scaleAutoRetryTimer) return;
+    if (scaleAutoRetryDecision(this.getScaleAutoRetryContext()) === "stop") {
+      return;
+    }
+
+    this.scaleAutoRetryTimer = setTimeout(() => {
+      this.scaleAutoRetryTimer = null;
+      void this.runScaleAutoRetryTick();
+    }, delayMs);
+  }
+
+  private async runScaleAutoRetryTick(): Promise<void> {
+    const action = scaleAutoRetryDecision(this.getScaleAutoRetryContext());
+    if (action === "stop") {
+      this.stopScaleAutoRetry();
+      return;
+    }
+    if (action === "wait") {
+      this.scaleAutoWaitCount += 1;
+      this.scheduleScaleAutoRetry(5000);
+      return;
+    }
+
+    this.scaleAutoRetryCount += 1;
+    const ok = await this.reconnectPreferredScale({ triggerScan: this.scaleAutoRetryCount > 1 });
+    if (!ok) {
+      this.scheduleScaleAutoRetry(5000);
+    }
+  }
+
   /**
-   * Sets the machine state to idle when the local screensaver activates,
-   * UNLESS the machine is already sleeping (sending `idle` would wake a sleeping DE1!).
+   * Attempts to reconnect the registered/preferred Bluetooth scale via Decaid
+   * (`GET /api/v1/devices[/scan]` + `PUT /api/v1/devices/connect`).
+   */
+  public async reconnectPreferredScale(options?: { triggerScan?: boolean }): Promise<boolean> {
+    if (!this.isLiveMachineConnected) return false;
+    if (this.scaleStatus === "connected" && this.pairedScale) return true;
+    const scaleId = this.preferredScaleId || this.pairedScale?.id;
+    if (!scaleId || this.isReconnectingScaleFlag) return false;
+
+    this.isReconnectingScaleFlag = true;
+    this.scaleStatus = "connecting";
+    this.notifyDeviceListeners();
+
+    try {
+      let needsScan = options?.triggerScan === true;
+      if (!needsScan) {
+        try {
+          const devRes = await fetch(`${this.baseUrl}/api/v1/devices`, {
+            signal: AbortSignal.timeout(2500),
+          });
+          if (devRes.ok) {
+            const devices = await devRes.json();
+            if (Array.isArray(devices)) {
+              const existing = devices.find((d: any) => d.id === scaleId);
+              if (existing?.state === "connected") {
+                await this.syncScaleInfo();
+                return (this.scaleStatus as ScaleConnectionStatus) === "connected";
+              }
+              if (!existing) {
+                needsScan = true;
+              }
+            } else {
+              needsScan = true;
+            }
+          } else {
+            needsScan = true;
+          }
+        } catch {
+          needsScan = true;
+        }
+      }
+
+      if (needsScan) {
+        await fetch(`${this.baseUrl}/api/v1/devices/scan`, {
+          signal: AbortSignal.timeout(5000),
+        }).catch(() => {});
+      }
+
+      const res = await fetch(`${this.baseUrl}/api/v1/devices/connect`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId: scaleId }),
+        signal: AbortSignal.timeout(8000),
+      });
+
+      if (!res.ok) {
+        return false;
+      }
+
+      await this.syncScaleInfo();
+      if ((this.scaleStatus as ScaleConnectionStatus) === "connected") {
+        this.stopScaleAutoRetry();
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      this.isReconnectingScaleFlag = false;
+      if (this.scaleStatus === "connecting") {
+        this.scaleStatus = this.pairedScale ? "connected" : "disconnected";
+      }
+      this.notifyDeviceListeners();
+    }
+  }
+
+  /**
+   * Puts the DE1 machine into `sleeping` when the local screensaver activates
+   * (unless already sleeping) so Decaid also turns off the scale display under
+   * `scalePowerMode: "displayOff"`.
    */
   public async setScreensaverIdle(): Promise<void> {
     const isAlreadySleeping =
@@ -1232,19 +1483,22 @@ export class DecaidClient {
       return;
     }
 
+    this.stopScaleAutoRetry();
     if (this.isLiveMachineConnected) {
       try {
-        await fetch(`${this.baseUrl}/api/v1/machine/state/idle`, {
+        await fetch(`${this.baseUrl}/api/v1/machine/state/sleeping`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           signal: AbortSignal.timeout(3000),
         });
-        console.log("[DecaidClient] Screensaver activated: Machine set to idle state.");
+        console.log("[DecaidClient] Screensaver activated: Machine set to sleeping state.");
       } catch (err) {
-        console.warn("[DecaidClient] Failed to set machine to idle on screensaver activation:", err);
+        console.warn("[DecaidClient] Failed to set machine to sleeping on screensaver activation:", err);
       }
     }
-    this.machineInfo.state = "idle";
+    this.machineInfo.state = "sleeping";
+    this.lastMachineSnapshot.state = "sleeping";
+    simulator.stop();
     this.notifyDeviceListeners();
   }
 
@@ -1261,6 +1515,9 @@ export class DecaidClient {
       });
       if (!res.ok) return false;
       const settings = await res.json();
+      if (typeof settings?.preferredScaleId === "string" && settings.preferredScaleId.trim()) {
+        this.preferredScaleId = settings.preferredScaleId.trim();
+      }
       if (
         settings?.scalePowerMode === "disabled" ||
         settings?.scalePowerMode === "displayOff" ||
@@ -1297,14 +1554,17 @@ export class DecaidClient {
       });
       if (!res.ok) return this.scalePowerMode;
       const settings = await res.json();
+      if (typeof settings?.preferredScaleId === "string" && settings.preferredScaleId.trim()) {
+        this.preferredScaleId = settings.preferredScaleId.trim();
+      }
       if (
         settings?.scalePowerMode === "disabled" ||
         settings?.scalePowerMode === "displayOff" ||
         settings?.scalePowerMode === "disconnect"
       ) {
         this.scalePowerMode = settings.scalePowerMode;
-        this.notifyDeviceListeners();
       }
+      this.notifyDeviceListeners();
     } catch {}
     return this.scalePowerMode;
   }
@@ -1463,6 +1723,7 @@ export class DecaidClient {
 
     if (this.machineStatus === "simulator" || !this.isLiveMachineConnected) {
       this.machineInfo.state = "idle";
+      this.lastMachineSnapshot.state = "idle";
       simulator.setTargetTemperatures(targetGroupTemp, targetSteamTemp);
       this.notifyDeviceListeners();
     }
@@ -1477,6 +1738,7 @@ export class DecaidClient {
     const isSleeping =
       this.lastMachineSnapshot.state === "sleeping" || this.machineInfo.state === "sleeping";
     if (isSleeping) {
+      this.wakeGraceUntil = Date.now() + 4000;
       try {
         await fetch(`${this.baseUrl}/api/v1/machine/state/idle`, {
           method: "PUT",
@@ -1484,6 +1746,7 @@ export class DecaidClient {
           signal: AbortSignal.timeout(3000),
         });
         this.machineInfo.state = "idle";
+        this.lastMachineSnapshot.state = "idle";
       } catch (e) {
         console.warn("[DecaidClient] triggerHeating: State change to idle failed:", e);
         success = false;
@@ -1535,6 +1798,7 @@ export class DecaidClient {
   }
 
   public async sleepMachine(): Promise<void> {
+    this.stopScaleAutoRetry();
     if (this.isLiveMachineConnected) {
       try {
         await fetch(`${this.baseUrl}/api/v1/machine/state/sleeping`, {
@@ -1545,6 +1809,7 @@ export class DecaidClient {
       } catch {}
     }
     this.machineInfo.state = "sleeping";
+    this.lastMachineSnapshot.state = "sleeping";
     simulator.stop();
     this.notifyDeviceListeners();
   }
@@ -1590,6 +1855,7 @@ export class DecaidClient {
 
     if (this.machineStatus === "simulator" || !this.isLiveMachineConnected) {
       this.machineInfo.state = "idle";
+      this.lastMachineSnapshot.state = "idle";
       simulator.setTargetTemperatures(targetGroupTemp, targetSteamTemp);
       this.notifyDeviceListeners();
     }
@@ -2402,6 +2668,18 @@ export class DecaidClient {
 
   public getPairedScale(): PairedScaleInfo | null {
     return this.pairedScale;
+  }
+
+  public getPreferredScaleId(): string | null {
+    return this.preferredScaleId;
+  }
+
+  public getKnownScaleName(): string | null {
+    return this.knownScaleName;
+  }
+
+  public isReconnectingScale(): boolean {
+    return this.isReconnectingScaleFlag;
   }
 
   public getHost(): string {

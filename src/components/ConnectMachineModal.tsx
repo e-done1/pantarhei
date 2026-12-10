@@ -71,6 +71,10 @@ export const ConnectMachineModal: React.FC<ConnectMachineModalProps> = ({
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [machineStatus, setMachineStatus] = useState<MachineConnectionStatus>(() => decaid.getMachineStatus());
   const [pairedScale, setPairedScale] = useState<PairedScaleInfo | null>(() => decaid.getPairedScale());
+  const [preferredScaleId, setPreferredScaleId] = useState<string | null>(() => decaid.getPreferredScaleId());
+  const [knownScaleName, setKnownScaleName] = useState<string | null>(() => decaid.getKnownScaleName());
+  const [isReconnectingScale, setIsReconnectingScale] = useState<boolean>(() => decaid.isReconnectingScale());
+  const [scaleReconnectError, setScaleReconnectError] = useState<string | null>(null);
 
   const [hostInput, setHostInput] = useState<string>(() => decaid.getHost());
   const [portInput, setPortInput] = useState<number>(() => decaid.getPort());
@@ -100,6 +104,12 @@ export const ConnectMachineModal: React.FC<ConnectMachineModalProps> = ({
     const unsub = decaid.addDeviceListener(() => {
       setMachineStatus(decaid.getMachineStatus());
       setPairedScale(decaid.getPairedScale());
+      setPreferredScaleId(decaid.getPreferredScaleId());
+      setKnownScaleName(decaid.getKnownScaleName());
+      setIsReconnectingScale(decaid.isReconnectingScale());
+      if (decaid.getPairedScale()) {
+        setScaleReconnectError(null);
+      }
     });
     return unsub;
   }, []);
@@ -157,6 +167,14 @@ export const ConnectMachineModal: React.FC<ConnectMachineModalProps> = ({
 
   const handleDisconnectScale = () => {
     decaid.disconnectScale();
+  };
+
+  const handleReconnectScale = async () => {
+    setScaleReconnectError(null);
+    const ok = await decaid.reconnectPreferredScale({ triggerScan: true });
+    if (!ok) {
+      setScaleReconnectError("Could not reach scale — make sure the scale is powered on.");
+    }
   };
 
   const handleContinueSimulator = () => {
@@ -562,11 +580,37 @@ export const ConnectMachineModal: React.FC<ConnectMachineModalProps> = ({
             ) : (
               <div className="p-4 rounded-2xl bg-decent-dark/60 border border-decent-border/60 text-center py-4 space-y-2">
                 <Scale className="w-8 h-8 text-decent-muted mx-auto" />
-                <div className="text-xs font-bold text-white">No Bluetooth Scale Connected in Decaid</div>
+                <div className="text-xs font-bold text-white">
+                  {preferredScaleId
+                    ? `${knownScaleName || "Registered Scale"} Disconnected`
+                    : "No Bluetooth Scale Connected in Decaid"}
+                </div>
                 <p className="text-[11px] text-decent-muted max-w-sm mx-auto leading-relaxed">
-                  Turn on your scale and pair it in <span className="text-sky-300 font-semibold">Decaid Settings → Devices → Scale</span>. Panta Rhei will automatically display weight as soon as Decaid connects.
+                  {preferredScaleId ? (
+                    <>
+                      Scale <span className="font-mono text-slate-300">{preferredScaleId}</span> is registered in Decaid. Power it on and tap <span className="text-sky-300 font-semibold">Reconnect Scale</span>.
+                    </>
+                  ) : (
+                    <>
+                      Turn on your scale and pair it in <span className="text-sky-300 font-semibold">Decaid Settings → Devices → Scale</span>. Panta Rhei will automatically display weight as soon as Decaid connects.
+                    </>
+                  )}
                 </p>
-                <div className="pt-1">
+                {scaleReconnectError && (
+                  <p className="text-[11px] text-amber-300">{scaleReconnectError}</p>
+                )}
+                <div className="pt-1 flex items-center justify-center gap-2">
+                  {preferredScaleId && (
+                    <button
+                      type="button"
+                      onClick={handleReconnectScale}
+                      disabled={isReconnectingScale}
+                      className="px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold inline-flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isReconnectingScale ? "animate-spin" : ""}`} />
+                      <span>{isReconnectingScale ? "Reconnecting..." : "Reconnect Scale"}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleScanScales}

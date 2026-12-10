@@ -21,7 +21,11 @@ import {
   setDecaidPluginEnabled,
   KNOWN_DECAID_PLUGINS,
 } from "../src/types/plugin.ts";
-import { DecaidClient, exitDecaidSkin } from "../src/services/decaidConnection.ts";
+import {
+  DecaidClient,
+  exitDecaidSkin,
+  scaleAutoRetryDecision,
+} from "../src/services/decaidConnection.ts";
 
 test("deriveMachineActivity: maps all 20 Decaid states, substates, and predicates", () => {
   const states = [
@@ -374,7 +378,7 @@ test("DecaidClient: setScreensaverIdle and startEspresso state guards & block_no
     (client as any).isLiveMachineConnected = true;
     (client as any).baseUrl = "http://localhost:8080";
 
-    // 1. Sleeping -> setScreensaverIdle must NOT wake machine by calling /machine/state/idle
+    // 1. Sleeping -> setScreensaverIdle is a no-op (must NOT wake machine or re-issue sleep)
     (client as any).lastMachineSnapshot = {
       state: "sleeping",
       rawState: "sleeping",
@@ -387,12 +391,16 @@ test("DecaidClient: setScreensaverIdle and startEspresso state guards & block_no
     await client.setScreensaverIdle();
     assert.equal(calls.length, 0);
 
-    // 2. Idle -> setScreensaverIdle calls PUT /api/v1/machine/state/idle
+    // 2. Idle -> setScreensaverIdle calls PUT /api/v1/machine/state/sleeping so Decaid sleeps scale display
     (client as any).lastMachineSnapshot.state = "idle";
     (client as any).lastMachineSnapshot.activity = { kind: "idle" };
     (client as any).machineInfo.state = "idle";
     await client.setScreensaverIdle();
-    assert.equal(calls.some((c) => c.method === "PUT" && c.url.endsWith("/api/v1/machine/state/idle")), true);
+    assert.equal(
+      calls.some((c) => c.method === "PUT" && c.url.endsWith("/api/v1/machine/state/sleeping")),
+      true
+    );
+    assert.equal((client as any).machineInfo.state, "sleeping");
 
     // 3. startEspresso pre-flight guards block without HTTP espresso call
     for (const guardKind of ["heaterOff", "sleeping", "needsWater", "warmingUp"] as const) {
@@ -714,4 +722,91 @@ test("exitDecaidSkin: uses decentApp bridge, /__decent/exit-dashboard on host/lo
     "window-close"
   );
   assert.equal(closed, true);
+});
+
+test("scaleAutoRetryDecision: enforces BLE safety stops, wake/scan waits, and bounded retries", () => {
+  const base = {
+    scaleConnected: false,
+    retryCount: 0,
+    hasScaleId: true,
+    scalePowerMode: "displayOff" as const,
+    machineAsleep: false,
+    inWakeGrace: false,
+    hostScanning: false,
+    waitCount: 0,
+  };
+
+  assert.equal(scaleAutoRetryDecision(base), "retry");
+  assert.equal(scaleAutoRetryDecision({ ...base, scaleConnected: true }), "stop");
+  assert.equal(scaleAutoRetryDecision({ ...base, retryCount: 3 }), "stop");
+  assert.equal(scaleAutoRetryDecision({ ...base, hasScaleId: false }), "stop");
+  assert.equal(scaleAutoRetryDecision({ ...base, scalePowerMode: "disconnect" }), "stop");
+  assert.equal(scaleAutoRetryDecision({ ...base, machineAsleep: true }), "stop");
+  assert.equal(scaleAutoRetryDecision({ ...base, waitCount: 6 }), "stop");
+  assert.equal(scaleAutoRetryDecision({ ...base, inWakeGrace: true }), "wait");
+  assert.equal(scaleAutoRetryDecision({ ...base, hostScanning: true }), "wait");
+});
+
+test("DecaidClient: hydrates preferredScaleId from settings and reconnects registered scale", async () => {
+  const client = new DecaidClient();
+  const calls: Array<{ url: string; method?: string; body?: string }> = [];
+  const originalFetch = globalThis.fetch;
+  let connected = false;
+
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, method: init?.method, body: init?.body ? String(init.body) : undefined });
+
+      if (url.endsWith("/api/v1/settings")) {
+        return {
+          ok: true,
+          json: async () => ({
+            preferredScaleId: "FF:22:07:21:50:70",
+            scalePowerMode: "displayOff",
+          }),
+        } as any;
+      }
+
+      if (url.endsWith("/api/v1/devices")) {
+        return {
+          ok: true,
+          json: async () => [
+            {
+              id: "FF:22:07:21:50:70",
+              name: "Decent Scale",
+              type: "scale",
+              state: connected ? "connected" : "disconnected",
+            },
+          ],
+        } as any;
+      }
+
+      if (url.endsWith("/api/v1/devices/connect")) {
+        connected = true;
+        return { ok: true, json: async () => ({}) } as any;
+      }
+
+      return { ok: true, json: async () => ({}) } as any;
+    }) as typeof fetch;
+
+    (client as any).isLiveMachineConnected = true;
+    (client as any).baseUrl = "http://localhost:8080";
+
+    const mode = await client.fetchScalePowerMode();
+    assert.equal(mode, "displayOff");
+    assert.equal(client.getPreferredScaleId(), "FF:22:07:21:50:70");
+
+    const ok = await client.reconnectPreferredScale();
+    assert.equal(ok, true);
+    assert.equal(client.getScaleStatus(), "connected");
+    assert.equal(client.getPairedScale()?.id, "FF:22:07:21:50:70");
+
+    const connectCall = calls.find((c) => c.url.endsWith("/api/v1/devices/connect"));
+    assert.ok(connectCall);
+    assert.equal(connectCall.method, "PUT");
+    assert.deepEqual(JSON.parse(connectCall.body || "{}"), { deviceId: "FF:22:07:21:50:70" });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

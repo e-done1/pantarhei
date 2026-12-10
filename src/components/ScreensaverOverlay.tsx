@@ -45,6 +45,7 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
 
   const lastActivityRef = useRef<number>(Date.now());
   const wakingLockRef = useRef<boolean>(false);
+  const wakePendingUntilRef = useRef<number>(0);
   const prevExternalSleepRef = useRef<boolean | undefined>(undefined);
   const lastManualTriggerRef = useRef<number>(manualTriggerCount);
   const justActivatedUntilRef = useRef<number>(0);
@@ -53,6 +54,7 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
     lastActivityRef.current = Date.now();
     if (!isActive || wakingLockRef.current || Date.now() < justActivatedUntilRef.current) return;
     wakingLockRef.current = true;
+    wakePendingUntilRef.current = Date.now() + 2500;
     setIsActive(false);
     onScreensaverWake?.();
     setTimeout(() => {
@@ -76,14 +78,15 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
   // Sync screensaver with external DE1 sleep / wake events (Apple Home, physical button)
   useEffect(() => {
     const prev = prevExternalSleepRef.current;
-    if (isMachineSleeping === true && !isActive) {
+    if (isMachineSleeping === true && prev !== true && Date.now() >= wakePendingUntilRef.current) {
       setIsActive(true);
-    } else if (prev === true && isMachineSleeping === false && isActive) {
+    } else if (prev === true && isMachineSleeping === false) {
+      wakePendingUntilRef.current = 0;
       lastActivityRef.current = Date.now();
       setIsActive(false);
     }
     prevExternalSleepRef.current = isMachineSleeping;
-  }, [isMachineSleeping, isActive]);
+  }, [isMachineSleeping]);
 
   // Activity tracking: Reset idle timer on explicit press/touch/key action (never pointermove)
   useEffect(() => {

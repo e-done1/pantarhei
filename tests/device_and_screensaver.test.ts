@@ -376,10 +376,11 @@ test("Machine Maintenance: formatTimeAgo formats relative time intervals cleanly
   assert.equal(formatTimeAgo(now - 65 * MS_PER_DAY, now), "2 months ago");
 });
 
-test("Screensaver & Machine State: setScreensaverIdle sets machine to idle state", async () => {
+test("Screensaver & Machine State: setScreensaverIdle puts machine into sleeping state", async () => {
+  await decaid.triggerHeating({ targetGroupTemp: 93.0 });
   await decaid.setScreensaverIdle();
   const info = decaid.getMachineInfo();
-  assert.equal(info.state, "idle", "Screensaver activation transitions machine to idle state");
+  assert.equal(info.state, "sleeping", "Screensaver activation transitions machine to sleeping state");
 });
 
 test("Heating Control: triggerHeating commands extraction and steam temperatures", async () => {

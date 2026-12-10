@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
+import { APP_VERSION } from "../src/utils/appVersion.ts";
 import {
   previewBackupImport,
   mergeProfiles,
@@ -457,4 +460,26 @@ test("Interoperability: decaid.saveProfile writes profiles to Decaid profiles_v2
   assert.equal(res.ok, true);
   assert.ok(res.locations);
   assert.ok(res.locations.some((l) => l.includes("profiles_v2") || l.includes("profiles")));
+});
+
+test("Version Sync: APP_VERSION, backup envelopes, and skin manifests match package.json", () => {
+  const root = process.cwd();
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf-8"));
+  assert.equal(APP_VERSION, pkg.version);
+
+  const env = buildBackupEnvelope({
+    type: "settings",
+    settings: SAMPLE_SETTINGS,
+  });
+  assert.equal(env.appVersion, pkg.version);
+
+  for (const relPath of [
+    "manifest.json",
+    "skin-manifest.json",
+    "public/manifest.json",
+    "public/skin-manifest.json",
+  ]) {
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, relPath), "utf-8"));
+    assert.equal(manifest.version, pkg.version, `${relPath} version must match package.json`);
+  }
 });

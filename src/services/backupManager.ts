@@ -5,6 +5,7 @@
  * and executing imports with intelligent deduplication.
  */
 
+import { APP_VERSION } from "../utils/appVersion.ts";
 import type {
   BackupType,
   PantaRheiSettingsPayload,
@@ -61,7 +62,7 @@ export function buildBackupEnvelope(params: {
     id: `backup-${timestampSlug}`,
     type: params.type,
     createdAt: now.toISOString(),
-    appVersion: "1.0.0",
+    appVersion: APP_VERSION,
     sourceMachine: params.sourceMachine,
     settings: params.settings,
   };

@@ -36,6 +36,9 @@ jobs:
       - name: Run Test Suite
         run: npm test
 
+      - name: Sync Skin Manifest Version
+        run: node scripts/sync-version.mjs
+
       - name: Build Skin (Production Vite)
         run: npm run build
 

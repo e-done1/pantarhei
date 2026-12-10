@@ -1,7 +1,7 @@
 {
   "id": "pantarhei",
   "name": "PantaRhei",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Modern, data-intensive Decent DE1 web skin with ambient fluid dynamic background, live extraction physics, and deep bean inventory",
   "author": "Idan & PantaRhei Team",
   "entry": "index.html",

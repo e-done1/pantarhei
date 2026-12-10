@@ -25,6 +25,7 @@ docs/api/*
 !docs/api/websocket_v1.yml
 scripts/*
 !scripts/check-decaid-contract.mjs
+!scripts/sync-version.mjs
 
 # Decaid local test / dev artifacts
 *.zip

@@ -438,6 +438,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [machineStatus, setMachineStatus] = useState<MachineConnectionStatus>(() => decaid.getMachineStatus());
   const [machineInfo, setMachineInfo] = useState<DE1MachineInfo>(() => decaid.getMachineInfo());
   const [pairedScale, setPairedScale] = useState<PairedScaleInfo | null>(() => decaid.getPairedScale());
+  const [preferredScaleId, setPreferredScaleId] = useState<string | null>(() => decaid.getPreferredScaleId());
+  const [knownScaleName, setKnownScaleName] = useState<string | null>(() => decaid.getKnownScaleName());
+  const [isReconnectingScale, setIsReconnectingScale] = useState<boolean>(() => decaid.isReconnectingScale());
+  const [scaleReconnectFeedback, setScaleReconnectFeedback] = useState<string | null>(null);
   const [scalePowerMode, setScalePowerMode] = useState<ScalePowerMode>(() => decaid.getScalePowerMode());
   const [isSavingScalePowerMode, setIsSavingScalePowerMode] = useState(false);
   const [systemVersion, setSystemVersion] = useState<SystemVersionInfo>(() => decaid.getSystemVersion());
@@ -514,6 +518,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setMachineStatus(decaid.getMachineStatus());
       setMachineInfo(decaid.getMachineInfo());
       setPairedScale(decaid.getPairedScale());
+      setPreferredScaleId(decaid.getPreferredScaleId());
+      setKnownScaleName(decaid.getKnownScaleName());
+      setIsReconnectingScale(decaid.isReconnectingScale());
+      if (decaid.getPairedScale()) {
+        setScaleReconnectFeedback(null);
+      }
       setScalePowerMode(decaid.getScalePowerMode());
       setSystemVersion(decaid.getSystemVersion());
     });
@@ -723,6 +733,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handlePairScale = async (scale: DiscoveredScale) => {
     await decaid.pairScale(scale);
+  };
+
+  const handleReconnectPreferredScale = async () => {
+    setScaleReconnectFeedback(null);
+    const ok = await decaid.reconnectPreferredScale({ triggerScan: true });
+    if (!ok) {
+      setScaleReconnectFeedback("Could not reach scale — make sure the scale is powered on.");
+    }
   };
 
   const handleTogglePlugin = async (pluginId: string, currentEnabled: boolean) => {
@@ -2250,6 +2268,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </button>
                     </div>
                   </div>
+                </div>
+              ) : preferredScaleId ? (
+                <div className="p-3.5 rounded-xl bg-decent-dark border border-amber-500/40 space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-bold text-white flex items-center space-x-2">
+                        <span>{knownScaleName || "Registered Scale"}</span>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
+                            isReconnectingScale
+                              ? "bg-sky-500/20 text-sky-300"
+                              : "bg-amber-500/20 text-amber-300"
+                          }`}
+                        >
+                          {isReconnectingScale ? "RECONNECTING..." : "DISCONNECTED"}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-decent-muted font-mono mt-0.5">
+                        {preferredScaleId}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleReconnectPreferredScale}
+                      disabled={isReconnectingScale}
+                      className="px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs flex items-center space-x-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isReconnectingScale ? "animate-spin" : ""}`} />
+                      <span>{isReconnectingScale ? "Reconnecting..." : "Reconnect Scale"}</span>
+                    </button>
+                  </div>
+                  {scaleReconnectFeedback && (
+                    <div className="text-[11px] text-amber-300 leading-snug">
+                      {scaleReconnectFeedback}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="p-4 rounded-xl bg-decent-dark/60 border border-decent-border/60 text-center py-3.5 text-decent-muted text-xs leading-relaxed">

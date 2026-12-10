@@ -578,7 +578,7 @@ export function App() {
     };
   }, []);
 
-  // Screensaver State Transitions: Idle on activation (unless sleeping), Heat on wake
+  // Screensaver State Transitions: Sleep on activation (triggers scale displayOff in Decaid), Heat on wake
   const handleScreensaverActivate = useCallback(() => {
     decaid.setScreensaverIdle();
     decaid.setWakeLock(false);
