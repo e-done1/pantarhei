@@ -19,6 +19,9 @@ export interface ShotCardOptions {
   eyPercentage: string;
   rating: number;
   tags: string[];
+  profileTitle?: string;
+  shotTimestamp?: number;
+  grinderSummary?: string;
 }
 
 export async function generateShotCardBlob(
@@ -65,7 +68,8 @@ export async function generateShotCardBlob(
   ctx.font = "14px ui-monospace, monospace";
   ctx.fillText("DECENT DE1 ESPRESSO TELEMETRY", 185, 74);
 
-  const dateStr = new Date().toLocaleDateString("en-US", {
+  const dateSource = options.shotTimestamp ? new Date(options.shotTimestamp) : new Date();
+  const dateStr = dateSource.toLocaleDateString("en-US", {
     weekday: "short",
     month: "short",
     day: "numeric",
@@ -106,7 +110,23 @@ export async function generateShotCardBlob(
         : options.bean.varietal || "Heirloom")
     : "Arabica Blend";
   const processStr = options.bean?.process || "Washed";
-  ctx.fillText(`${processStr} · ${varietals}`, 56, 210);
+  ctx.fillText(`${processStr} · ${varietals}`, 56, 206);
+
+  const profileGrinderLine = [
+    options.profileTitle ? `Profile: ${options.profileTitle}` : "",
+    options.grinderSummary || "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  if (profileGrinderLine) {
+    ctx.fillStyle = "#38bdf8";
+    ctx.font = "12px ui-monospace, monospace";
+    const clipped =
+      profileGrinderLine.length > 46
+        ? `${profileGrinderLine.slice(0, 45)}…`
+        : profileGrinderLine;
+    ctx.fillText(clipped, 56, 232);
+  }
 
   // 4. Metrics Cards Grid (Right of Coffee Box)
   const metrics = [
@@ -121,11 +141,15 @@ export async function generateShotCardBlob(
     { label: "AVG FLOW", val: `${options.avgFlow.toFixed(1)} ml/s`, color: "#38bdf8" },
     {
       label: "EXTR. YIELD (EY%)",
-      val: `${options.eyPercentage}%`,
-      sub: `TDS: ${options.tds.toFixed(1)}%`,
+      val: options.eyPercentage === "—" ? "—" : `${options.eyPercentage}%`,
+      sub: options.tds > 0 ? `TDS: ${options.tds.toFixed(1)}%` : "TDS: —",
       color: "#06b6d4",
     },
-    { label: "RATING", val: `★ ${options.rating.toFixed(1)} / 10`, color: "#f43f5e" },
+    {
+      label: "RATING",
+      val: options.rating > 0 ? `★ ${options.rating.toFixed(1)} / 10` : "Unrated",
+      color: "#f43f5e",
+    },
   ];
 
   const mStartX = 480;
@@ -172,6 +196,13 @@ export async function generateShotCardBlob(
   ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
   ctx.strokeRect(graphX, graphY, graphW, graphH);
 
+  const maxP = Math.max(9, Math.ceil(options.peakPressure));
+  const maxFlowVal = options.history.reduce(
+    (max, pt) => Math.max(max, pt.flow, pt.weightFlow),
+    0
+  );
+  const maxF = Math.max(8, Math.ceil(maxFlowVal));
+
   // Grid lines
   ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
   ctx.lineWidth = 1;
@@ -183,7 +214,7 @@ export async function generateShotCardBlob(
     ctx.stroke();
 
     // Bar scale label
-    const barLabel = (9 - (i * 9) / 6).toFixed(1);
+    const barLabel = (maxP - (i * maxP) / 6).toFixed(1);
     ctx.fillStyle = "#475569";
     ctx.font = "10px ui-monospace, monospace";
     ctx.fillText(`${barLabel}b`, graphX + 8, gy - 4);
@@ -195,8 +226,8 @@ export async function generateShotCardBlob(
     const maxW = Math.max(45, options.finalYield * 1.15);
 
     const getX = (t: number) => graphX + (t / maxT) * graphW;
-    const getYPressure = (p: number) => graphY + graphH - (p / 9) * graphH; // 0-9 bar
-    const getYFlow = (f: number) => graphY + graphH - (f / 8) * graphH;     // 0-8 ml/s
+    const getYPressure = (p: number) => graphY + graphH - (p / maxP) * graphH;
+    const getYFlow = (f: number) => graphY + graphH - (f / maxF) * graphH;
     const getYWeight = (w: number) => graphY + graphH - (w / maxW) * graphH;
 
     // Weight Curve (Purple)
@@ -272,16 +303,22 @@ export async function generateShotCardBlob(
   ctx.fillText("Sensory Notes:", 44, 620);
 
   let tagX = 145;
-  options.tags.forEach((tag) => {
-    ctx.fillStyle = "rgba(245, 158, 11, 0.15)";
-    const tw = ctx.measureText(tag).width + 16;
-    ctx.fillRect(tagX, 606, tw, 20);
-    ctx.strokeStyle = "rgba(245, 158, 11, 0.4)";
-    ctx.strokeRect(tagX, 606, tw, 20);
-    ctx.fillStyle = "#fbbf24";
-    ctx.fillText(tag, tagX + 8, 620);
-    tagX += tw + 8;
-  });
+  if (options.tags.length === 0) {
+    ctx.fillStyle = "#475569";
+    ctx.fillText("None logged", tagX, 620);
+  } else {
+    options.tags.forEach((tag) => {
+      ctx.fillStyle = "rgba(245, 158, 11, 0.15)";
+      const tw = ctx.measureText(tag).width + 16;
+      if (tagX + tw > width - 360) return;
+      ctx.fillRect(tagX, 606, tw, 20);
+      ctx.strokeStyle = "rgba(245, 158, 11, 0.4)";
+      ctx.strokeRect(tagX, 606, tw, 20);
+      ctx.fillStyle = "#fbbf24";
+      ctx.fillText(tag, tagX + 8, 620);
+      tagX += tw + 8;
+    });
+  }
 
   ctx.fillStyle = "#64748b";
   ctx.textAlign = "right";

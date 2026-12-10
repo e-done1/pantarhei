@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { MachineSnapshot, TelemetryPoint } from "../services/telemetrySimulator.ts";
 import { decaid } from "../services/decaidConnection.ts";
+import { buildShotCardShareUrl } from "../services/shotCardShare.ts";
 import type { PantaBean } from "../types/bean.ts";
 import QRCode from "qrcode";
 import {
@@ -271,17 +272,21 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     return events;
   }, [lastShotHistory, dRdtSeries, channelSensitivity]);
 
-  // Generate QR Code on mount or shot update (points directly to latest_shot.png)
+  // Generate QR Code on mount or shot update (points directly to ?view=shot-card)
+  const gatewayLocalIp = decaid.getGatewayLocalIp();
   useEffect(() => {
     let isCancelled = false;
 
     async function generateDirectQr() {
       try {
-        const gwIp = decaid.getGatewayLocalIp();
-        const hostIp = gwIp && gwIp !== "localhost" ? gwIp : window.location.hostname;
-        const port = window.location.port || (gwIp ? String(decaid.getPort()) : "3000");
+        const port = window.location.port || (gatewayLocalIp ? String(decaid.getPort()) : "3000");
 
-        const directPngUrl = `http://${hostIp}:${port}/`;
+        const directPngUrl = buildShotCardShareUrl({
+          hostIp: gatewayLocalIp,
+          fallbackHostname: window.location.hostname,
+          webPort: port,
+          gatewayPort: decaid.getPort(),
+        });
         const qrUrl = await QRCode.toDataURL(directPngUrl, {
           margin: 1,
           width: 90,
@@ -304,7 +309,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [lastShotSummary, lastShotBean]);
+  }, [lastShotSummary, lastShotBean, gatewayLocalIp]);
 
   // Extract Step Transitions from Shot Telemetry
   const stepMarkers: StepMarker[] = React.useMemo(() => {

@@ -3,6 +3,7 @@ import type { TelemetryPoint } from "../services/telemetrySimulator.ts";
 import { decaid } from "../services/decaidConnection.ts";
 import type { PantaBean } from "../types/bean.ts";
 import { generateShotCardBlob } from "../services/shotCardGenerator.ts";
+import { buildShotCardShareUrl } from "../services/shotCardShare.ts";
 import QRCode from "qrcode";
 import { Check, Star, Download, ArrowRight, Smartphone, Copy } from "lucide-react";
 
@@ -172,12 +173,17 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     async function initCardAndQr() {
       setIsGenerating(true);
       try {
-        // 1. Resolve network host IP from Decaid /api/v1/info
+        // 1. Resolve network host IP from Decaid /api/v1/info -> mobile shot card PNG view
         const gwIp = decaid.getGatewayLocalIp();
-        const hostIp = gwIp && gwIp !== "localhost" ? gwIp : window.location.hostname;
         const port = window.location.port || (gwIp ? String(decaid.getPort()) : "3000");
 
-        const directPngUrl = `http://${hostIp}:${port}/`;
+        const directPngUrl = buildShotCardShareUrl({
+          hostIp: gwIp,
+          fallbackHostname: window.location.hostname,
+          webPort: port,
+          gatewayPort: decaid.getPort(),
+          shotId: decaid.getLatestShotId(),
+        });
         if (isCancelled) return;
         setDownloadUrl(directPngUrl);
 

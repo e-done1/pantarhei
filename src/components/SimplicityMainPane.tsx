@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import type { MachineSnapshot } from "../services/telemetrySimulator.ts";
 import { decaid } from "../services/decaidConnection.ts";
+import { buildShotCardShareUrl } from "../services/shotCardShare.ts";
 import type { PantaBean } from "../types/bean.ts";
 import {
   formatPresetRatio,
@@ -60,15 +61,19 @@ export const SimplicityMainPane: React.FC<SimplicityMainPaneProps> = ({
   activeTargetYield,
 }) => {
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const gatewayLocalIp = decaid.getGatewayLocalIp();
 
   useEffect(() => {
     let cancelled = false;
     const generateQRCode = async () => {
       try {
-        const gwIp = decaid.getGatewayLocalIp();
-        const hostIp = gwIp && gwIp !== "localhost" ? gwIp : window.location.hostname;
-        const port = window.location.port || (gwIp ? String(decaid.getPort()) : "3000");
-        const qrData = `http://${hostIp}:${port}/`;
+        const port = window.location.port || (gatewayLocalIp ? String(decaid.getPort()) : "3000");
+        const qrData = buildShotCardShareUrl({
+          hostIp: gatewayLocalIp,
+          fallbackHostname: window.location.hostname,
+          webPort: port,
+          gatewayPort: decaid.getPort(),
+        });
         const url = await QRCode.toDataURL(qrData, {
           margin: 1,
           width: 112,
@@ -86,7 +91,7 @@ export const SimplicityMainPane: React.FC<SimplicityMainPaneProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [lastShotSummary?.extractionTime, lastShotSummary?.yieldGrams]);
+  }, [lastShotSummary?.extractionTime, lastShotSummary?.yieldGrams, gatewayLocalIp]);
 
   const isTempReady =
     !isWarmingUp &&
