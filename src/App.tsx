@@ -11,14 +11,14 @@ import { simulator, type TelemetryPoint, type MachineSnapshot, type ScaleSnapsho
 import type { CockpitTabId, CoffeeTabConfig, SteamTabConfig, WaterTabConfig, MaintenanceTabConfig } from "./types/cockpitTabs.ts";
 import { loadSteamConfigFromStorage, saveSteamConfigToStorage } from "./types/cockpitTabs.ts";
 import type { PantaBean } from "./types/bean.ts";
-import { loadBeansFromStorage, saveBeansToStorage, createNewBeanEntry, extractBeansFromShots, deductBeanDose } from "./types/bean.ts";
+import { loadBeansFromStorage, saveBeansToStorage, createNewBeanEntry, extractBeansFromShots, deductBeanDose, addBagToBean, computeAvailableCoffeeSummary } from "./types/bean.ts";
 import type { CafeHeaderConfig } from "./types/header.ts";
 import { uploadShotToVisualizer, loadVisualizerSettings } from "./services/visualizerBridge.ts";
 import { extractCoffeeDetails } from "./services/dyeBridge.ts";
 import { buildBackupEnvelope, saveAutoBackup } from "./services/backupManager.ts";
 import curatedProfilesData from "./assets/profiles/curated_profiles.json";
 import { loadCustomProfilesFromStorage } from "./types/profile.ts";
-import { syncFromDecaidGateway, saveBeanToDecaid, reconcilePostShotBeanWeight, parseDecaidProfile } from "./services/legacyMigration.ts";
+import { syncFromDecaidGateway, saveBeanToDecaid, reconcilePostShotBeanWeight, addNewBagBatchToDecaid, fetchDecaidBeanConsumption, parseDecaidProfile } from "./services/legacyMigration.ts";
 import {
   loadSimplicityMode,
   saveSimplicityMode,
@@ -40,7 +40,7 @@ import { SimplicityMainPane } from "./components/SimplicityMainPane.tsx";
 import { PresetEditorModal } from "./components/PresetEditorModal.tsx";
 import { LiveExtractionDashboard } from "./components/LiveExtractionDashboard.tsx";
 import { PostShotSummaryModal } from "./components/PostShotSummaryModal.tsx";
-import { BeanDrawer } from "./components/BeanDrawer.tsx";
+import { BeanDrawer, type NewBagFormPayload } from "./components/BeanDrawer.tsx";
 import { ProfileDrawer } from "./components/ProfileDrawer.tsx";
 import { ShotHistoryDrawer } from "./components/ShotHistoryDrawer.tsx";
 import { SettingsModal } from "./components/SettingsModal.tsx";
@@ -953,7 +953,9 @@ export function App() {
             typeof shotBean.remainingGrams === "number" && Number.isFinite(shotBean.remainingGrams)
               ? shotBean.remainingGrams
               : shotBean.totalGrams || 250;
-          const deductedBean = deductBeanDose(shotBean, usedDose);
+          const deductedBean = deductBeanDose(shotBean, usedDose, new Date().toISOString(), {
+            incrementShotStats: true,
+          });
           const baseBeans = loadBeansFromStorage(snapCtx.beans);
           const hasBean = baseBeans.some((b) => b.id === shotBean.id);
           nextBeansForBackup = hasBean
@@ -1292,6 +1294,141 @@ export function App() {
     }
   };
 
+  const availableCoffeeSummary = useMemo(() => computeAvailableCoffeeSummary(beans), [beans]);
+  const hydratedConsumptionRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!decaid.isLiveConnected()) return;
+    let cancelled = false;
+    const baseUrl = decaid.getBaseUrl();
+
+    const targets: PantaBean[] = [];
+    if (activeBean && !hydratedConsumptionRef.current.has(activeBean.id)) {
+      targets.push(activeBean);
+    }
+    if (mainPaneView === "beans") {
+      for (const b of beans) {
+        if ((b.remainingGrams || 0) > 0 && !hydratedConsumptionRef.current.has(b.id) && !targets.some((t) => t.id === b.id)) {
+          targets.push(b);
+          if (targets.length >= 10) break;
+        }
+      }
+    }
+    if (targets.length === 0) return;
+
+    const hydrate = async () => {
+      for (const target of targets) {
+        if (cancelled) return;
+        hydratedConsumptionRef.current.add(target.id);
+        const stats = await fetchDecaidBeanConsumption(baseUrl, target);
+        if (cancelled || !stats) continue;
+
+        const applyStats = (b: PantaBean): PantaBean => ({
+          ...b,
+          lifetimeShotCount: Math.max(b.lifetimeShotCount ?? 0, stats.shotCount),
+          lifetimeConsumedGrams: Math.max(b.lifetimeConsumedGrams ?? 0, stats.consumedGrams),
+        });
+
+        setBeans((prev) => {
+          let changed = false;
+          const next = prev.map((b) => {
+            if (b.id !== target.id) return b;
+            const updated = applyStats(b);
+            if (
+              updated.lifetimeShotCount !== b.lifetimeShotCount ||
+              updated.lifetimeConsumedGrams !== b.lifetimeConsumedGrams
+            ) {
+              changed = true;
+            }
+            return updated;
+          });
+          if (changed) saveBeansToStorage(next);
+          return changed ? next : prev;
+        });
+        setActiveBean((prev) => (prev && prev.id === target.id ? applyStats(prev) : prev));
+        setLastShotBean((prev) => (prev && prev.id === target.id ? applyStats(prev) : prev));
+      }
+    };
+
+    hydrate().catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeBean?.id, mainPaneView, beans.length]);
+
+  const handleAddNewBag = useCallback(
+    (targetBean: PantaBean, bagParams: NewBagFormPayload) => {
+      const updated = addBagToBean(targetBean, bagParams);
+      const addedLocalBatchId = updated.batches?.[updated.batches.length - 1]?.id;
+
+      setBeans((prev) => {
+        const next = [updated, ...prev.filter((b) => b.id !== updated.id)];
+        saveBeansToStorage(next);
+        return next;
+      });
+      setActiveBean((prev) => (prev && prev.id === targetBean.id ? updated : prev));
+      setLastShotBean((prev) => (prev && prev.id === targetBean.id ? updated : prev));
+
+      if (decaid.isLiveConnected()) {
+        addNewBagBatchToDecaid(decaid.getBaseUrl(), targetBean, {
+          weight: bagParams.weight,
+          remainingGrams: bagParams.remainingGrams,
+          roastDate: bagParams.roastDate,
+          roastProfile: targetBean.roastProfile,
+          isFrozen: bagParams.isFrozen,
+          frozenDate: bagParams.frozenDate,
+        })
+          .then((res) => {
+            if (!res) return;
+            const reconcileBagIds = (b: PantaBean): PantaBean => {
+              const nextBatches = (b.batches || []).map((batch) => {
+                if (addedLocalBatchId && batch.id === addedLocalBatchId && res.batchId) {
+                  return { ...batch, id: res.batchId };
+                }
+                if (res.archivedOldBatchId && batch.id === res.archivedOldBatchId) {
+                  return { ...batch, archived: true, weightRemaining: 0 };
+                }
+                return batch;
+              });
+              const activePrimary =
+                b.batchId === addedLocalBatchId && res.batchId ? res.batchId : b.batchId || res.batchId;
+              return {
+                ...b,
+                id: res.beanId || b.id,
+                batchId: activePrimary,
+                batches: nextBatches,
+              };
+            };
+
+            setBeans((prev) => {
+              const next = prev.map((b) =>
+                b.id === updated.id || b.id === res.beanId ? reconcileBagIds(b) : b
+              );
+              saveBeansToStorage(next);
+              return next;
+            });
+            setActiveBean((prev) => {
+              if (prev && (prev.id === updated.id || prev.id === res.beanId)) {
+                const reconciled = reconcileBagIds(prev);
+                if (reconciled.id !== prev.id) {
+                  try {
+                    localStorage.setItem("pantarhei_active_bean_id", reconciled.id);
+                  } catch {}
+                }
+                return reconciled;
+              }
+              return prev;
+            });
+            setLastShotBean((prev) =>
+              prev && (prev.id === updated.id || prev.id === res.beanId) ? reconcileBagIds(prev) : prev
+            );
+          })
+          .catch(() => {});
+      }
+    },
+    []
+  );
+
   // Automated Gateway Sync on Startup: Automatically queries Decaid Gateway for the latest real shots,
   // beans (e.g. Peony Benti Nenka), equipment and profiles, transitioning the cockpit seamlessly!
   useEffect(() => {
@@ -1436,6 +1573,7 @@ export function App() {
                 maintenanceConfig={maintenanceConfig}
                 onMaintenanceConfigChange={handleCockpitMaintenanceConfigChange}
                 activeBean={activeBean}
+                availableCoffeeSummary={availableCoffeeSummary}
                 activeProfileTitle={activeProfileTitle}
                 onOpenBeanDrawer={() => setMainPaneView((v) => (v === "beans" ? "graph" : "beans"))}
                 onOpenProfileDrawer={() => setMainPaneView((v) => (v === "profiles" ? "graph" : "profiles"))}
@@ -1515,7 +1653,9 @@ export function App() {
                   embedded={true}
                   onClose={() => setMainPaneView("graph")}
                   beans={beans}
+                  shots={shots}
                   activeBeanId={activeBean?.id}
+                  onAddNewBag={handleAddNewBag}
                   onSelectBean={(selected) => {
                     setActiveBean(selected);
                     try {

@@ -14,7 +14,7 @@ import type {
   MaintenanceTabConfig,
 } from "./cockpitTabs.ts";
 import type { ProfileItem } from "./profile.ts";
-import type { PantaBean } from "./bean.ts";
+import type { PantaBean, BeanBatchSummary } from "./bean.ts";
 import type { ShotRecord } from "./shot.ts";
 import type { EquipmentInventory, ActiveEquipmentSelection } from "./equipment.ts";
 import type { MachineMaintenanceConfig } from "./maintenance.ts";
@@ -202,26 +202,69 @@ export function mergeBeans(
       const existing = merged[idx];
       const existingTs = Date.parse(existing.updatedAt || "") || 0;
       const incomingTs = Date.parse(item.updatedAt || "") || 0;
+      const isPoisonedUnweightedDefault =
+        item.weightTracked === false &&
+        existing.weightTracked !== true &&
+        existing.totalGrams === 250 &&
+        existing.remainingGrams === 250;
       const isSyntheticBatchlessDefault =
         !item.batchId &&
         item.totalGrams === 250 &&
         item.remainingGrams === 250 &&
         existing.remainingGrams < existing.totalGrams;
-      const keepExistingWeights = existingTs > incomingTs || isSyntheticBatchlessDefault;
+      const keepExistingWeights =
+        !isPoisonedUnweightedDefault &&
+        (existingTs > incomingTs || isSyntheticBatchlessDefault);
       const latestUpdatedAt =
         existingTs > incomingTs
           ? existing.updatedAt
           : item.updatedAt || existing.updatedAt;
 
+      const mergeBatchLists = (
+        base: BeanBatchSummary[] | undefined,
+        extra: BeanBatchSummary[] | undefined
+      ): BeanBatchSummary[] | undefined => {
+        if (!base?.length && !extra?.length) return undefined;
+        const byId = new Map<string, BeanBatchSummary>();
+        for (const b of extra || []) {
+          if (b?.id) byId.set(b.id, b);
+        }
+        for (const b of base || []) {
+          if (b?.id) byId.set(b.id, b);
+        }
+        return Array.from(byId.values());
+      };
+
+      const mergedBatches = keepExistingWeights
+        ? mergeBatchLists(existing.batches, item.batches)
+        : mergeBatchLists(item.batches, existing.batches);
+
+      const mergedShotCount =
+        typeof existing.lifetimeShotCount === "number" || typeof item.lifetimeShotCount === "number"
+          ? Math.max(existing.lifetimeShotCount ?? 0, item.lifetimeShotCount ?? 0)
+          : undefined;
+      const mergedConsumedGrams =
+        typeof existing.lifetimeConsumedGrams === "number" || typeof item.lifetimeConsumedGrams === "number"
+          ? Math.max(existing.lifetimeConsumedGrams ?? 0, item.lifetimeConsumedGrams ?? 0)
+          : undefined;
+
       merged[idx] = {
         ...existing,
         batchId: item.batchId ?? existing.batchId,
+        ...(mergedBatches ? { batches: mergedBatches } : {}),
+        weightTracked: isPoisonedUnweightedDefault
+          ? false
+          : keepExistingWeights
+          ? existing.weightTracked ?? item.weightTracked
+          : item.weightTracked ?? existing.weightTracked,
         totalGrams: keepExistingWeights
           ? existing.totalGrams
           : item.totalGrams ?? existing.totalGrams,
         remainingGrams: keepExistingWeights
           ? existing.remainingGrams
           : item.remainingGrams ?? existing.remainingGrams,
+        ...(mergedShotCount !== undefined ? { lifetimeShotCount: mergedShotCount } : {}),
+        ...(mergedConsumedGrams !== undefined ? { lifetimeConsumedGrams: mergedConsumedGrams } : {}),
         isFrozen: item.isFrozen ?? existing.isFrozen,
         frozenDate: item.frozenDate ?? existing.frozenDate,
         freezerId: item.freezerId ?? existing.freezerId,

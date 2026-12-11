@@ -42,6 +42,11 @@ interface LeftMenuPaneProps {
   maintenanceConfig: MaintenanceTabConfig;
   onMaintenanceConfigChange: (newConfig: MaintenanceTabConfig) => void;
   activeBean?: PantaBean;
+  availableCoffeeSummary?: {
+    availableCount: number;
+    totalGrams: number;
+    formattedText: string;
+  };
   activeProfileTitle: string;
   onOpenBeanDrawer: () => void;
   onOpenProfileDrawer: () => void;
@@ -66,6 +71,7 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
   maintenanceConfig,
   onMaintenanceConfigChange,
   activeBean,
+  availableCoffeeSummary,
   activeProfileTitle,
   onOpenBeanDrawer,
   onOpenProfileDrawer,
@@ -297,6 +303,18 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                     )}
                   </div>
                 )}
+                <div className="mt-1.5 pt-1.5 border-t border-decent-border/40 flex items-center justify-between text-[10px] font-mono">
+                  <span className={(activeBean.remainingGrams || 0) > 0 ? "text-emerald-400 font-semibold" : "text-slate-400"}>
+                    {(activeBean.remainingGrams || 0) > 0
+                      ? `${Math.round((activeBean.remainingGrams || 0) * 10) / 10}g left`
+                      : "0g · Finished"}
+                  </span>
+                  {availableCoffeeSummary && (
+                    <span className="text-amber-300/90 truncate ml-2">
+                      Available: {availableCoffeeSummary.formattedText}
+                    </span>
+                  )}
+                </div>
               </div>
             ) : (
               <div

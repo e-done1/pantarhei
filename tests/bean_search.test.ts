@@ -3,7 +3,16 @@
  */
 
 import type { PantaBean } from "../src/types/bean.ts";
-import { cloneBeanAsNewEntry, calculateRestDays, getVarietalsList, formatVarietals, deductBeanDose } from "../src/types/bean.ts";
+import {
+  cloneBeanAsNewEntry,
+  calculateRestDays,
+  getVarietalsList,
+  formatVarietals,
+  deductBeanDose,
+  addBagToBean,
+  computeAvailableCoffeeSummary,
+  computeBeanConsumptionStats,
+} from "../src/types/bean.ts";
 import { BeanSearchIndex } from "../src/services/beanSearch.ts";
 
 function assert(condition: boolean, message: string) {
@@ -285,5 +294,50 @@ assert(afterEmptyShot.remainingGrams === 0, "deductBeanDose clamps remainingGram
 
 const clonedFromTracked = cloneBeanAsNewEntry(trackedBean);
 assert(clonedFromTracked.batchId === undefined, "Cloned bean clears batchId for new bag");
+
+// 9. Test computeAvailableCoffeeSummary, addBagToBean, rollover deduction & computeBeanConsumptionStats
+const availSummary = computeAvailableCoffeeSummary([
+  { ...sampleBeans[0], remainingGrams: 250 },
+  { ...sampleBeans[1], remainingGrams: 200 },
+  { ...sampleBeans[3], remainingGrams: 150 },
+  { ...sampleBeans[2], remainingGrams: 0 }, // Finished bean must be excluded
+]);
+assert(availSummary.availableCount === 3, "Available summary counts only coffees with >0g (3 coffees)");
+assert(availSummary.totalGrams === 600, "Available summary sums total grams (600g)");
+assert(availSummary.formattedText === "3 coffees, 600g", "Available summary formats '3 coffees, 600g'");
+
+// Sequential 2 x 250g bags -> 500g consumed
+let multiBagBean: PantaBean = {
+  ...sampleBeans[0],
+  batchId: "bag-1",
+  weightTracked: true,
+  totalGrams: 250,
+  remainingGrams: 20,
+  batches: [
+    { id: "bag-1", weight: 250, weightRemaining: 20, roastDate: "2026-10-01", archived: false },
+  ],
+};
+multiBagBean = addBagToBean(
+  multiBagBean,
+  { id: "bag-2", weight: 250, remainingGrams: 250, roastDate: "2026-12-01" },
+  "2026-12-11T11:00:00Z"
+);
+assert(multiBagBean.totalGrams === 500, "Adding 2nd active bag sums active bag weights (500g)");
+assert(multiBagBean.remainingGrams === 270, "Adding 2nd bag sums remaining weights (20g + 250g = 270g)");
+
+// Shot of 25g consumes remaining 20g of bag-1 and rolls over 5g onto bag-2
+multiBagBean = deductBeanDose(multiBagBean, 25, "2026-12-11T12:00:00Z", { incrementShotStats: true });
+assert(multiBagBean.remainingGrams === 245, "Rollover deduction leaves 245g across active bags");
+assert(multiBagBean.batchId === "bag-2", "Rollover switches active batchId to bag-2");
+assert(multiBagBean.batches?.[0].archived === true && multiBagBean.batches?.[0].weightRemaining === 0, "Depleted bag-1 is archived");
+assert(multiBagBean.batches?.[1].weightRemaining === 245, "bag-2 has 245g remaining");
+
+// Consume remaining 245g -> 500g total consumed across 2 bags
+multiBagBean = deductBeanDose(multiBagBean, 245, "2026-12-11T13:00:00Z", { incrementShotStats: true });
+const multiStats = computeBeanConsumptionStats(multiBagBean);
+assert(multiStats.totalConsumedGrams === 500, "computeBeanConsumptionStats records 500g consumed across 2 bags");
+assert(multiStats.bagsCount === 2, "computeBeanConsumptionStats records 2 bags");
+assert(multiStats.activeBagsCount === 0, "computeBeanConsumptionStats reports 0 active bags when empty");
+assert(multiStats.shotCount === 2, "computeBeanConsumptionStats counts incremented shots");
 
 console.log("\n🎉 ALL TESTS PASSED SUCCESSFULLY!");

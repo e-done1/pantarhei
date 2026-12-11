@@ -1,11 +1,14 @@
 import React, { useState, useMemo } from "react";
 import type { PantaBean } from "../types/bean.ts";
+import type { ShotRecord } from "../types/shot.ts";
 import {
   formatVarietals,
   calculateRestDays,
   cloneBeanAsNewEntry,
   createNewBeanEntry,
   deductBeanDose,
+  computeAvailableCoffeeSummary,
+  computeBeanConsumptionStats,
   getVarietalsList,
 } from "../types/bean.ts";
 import {
@@ -34,13 +37,26 @@ import {
   Thermometer,
 } from "lucide-react";
 
+export interface NewBagFormPayload {
+  weight: number;
+  remainingGrams: number;
+  roastDate: string;
+  isFrozen: boolean;
+  frozenDate?: string;
+  freezerId?: string;
+  freezerName?: string;
+  freezerTempC?: number;
+}
+
 interface BeanDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   beans: PantaBean[];
+  shots?: ShotRecord[];
   activeBeanId?: string;
   onSelectBean: (bean: PantaBean) => void;
   onSaveBean: (newBean: PantaBean) => void;
+  onAddNewBag?: (bean: PantaBean, bag: NewBagFormPayload) => void;
   embedded?: boolean;
 }
 
@@ -67,18 +83,21 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
   isOpen,
   onClose,
   beans,
+  shots = [],
   activeBeanId,
   onSelectBean,
   onSaveBean,
+  onAddNewBag,
   embedded = false,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRoaster, setSelectedRoaster] = useState<string | undefined>(undefined);
   const [inStockOnly, setInStockOnly] = useState(false);
 
-  // Add / Edit Form State
+  // Add / Edit / Add New Bag Form State
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingBeanId, setEditingBeanId] = useState<string | null>(null);
+  const [newBagTargetBean, setNewBagTargetBean] = useState<PantaBean | null>(null);
 
   // Form Fields
   const [formName, setFormName] = useState("");
@@ -147,29 +166,26 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     setFormTastingNotes(updated.join(", "));
   };
 
-  // Total Available Stock Calculation across all beans
-  const totalStockGrams = useMemo(() => {
-    const raw = beans.reduce((acc, b) => acc + (b.remainingGrams || 0), 0);
-    return Math.round(raw * 10) / 10;
-  }, [beans]);
-
-  const totalStockFormatted = useMemo(() => {
-    if (totalStockGrams >= 1000) {
-      return `${(totalStockGrams / 1000).toFixed(2)} kg`;
-    }
-    return `${totalStockGrams}g`;
-  }, [totalStockGrams]);
+  // Available Coffee Summary across in-stock (>0g) beans
+  const availableSummary = useMemo(() => computeAvailableCoffeeSummary(beans), [beans]);
 
   // Inverted search index
   const searchIndex = useMemo(() => new BeanSearchIndex(beans), [beans]);
 
-  // Filtered beans
+  // Filtered beans (prioritize active & in-stock lots above 0g historical lots)
   const filteredBeans = useMemo(() => {
-    return searchIndex.search(searchQuery, {
+    const matched = searchIndex.search(searchQuery, {
       roaster: selectedRoaster,
       inStock: inStockOnly ? true : undefined,
     });
-  }, [searchIndex, searchQuery, selectedRoaster, inStockOnly]);
+    return [...matched].sort((a, b) => {
+      if (a.id === activeBeanId && b.id !== activeBeanId) return -1;
+      if (b.id === activeBeanId && a.id !== activeBeanId) return 1;
+      const aStock = (a.remainingGrams || 0) > 0 ? 1 : 0;
+      const bStock = (b.remainingGrams || 0) > 0 ? 1 : 0;
+      return bStock - aStock;
+    });
+  }, [searchIndex, searchQuery, selectedRoaster, inStockOnly, activeBeanId]);
 
   const uniqueRoasters = useMemo(() => searchIndex.getUniqueRoasters(), [searchIndex]);
 
@@ -177,6 +193,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
 
   // Open Form to Add Brand New Coffee
   const handleOpenAddForm = () => {
+    setNewBagTargetBean(null);
     setEditingBeanId(null);
     setFormName("");
     setFormRoaster(uniqueRoasters[0] || "");
@@ -211,6 +228,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
   // Open Form to Edit Existing Coffee (Allows fixing typos or adding missing details)
   const handleOpenEditForm = (e: React.MouseEvent, bean: PantaBean) => {
     e.stopPropagation();
+    setNewBagTargetBean(null);
     setEditingBeanId(bean.id);
     setFormName(bean.name);
     setFormRoaster(bean.roaster);
@@ -243,6 +261,26 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     setIsFormOpen(true);
   };
 
+  // Open Form to Add a New Bag (Batch) for an existing coffee
+  const handleOpenNewBagForm = (e: React.MouseEvent, bean: PantaBean) => {
+    e.stopPropagation();
+    const todayStr = new Date().toISOString().split("T")[0];
+    setNewBagTargetBean(bean);
+    setEditingBeanId(null);
+    setFormName(bean.name);
+    setFormRoaster(bean.roaster);
+    setFormTotalGrams(250);
+    setFormRemainingGrams(250);
+    setFormRoastDate(todayStr);
+    setFormRestDays(bean.recommendedRestDays ?? 14);
+    setFormIsFrozen(false);
+    setFormFrozenDate(todayStr);
+    setFormFreezerId(freezersList[0]?.id || "freezer-std");
+    setFormFreezerName(freezersList[0]?.name || "Standard Freezer");
+    setFormFreezerTemp(freezersList[0]?.temperatureC ?? -18);
+    setIsFormOpen(true);
+  };
+
   // Clone action
   const handleClone = (e: React.MouseEvent, source: PantaBean) => {
     e.stopPropagation();
@@ -259,9 +297,32 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     onSaveBean(updated);
   };
 
-  // Save Form (New or Edit)
+  // Save Form (New Bag, Edit, or Brand New Coffee)
   const handleSaveForm = (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (newBagTargetBean) {
+      const bagWeight = Number(formTotalGrams) > 0 ? Number(formTotalGrams) : 250;
+      const bagRemaining = Math.min(
+        bagWeight,
+        Math.max(0, Number.isFinite(Number(formRemainingGrams)) ? Number(formRemainingGrams) : bagWeight)
+      );
+      if (onAddNewBag) {
+        onAddNewBag(newBagTargetBean, {
+          weight: bagWeight,
+          remainingGrams: bagRemaining,
+          roastDate: formRoastDate,
+          isFrozen: formIsFrozen,
+          frozenDate: formIsFrozen ? (formFrozenDate || new Date().toISOString().split("T")[0]) : undefined,
+          freezerId: formIsFrozen ? formFreezerId : undefined,
+          freezerName: formIsFrozen ? formFreezerName : undefined,
+          freezerTempC: formIsFrozen ? Number(formFreezerTemp) || -18 : undefined,
+        });
+      }
+      setNewBagTargetBean(null);
+      setIsFormOpen(false);
+      return;
+    }
 
     const varietalsArray = getVarietalsList(formVarietal);
     const notesArray =
@@ -275,6 +336,29 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     if (editingBeanId) {
       const existing = beans.find((b) => b.id === editingBeanId);
       if (existing) {
+        const nextTotal = Number(formTotalGrams) > 0 ? Number(formTotalGrams) : 250;
+        const nextRemaining = Math.min(nextTotal, Math.max(0, Number(formRemainingGrams) || 0));
+        const nowIso = new Date().toISOString();
+        let nextBatches = existing.batches ? existing.batches.map((b) => ({ ...b })) : undefined;
+        if (nextBatches && nextBatches.length > 0) {
+          const activeBatch =
+            nextBatches.find((b) => b.id === existing.batchId) ||
+            nextBatches.find((b) => !b.archived) ||
+            nextBatches[0];
+          if (activeBatch) {
+            if (nextBatches.filter((b) => !b.archived).length <= 1) {
+              activeBatch.weight = nextTotal;
+              activeBatch.weightRemaining = nextRemaining;
+            } else {
+              const delta = nextRemaining - (existing.remainingGrams ?? 0);
+              const prevRem = activeBatch.weightRemaining ?? activeBatch.weight ?? 0;
+              activeBatch.weightRemaining = Math.max(0, Math.round((prevRem + delta) * 10) / 10);
+            }
+            activeBatch.roastDate = formRoastDate;
+            activeBatch.frozen = formIsFrozen;
+            activeBatch.updatedAt = nowIso;
+          }
+        }
         const updated: PantaBean = {
           ...existing,
           name: formName.trim() || "Untitled Lot",
@@ -288,8 +372,10 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
           cropYear: formCropYear.trim() || undefined,
           roastDate: formRoastDate,
           roastProfile: formRoastProfile,
-          totalGrams: Number(formTotalGrams) || 250,
-          remainingGrams: Math.min(Number(formTotalGrams) || 250, Number(formRemainingGrams) || 0),
+          batches: nextBatches,
+          weightTracked: true,
+          totalGrams: nextTotal,
+          remainingGrams: nextRemaining,
           targetDose: Number(formTargetDose) || 18.0,
           targetYield: Number(formTargetYield) || 36.0,
           targetGrind: formTargetGrind.trim() || "4.0",
@@ -303,7 +389,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
           freezerId: formIsFrozen ? formFreezerId : undefined,
           freezerName: formIsFrozen ? formFreezerName : undefined,
           freezerTempC: formIsFrozen ? Number(formFreezerTemp) || -18 : undefined,
-          updatedAt: new Date().toISOString(),
+          updatedAt: nowIso,
         };
         onSaveBean(updated);
         if (updated.id === activeBeanId) {
@@ -311,6 +397,11 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
         }
       }
     } else {
+      const nextTotal = Number(formTotalGrams) > 0 ? Number(formTotalGrams) : 250;
+      const nextRemaining = Math.min(
+        nextTotal,
+        Math.max(0, Number.isFinite(Number(formRemainingGrams)) ? Number(formRemainingGrams) : nextTotal)
+      );
       const newEntry = createNewBeanEntry({
         name: formName,
         roaster: formRoaster,
@@ -323,8 +414,9 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
         cropYear: formCropYear,
         roastDate: formRoastDate,
         roastProfile: formRoastProfile,
-        totalGrams: Number(formTotalGrams) || 250,
-        remainingGrams: Number(formRemainingGrams) || Number(formTotalGrams) || 250,
+        weightTracked: true,
+        totalGrams: nextTotal,
+        remainingGrams: nextRemaining,
         targetDose: Number(formTargetDose) || 18.0,
         targetYield: Number(formTargetYield) || 36.0,
         targetGrind: formTargetGrind,
@@ -364,12 +456,12 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
               <Sparkles className="w-4 h-4 text-amber-400" />
               <span>Coffee Inventory & Dial-in Memory</span>
             </h2>
-            <div className="text-xs text-decent-muted flex items-center space-x-2 mt-0.5">
-              <span>{beans.length} lots</span>
+            <div className="text-xs text-decent-muted flex items-center flex-wrap gap-x-2 mt-0.5">
+              <span>{beans.length} in history</span>
               <span>·</span>
               <span className="text-amber-300 font-semibold flex items-center space-x-1">
                 <Scale className="w-3 h-3 text-amber-400" />
-                <span>Total Available: {totalStockFormatted}</span>
+                <span>Available: {availableSummary.formattedText}</span>
               </span>
             </div>
           </div>
@@ -405,17 +497,36 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
             <div className="flex items-center justify-between pb-1 border-b border-decent-border/40">
               <button
                 type="button"
-                onClick={() => setIsFormOpen(false)}
+                onClick={() => {
+                  setNewBagTargetBean(null);
+                  setIsFormOpen(false);
+                }}
                 className="flex items-center space-x-1 text-xs text-decent-muted hover:text-white transition-all cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Back to Inventory</span>
               </button>
               <span className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-                {editingBeanId ? "Edit Coffee Lot" : "Add Brand New Lot"}
+                {newBagTargetBean
+                  ? "Add New Bag"
+                  : editingBeanId
+                  ? "Edit Coffee Lot"
+                  : "Add Brand New Lot"}
               </span>
             </div>
 
+            {newBagTargetBean && (
+              <div className="p-3 rounded-xl bg-amber-950/20 border border-amber-500/40 text-xs">
+                <div className="font-semibold text-amber-400">{newBagTargetBean.roaster}</div>
+                <div className="font-bold text-white text-sm truncate">{newBagTargetBean.name}</div>
+                <div className="text-[11px] text-decent-muted mt-0.5 font-mono">
+                  Current stock: {Math.round((newBagTargetBean.remainingGrams || 0) * 10) / 10}g
+                </div>
+              </div>
+            )}
+
+            {!newBagTargetBean && (
+            <>
             {/* Coffee Name & Roaster */}
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -604,6 +715,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                 ))}
               </div>
             </div>
+            </>
+            )}
 
             {/* TOTAL AVAILABLE WEIGHT & PACKAGE SIZES (200g, 250g, 1kg, etc.) */}
             <div className="p-3 rounded-2xl bg-decent-dark/70 border border-decent-border/60 space-y-2">
@@ -713,6 +826,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
             </div>
 
             {/* Dial-in Target Dose, Yield & Grind */}
+            {!newBagTargetBean && (
+            <>
             <div className="grid grid-cols-3 gap-2">
               <div>
                 <label className="block text-[10px] text-decent-muted uppercase tracking-wider mb-0.5">
@@ -885,6 +1000,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                 />
               </div>
             </div>
+            </>
+            )}
 
             {/* Storage Method Selection (Room Temperature vs Freezer Stasis) */}
             <div>
@@ -1079,6 +1196,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
             </div>
 
             {/* Barista Puck Prep Notes */}
+            {!newBagTargetBean && (
             <div>
               <label className="block text-[11px] font-semibold text-decent-muted uppercase tracking-wider mb-1 flex items-center space-x-1">
                 <FileText className="w-3 h-3 text-amber-400" />
@@ -1092,12 +1210,16 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                 className="w-full px-3 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-xs text-white placeholder-decent-muted/60 focus:outline-none focus:border-amber-500/80 resize-none leading-relaxed"
               />
             </div>
+            )}
 
             {/* Submit & Cancel Actions */}
             <div className="pt-2 flex items-center justify-end space-x-2 border-t border-decent-border/50">
               <button
                 type="button"
-                onClick={() => setIsFormOpen(false)}
+                onClick={() => {
+                  setNewBagTargetBean(null);
+                  setIsFormOpen(false);
+                }}
                 className="px-4 py-2 rounded-xl bg-decent-dark border border-decent-border text-xs font-semibold text-decent-muted hover:text-white transition-all cursor-pointer"
               >
                 Cancel
@@ -1106,7 +1228,11 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                 type="submit"
                 className="px-5 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold text-xs shadow-lg transition-all active:scale-95 cursor-pointer"
               >
-                {editingBeanId ? "Save Changes" : "Add to Inventory & Activate"}
+                {newBagTargetBean
+                  ? "Add Bag to Inventory"
+                  : editingBeanId
+                  ? "Save Changes"
+                  : "Add to Inventory & Activate"}
               </button>
             </div>
           </form>
@@ -1136,7 +1262,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                     : "bg-decent-dark text-decent-muted border-decent-border"
                 }`}
               >
-                In Stock Only
+                In Stock Only ({availableSummary.availableCount})
               </button>
               {uniqueRoasters.map((r) => (
                 <button
@@ -1168,11 +1294,16 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                 filteredBeans.map((b) => {
                   const isSelected = b.id === activeBeanId;
                   const rest = calculateRestDays(b, new Date(), freezersList);
-                  const totalGrams = b.totalGrams || 250;
-                  const remainingGrams = Math.round((b.remainingGrams ?? totalGrams) * 10) / 10;
-                  const pctRemaining = Math.round((remainingGrams / totalGrams) * 100);
-
-                  const totalLabel = totalGrams >= 1000 ? `${(totalGrams / 1000).toFixed(1)}kg` : `${totalGrams}g`;
+                  const totalGrams = b.totalGrams || 0;
+                  const remainingGrams = Math.round((b.remainingGrams ?? 0) * 10) / 10;
+                  const denomGrams = totalGrams > 0 ? totalGrams : remainingGrams;
+                  const pctRemaining = denomGrams > 0 ? Math.round((remainingGrams / denomGrams) * 100) : 0;
+                  const totalLabel = denomGrams >= 1000 ? `${(denomGrams / 1000).toFixed(1)}kg` : `${denomGrams}g`;
+                  const stats = computeBeanConsumptionStats(b, shots);
+                  const consumedLabel =
+                    stats.totalConsumedGrams >= 1000
+                      ? `${(stats.totalConsumedGrams / 1000).toFixed(2)}kg`
+                      : `${stats.totalConsumedGrams}g`;
 
                   return (
                     <div
@@ -1267,16 +1398,27 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                           <span className="text-decent-muted flex items-center space-x-1">
                             <Scale className="w-3 h-3 text-amber-400" />
                             <span>Available Weight:</span>
+                            {stats.activeBagsCount > 1 && (
+                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                {stats.activeBagsCount} bags
+                              </span>
+                            )}
                           </span>
-                          <span className="font-bold text-white">
-                            <span className={remainingGrams < 50 ? "text-red-400" : "text-emerald-400"}>
-                              {remainingGrams}g
-                            </span>{" "}
-                            / {totalLabel}{" "}
-                            <span className="text-[10px] text-decent-muted font-normal">
-                              ({pctRemaining}%)
+                          {remainingGrams > 0 ? (
+                            <span className="font-bold text-white">
+                              <span className={remainingGrams < 50 ? "text-red-400" : "text-emerald-400"}>
+                                {remainingGrams}g
+                              </span>{" "}
+                              / {totalLabel}{" "}
+                              <span className="text-[10px] text-decent-muted font-normal">
+                                ({pctRemaining}%)
+                              </span>
                             </span>
-                          </span>
+                          ) : (
+                            <span className="font-semibold text-slate-400">
+                              0g · Finished
+                            </span>
+                          )}
                         </div>
 
                         {/* Progress bar */}
@@ -1288,20 +1430,56 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                             style={{ width: `${Math.min(100, Math.max(0, pctRemaining))}%` }}
                           />
                         </div>
+
+                        {/* Lifetime Consumption History */}
+                        {(stats.totalConsumedGrams > 0 || stats.shotCount > 0 || stats.bagsCount > 0) && (
+                          <div className="mt-1.5 text-[10.5px] font-mono text-slate-400 flex items-center flex-wrap gap-x-1.5">
+                            <span className="text-slate-300 font-semibold">Consumed: {consumedLabel}</span>
+                            {stats.bagsCount > 0 && (
+                              <>
+                                <span>·</span>
+                                <span>{stats.bagsCount} {stats.bagsCount === 1 ? "bag" : "bags"}</span>
+                              </>
+                            )}
+                            {stats.shotCount > 0 && (
+                              <>
+                                <span>·</span>
+                                <span>{stats.shotCount} {stats.shotCount === 1 ? "shot" : "shots"}</span>
+                              </>
+                            )}
+                          </div>
+                        )}
                       </div>
 
-                      {/* Action Bar: Quick -18g dose, Edit, Clone */}
+                      {/* Action Bar: Quick -18g dose, + Bag, Edit, Clone */}
                       <div className="mt-2.5 pt-2 border-t border-decent-border/40 flex items-center justify-between">
-                        <button
-                          type="button"
-                          onClick={(e) => handleQuickDeduct(e, b)}
-                          className="text-[10.5px] font-mono text-decent-muted hover:text-white px-2 py-0.5 rounded-md bg-decent-dark hover:bg-slate-800 border border-decent-border transition-all active:scale-95"
-                          title="Deduct single shot dose from bag"
-                        >
-                          -{(b.targetDose || 18.0).toFixed(0)}g shot
-                        </button>
+                        {remainingGrams > 0 ? (
+                          <button
+                            type="button"
+                            onClick={(e) => handleQuickDeduct(e, b)}
+                            className="text-[10.5px] font-mono text-decent-muted hover:text-white px-2 py-0.5 rounded-md bg-decent-dark hover:bg-slate-800 border border-decent-border transition-all active:scale-95"
+                            title="Deduct single shot dose from bag"
+                          >
+                            -{(b.targetDose || 18.0).toFixed(0)}g shot
+                          </button>
+                        ) : (
+                          <span className="text-[10px] font-mono text-slate-500">Out of stock</span>
+                        )}
 
                         <div className="flex items-center space-x-1.5">
+                          {/* Add New Bag */}
+                          {onAddNewBag && (
+                            <button
+                              type="button"
+                              onClick={(e) => handleOpenNewBagForm(e, b)}
+                              className="text-[11px] font-semibold text-amber-300 hover:text-amber-200 flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-amber-950/30 border border-amber-700/40 hover:bg-amber-900/40 transition-all active:scale-95"
+                              title="Add another bag of this coffee while keeping consumption history"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Bag</span>
+                            </button>
+                          )}
+
                           {/* Edit Bean */}
                           <button
                             type="button"
@@ -1318,7 +1496,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                             type="button"
                             onClick={(e) => handleClone(e, b)}
                             className="text-[11px] font-semibold text-sky-400 hover:text-sky-300 flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-sky-950/40 border border-sky-800/40 hover:bg-sky-900/40 transition-all active:scale-95"
-                            title="Clone as new batch with reset weight"
+                            title="Clone as new coffee lot"
                           >
                             <Copy className="w-3 h-3" />
                             <span>Clone</span>

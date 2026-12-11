@@ -522,6 +522,34 @@ test("Deduplication: mergeBeans protects newer local remainingGrams and preserve
   assert.equal(mergedNewer[0].remainingGrams, 196, "Newer remote batch weightRemaining updates local inventory");
 });
 
+test("Deduplication: mergeBeans self-heals legacy unweighted 250g phantom stock to 0g", () => {
+  const poisonedLocal: PantaBean[] = [
+    {
+      ...SAMPLE_BEANS[0],
+      id: "bean-hist-1",
+      totalGrams: 250,
+      remainingGrams: 250,
+      weightTracked: undefined,
+      updatedAt: "2026-12-11T15:00:00Z",
+    },
+  ];
+  const decaidUnweighted: PantaBean[] = [
+    {
+      ...SAMPLE_BEANS[0],
+      id: "bean-hist-1",
+      batchId: "batch-hist-1",
+      totalGrams: 0,
+      remainingGrams: 0,
+      weightTracked: false,
+      updatedAt: "2026-11-17T00:00:00Z",
+    },
+  ];
+  const healed = mergeBeans(poisonedLocal, decaidUnweighted, "merge_deduplicate");
+  assert.equal(healed[0].remainingGrams, 0, "Unweighted historical bean self-heals from phantom 250g to 0g");
+  assert.equal(healed[0].totalGrams, 0, "Unweighted historical bean resets totalGrams to 0g");
+  assert.equal(healed[0].weightTracked, false);
+});
+
 test("Version Sync: APP_VERSION, backup envelopes, and skin manifests match package.json", () => {
   const root = process.cwd();
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf-8"));

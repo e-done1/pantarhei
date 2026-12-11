@@ -14,6 +14,8 @@ import {
   syncFromDecaidGateway,
   saveBeanToDecaid,
   reconcilePostShotBeanWeight,
+  addNewBagBatchToDecaid,
+  fetchDecaidBeanConsumption,
   type ProfileWithFolder,
 } from "../src/services/legacyMigration.ts";
 import type { PantaBean } from "../src/types/bean.ts";
@@ -514,7 +516,7 @@ test("Migration: syncFromDecaidGateway indexes beans, equipment, and transitions
         } as any;
       }
 
-      if (urlStr.endsWith("/api/v1/bean-batches")) {
+      if (urlStr.includes("/api/v1/bean-batches")) {
         return {
           ok: true,
           json: async () => [
@@ -622,6 +624,8 @@ test("Migration: syncFromDecaidGateway indexes beans, equipment, and transitions
     const b1 = result.beans.find((b) => b.id === "bean-123");
     assert.ok(b1);
     assert.equal(b1.batchId, "batch-1");
+    assert.equal(b1.weightTracked, false, "Unweighted Decaid batch does not fabricate 250g stock");
+    assert.equal(b1.remainingGrams, 0, "Unweighted Decaid batch defaults remainingGrams to 0");
     assert.equal(b1.name, "Benti Nenka, Hambela Wamena");
     assert.equal(b1.roaster, "Peony");
     assert.equal(b1.countryOfOrigin, "Ethiopia");
@@ -800,6 +804,120 @@ test("Migration: reconcilePostShotBeanWeight updates Decaid when unchanged and a
     const r2 = await reconcilePostShotBeanWeight("http://mock:8080", bean, 250, 18);
     assert.equal(r2.remainingGrams, 231.5);
     assert.equal(putCalled, false, "Does not overwrite or double-deduct when Decaid already decremented");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Migration: addNewBagBatchToDecaid archives depleted batch and creates new BeanBatch", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; method: string; body?: any }> = [];
+
+  try {
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
+      const method = init?.method || "GET";
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      calls.push({ url: urlStr, method, body });
+
+      if (urlStr.endsWith("/api/v1/beans/11111111-1111-4111-8111-111111111111") && method === "PUT") {
+        return { ok: true, json: async () => ({ id: "11111111-1111-4111-8111-111111111111" }) } as any;
+      }
+      if (urlStr.endsWith("/api/v1/bean-batches/old-batch-1") && method === "PUT") {
+        return { ok: true, json: async () => ({ id: "old-batch-1", archived: true }) } as any;
+      }
+      if (urlStr.endsWith("/api/v1/beans/11111111-1111-4111-8111-111111111111/batches") && method === "POST") {
+        return { ok: true, json: async () => ({ id: "new-batch-2", weight: 250, weightRemaining: 250 }) } as any;
+      }
+      return { ok: false, status: 404 } as any;
+    }) as any;
+
+    const emptyBean: PantaBean = {
+      id: "11111111-1111-4111-8111-111111111111",
+      batchId: "old-batch-1",
+      name: "El Diviso",
+      roaster: "Peony",
+      countryOfOrigin: "Colombia",
+      process: "Washed",
+      roastDate: "2026-12-01",
+      roastProfile: "Light",
+      tastingNotes: [],
+      recommendedRestDays: 14,
+      totalGrams: 250,
+      remainingGrams: 0,
+      isFrozen: false,
+      targetDose: 18.6,
+      targetYield: 34,
+      targetGrind: "1.4",
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-11T10:00:00Z",
+    };
+
+    const res = await addNewBagBatchToDecaid("http://mock:8080", emptyBean, {
+      weight: 250,
+      remainingGrams: 250,
+      roastDate: "2026-12-10",
+      isFrozen: false,
+    });
+    assert.deepEqual(res, {
+      beanId: "11111111-1111-4111-8111-111111111111",
+      batchId: "new-batch-2",
+      archivedOldBatchId: "old-batch-1",
+    });
+    const archivedPut = calls.find((c) => c.url.endsWith("/api/v1/bean-batches/old-batch-1") && c.method === "PUT");
+    assert.equal(archivedPut?.body?.archived, true);
+    const createdPost = calls.find((c) => c.url.endsWith("/batches") && c.method === "POST");
+    assert.equal(createdPost?.body?.weight, 250);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Migration: fetchDecaidBeanConsumption falls back to coffeeName when beanId has 0 linked shots", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      const urlStr = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
+      if (urlStr.includes("beanId=")) {
+        return { ok: true, json: async () => ({ items: [], total: 0 }) } as any;
+      }
+      if (urlStr.includes("coffeeName=El%20Diviso")) {
+        return {
+          ok: true,
+          json: async () => ({
+            items: [
+              { id: "s1", workflow: { context: { coffeeRoaster: "Peony", targetDoseWeight: 18.6 } }, annotations: { actualDoseWeight: 18.6 } },
+              { id: "s2", workflow: { context: { coffeeRoaster: "Peony", targetDoseWeight: 18.7 } }, annotations: { actualDoseWeight: 18.7 } },
+              { id: "s3", workflow: { context: { coffeeRoaster: "Other Roaster", targetDoseWeight: 20 } }, annotations: { actualDoseWeight: 20 } },
+            ],
+            total: 3,
+          }),
+        } as any;
+      }
+      return { ok: false, status: 404 } as any;
+    }) as any;
+
+    const bean: PantaBean = {
+      id: "3b25b316-ecaa-47a4-a83c-2f21348d8869",
+      name: "El Diviso",
+      roaster: "Peony",
+      countryOfOrigin: "Colombia",
+      process: "Washed",
+      roastDate: "2026-12-10",
+      tastingNotes: [],
+      recommendedRestDays: 14,
+      totalGrams: 0,
+      remainingGrams: 0,
+      isFrozen: false,
+      targetDose: 18.6,
+      targetYield: 34,
+      targetGrind: "1.4",
+      createdAt: "2026-12-10T00:00:00Z",
+      updatedAt: "2026-12-10T00:00:00Z",
+    };
+
+    const stats = await fetchDecaidBeanConsumption("http://mock:8080", bean);
+    assert.deepEqual(stats, { shotCount: 2, consumedGrams: 37.3 });
   } finally {
     globalThis.fetch = originalFetch;
   }

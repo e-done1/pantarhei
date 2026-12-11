@@ -14,8 +14,8 @@
 import type { ProfileItem, ProfileStep } from "../types/profile.ts";
 import type { ShotRecord } from "../types/shot.ts";
 import type { ActiveEquipmentSelection } from "../types/equipment.ts";
-import type { PantaBean } from "../types/bean.ts";
-import { createNewBeanEntry } from "../types/bean.ts";
+import type { PantaBean, BeanBatchSummary } from "../types/bean.ts";
+import { createNewBeanEntry, deductBeanDose } from "../types/bean.ts";
 import type { TelemetryPoint } from "./telemetrySimulator.ts";
 import { normalizeShotKey } from "../types/backup.ts";
 
@@ -1082,10 +1082,12 @@ export async function syncFromDecaidGateway(
   try {
     const [beansRes, batchesRes] = await Promise.all([
       fetch(`${baseUrl}/api/v1/beans`, {
+        method: "GET",
         headers: { "Content-Type": "application/json" },
         signal: createTimeoutSignal(5000),
       }).catch(() => null),
-      fetch(`${baseUrl}/api/v1/bean-batches`, {
+      fetch(`${baseUrl}/api/v1/bean-batches?includeArchived=true`, {
+        method: "GET",
         headers: { "Content-Type": "application/json" },
         signal: createTimeoutSignal(5000),
       }).catch(() => null),
@@ -1117,7 +1119,40 @@ export async function syncFromDecaidGateway(
 
     for (const rb of rawBeans) {
       const beanBatches = batchesByBeanId.get(rb.id) || [];
-      const batch = selectPreferredBatch(beanBatches);
+      const batchesSummary: BeanBatchSummary[] = beanBatches
+        .filter((b) => b && typeof b.id === "string")
+        .map((b) => ({
+          id: b.id,
+          ...(typeof b.weight === "number" ? { weight: b.weight } : {}),
+          ...(typeof b.weightRemaining === "number" ? { weightRemaining: b.weightRemaining } : {}),
+          ...(b.roastDate ? { roastDate: String(b.roastDate).split("T")[0] } : {}),
+          frozen: Boolean(b.frozen),
+          archived: Boolean(b.archived),
+          ...(b.createdAt ? { createdAt: b.createdAt } : {}),
+          ...(b.updatedAt ? { updatedAt: b.updatedAt } : {}),
+        }));
+
+      const nonArchivedBatches = beanBatches.filter((b) => !b?.archived);
+      const activeWeightedBatches = batchesSummary.filter(
+        (b) =>
+          !b.archived &&
+          ((typeof b.weight === "number" && b.weight > 0) ||
+            (typeof b.weightRemaining === "number" && b.weightRemaining >= 0))
+      );
+      const anyBatchWeighted = batchesSummary.some(
+        (b) =>
+          (typeof b.weight === "number" && b.weight > 0) ||
+          typeof b.weightRemaining === "number"
+      );
+
+      const batch =
+        selectPreferredBatch(
+          nonArchivedBatches.filter(
+            (b) =>
+              (typeof b.weightRemaining === "number" && b.weightRemaining > 0) ||
+              (typeof b.weight === "number" && b.weight > 0 && b.weightRemaining == null)
+          )
+        ) || selectPreferredBatch(beanBatches);
       const details = parseCoffeeDetails(rb.name, rb.roaster);
       const beanKey = `${normalizeProfileTitle(details.name)}-${normalizeProfileTitle(details.roaster)}`;
 
@@ -1134,11 +1169,33 @@ export async function syncFromDecaidGateway(
         : details.altitude;
 
       const totalGrams =
-        typeof batch?.weight === "number" && batch.weight > 0 ? batch.weight : 250;
+        activeWeightedBatches.length > 0
+          ? Math.round(
+              activeWeightedBatches.reduce(
+                (sum, b) =>
+                  sum +
+                  (typeof b.weight === "number" && b.weight > 0
+                    ? b.weight
+                    : b.weightRemaining ?? 0),
+                0
+              ) * 10
+            ) / 10
+          : anyBatchWeighted && typeof batch?.weight === "number" && batch.weight > 0
+          ? batch.weight
+          : 0;
       const remainingGrams =
-        typeof batch?.weightRemaining === "number" && batch.weightRemaining >= 0
-          ? batch.weightRemaining
-          : totalGrams;
+        activeWeightedBatches.length > 0
+          ? Math.round(
+              activeWeightedBatches.reduce(
+                (sum, b) =>
+                  sum +
+                  (typeof b.weightRemaining === "number"
+                    ? b.weightRemaining
+                    : b.weight ?? 0),
+                0
+              ) * 10
+            ) / 10
+          : 0;
 
       const roastDate = batch?.roastDate ? String(batch.roastDate).split("T")[0] : undefined;
       const beanUpdatedTs = Date.parse(rb.updatedAt || "") || 0;
@@ -1151,6 +1208,8 @@ export async function syncFromDecaidGateway(
       const beanEntry = createNewBeanEntry({
         id: rb.id,
         batchId: batch?.id,
+        batches: batchesSummary.length > 0 ? batchesSummary : undefined,
+        weightTracked: anyBatchWeighted,
         name: details.name,
         roaster: details.roaster,
         countryOfOrigin: rb.country || details.countryOfOrigin,
@@ -1221,8 +1280,9 @@ export async function syncFromDecaidGateway(
             process: coffee.process,
             varietal: coffee.varietal,
             altitude: coffee.altitude,
-            totalGrams: 250,
-            remainingGrams: 250,
+            weightTracked: false,
+            totalGrams: 0,
+            remainingGrams: 0,
             targetDose: shot.targetDose,
             targetYield: shot.targetYield,
             targetGrind: shot.grindSetting,
@@ -1303,11 +1363,17 @@ export async function syncFromDecaidGateway(
           const shotBatch = rawBatchById.get(ctx.beanBatchId);
           if (matchedBean && shotBatch && !shotBatch.archived) {
             matchedBean.batchId = shotBatch.id;
-            if (typeof shotBatch.weight === "number" && shotBatch.weight > 0) {
-              matchedBean.totalGrams = shotBatch.weight;
-            }
-            if (typeof shotBatch.weightRemaining === "number" && shotBatch.weightRemaining >= 0) {
-              matchedBean.remainingGrams = shotBatch.weightRemaining;
+            const hasBatchWeight =
+              (typeof shotBatch.weight === "number" && shotBatch.weight > 0) ||
+              typeof shotBatch.weightRemaining === "number";
+            if (hasBatchWeight && (!matchedBean.batches || matchedBean.batches.length <= 1)) {
+              if (typeof shotBatch.weight === "number" && shotBatch.weight > 0) {
+                matchedBean.totalGrams = shotBatch.weight;
+              }
+              if (typeof shotBatch.weightRemaining === "number" && shotBatch.weightRemaining >= 0) {
+                matchedBean.remainingGrams = shotBatch.weightRemaining;
+              }
+              matchedBean.weightTracked = true;
             }
             if (shotBatch.roastDate) {
               matchedBean.roastDate = String(shotBatch.roastDate).split("T")[0];
@@ -1707,6 +1773,45 @@ export async function reconcilePostShotBeanWeight(
   const safeDose = Number.isFinite(doseGrams) && doseGrams > 0 ? doseGrams : 0;
   const expectedRemaining = Math.max(0, Math.round((safePreShot - safeDose) * 10) / 10);
 
+  const activeBatches = (bean.batches || []).filter((b) => !b.archived);
+  if (activeBatches.length > 1) {
+    const deducted = deductBeanDose(bean, safeDose);
+    let anyOk = false;
+    for (const nextBatch of deducted.batches || []) {
+      const prevBatch = (bean.batches || []).find((b) => b.id === nextBatch.id);
+      if (
+        prevBatch &&
+        (prevBatch.weightRemaining !== nextBatch.weightRemaining ||
+          Boolean(prevBatch.archived) !== Boolean(nextBatch.archived))
+      ) {
+        try {
+          const putRes = await fetch(
+            `${baseUrl}/api/v1/bean-batches/${encodeURIComponent(nextBatch.id)}`,
+            {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                ...(typeof nextBatch.weight === "number" && nextBatch.weight > 0
+                  ? { weight: nextBatch.weight }
+                  : {}),
+                weightRemaining: nextBatch.weightRemaining ?? 0,
+                ...(nextBatch.archived !== undefined ? { archived: Boolean(nextBatch.archived) } : {}),
+              }),
+              signal: createTimeoutSignal(4000),
+            }
+          );
+          if (putRes.ok) anyOk = true;
+        } catch {}
+      }
+    }
+    return {
+      beanId: bean.id,
+      batchId: deducted.batchId,
+      remainingGrams: deducted.remainingGrams,
+      updatedRemotely: anyOk,
+    };
+  }
+
   if (bean.batchId) {
     try {
       const getRes = await fetch(
@@ -1732,13 +1837,17 @@ export async function reconcilePostShotBeanWeight(
           };
         }
 
+        const activeBatchWeight =
+          activeBatches.find((b) => b.id === bean.batchId)?.weight ||
+          bean.totalGrams ||
+          250;
         const putRes = await fetch(
           `${baseUrl}/api/v1/bean-batches/${encodeURIComponent(bean.batchId)}`,
           {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              weight: bean.totalGrams || 250,
+              weight: activeBatchWeight,
               weightRemaining: expectedRemaining,
             }),
             signal: createTimeoutSignal(4000),
@@ -1768,4 +1877,184 @@ export async function reconcilePostShotBeanWeight(
     remainingGrams: expectedRemaining,
     updatedRemotely: Boolean(saved?.batchId),
   };
+}
+
+export interface AddNewBagBatchResult {
+  beanId: string;
+  batchId?: string;
+  archivedOldBatchId?: string;
+}
+
+/**
+ * Adds a new BeanBatch (bag) under an existing Decaid Bean, archiving the previous empty batch if depleted.
+ */
+export async function addNewBagBatchToDecaid(
+  baseUrl: string,
+  bean: PantaBean,
+  newBag: {
+    weight: number;
+    remainingGrams?: number;
+    roastDate?: string;
+    roastProfile?: PantaBean["roastProfile"];
+    isFrozen?: boolean;
+    frozenDate?: string;
+  }
+): Promise<AddNewBagBatchResult | null> {
+  const savedBean = await saveBeanToDecaid(baseUrl, {
+    ...bean,
+    batchId: undefined,
+  });
+  const canonicalBeanId =
+    savedBean?.beanId || (bean.id && UUID_REGEX.test(bean.id) ? bean.id : null);
+  if (!canonicalBeanId) return null;
+
+  let archivedOldBatchId: string | undefined;
+  if (bean.batchId && (bean.remainingGrams ?? 0) <= 0) {
+    try {
+      const archRes = await fetch(
+        `${baseUrl}/api/v1/bean-batches/${encodeURIComponent(bean.batchId)}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ archived: true, weightRemaining: 0 }),
+          signal: createTimeoutSignal(4000),
+        }
+      );
+      if (archRes.ok) {
+        archivedOldBatchId = bean.batchId;
+      }
+    } catch {}
+  }
+
+  const safeWeight =
+    typeof newBag.weight === "number" && Number.isFinite(newBag.weight) && newBag.weight > 0
+      ? newBag.weight
+      : 250;
+  const safeRemaining =
+    typeof newBag.remainingGrams === "number" &&
+    Number.isFinite(newBag.remainingGrams) &&
+    newBag.remainingGrams >= 0
+      ? Math.min(safeWeight, Math.round(newBag.remainingGrams * 10) / 10)
+      : safeWeight;
+  const roastDateIso = toIsoDateTime(newBag.roastDate);
+  const roastLevel = toDecaidRoastLevel(newBag.roastProfile ?? bean.roastProfile);
+  const freezeDateIso = newBag.isFrozen ? toIsoDateTime(newBag.frozenDate) : undefined;
+
+  try {
+    const createRes = await fetch(
+      `${baseUrl}/api/v1/beans/${encodeURIComponent(canonicalBeanId)}/batches`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          weight: safeWeight,
+          ...(roastDateIso ? { roastDate: roastDateIso } : {}),
+          ...(roastLevel ? { roastLevel } : {}),
+          frozen: Boolean(newBag.isFrozen),
+          ...(freezeDateIso ? { freezeDate: freezeDateIso } : {}),
+        }),
+        signal: createTimeoutSignal(4000),
+      }
+    );
+    if (!createRes.ok) {
+      return { beanId: canonicalBeanId, archivedOldBatchId };
+    }
+    const createdBatch = await createRes.json().catch(() => null);
+    if (createdBatch?.id && safeRemaining !== safeWeight) {
+      await fetch(
+        `${baseUrl}/api/v1/bean-batches/${encodeURIComponent(createdBatch.id)}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ weightRemaining: safeRemaining }),
+          signal: createTimeoutSignal(4000),
+        }
+      ).catch(() => null);
+    }
+    return {
+      beanId: canonicalBeanId,
+      batchId: createdBatch?.id,
+      archivedOldBatchId,
+    };
+  } catch {
+    return { beanId: canonicalBeanId, archivedOldBatchId };
+  }
+}
+
+/**
+ * Queries Decaid shot history for a specific bean to compute total lifetime shots and grams consumed.
+ */
+export async function fetchDecaidBeanConsumption(
+  baseUrl: string,
+  bean: PantaBean
+): Promise<{ shotCount: number; consumedGrams: number } | null> {
+  const seenIds = new Set<string>();
+  let totalConsumed = 0;
+
+  const paginateShots = async (queryKey: "beanId" | "coffeeName", queryValue: string) => {
+    const maxPages = 20;
+    const pageSize = 100;
+    const normRoaster = (bean.roaster || "").trim().toLowerCase();
+
+    for (let page = 0; page < maxPages; page++) {
+      const offset = page * pageSize;
+      const url =
+        queryKey === "beanId"
+          ? `${baseUrl}/api/v1/shots?beanId=${encodeURIComponent(queryValue)}&limit=${pageSize}&offset=${offset}`
+          : `${baseUrl}/api/v1/shots?coffeeName=${encodeURIComponent(queryValue)}&limit=${pageSize}&offset=${offset}`;
+
+      const res = await fetch(url, {
+        method: "GET",
+        headers: { "Content-Type": "application/json" },
+        signal: createTimeoutSignal(5000),
+      });
+      if (!res.ok) break;
+      const data = await res.json().catch(() => null);
+      const items: any[] = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.items)
+        ? data.items
+        : [];
+      if (items.length === 0) break;
+
+      for (const s of items) {
+        const sid = typeof s?.id === "string" ? s.id : `${s?.timestamp || ""}-${seenIds.size}`;
+        if (seenIds.has(sid)) continue;
+        if (queryKey === "coffeeName") {
+          const sRoaster = String(s?.workflow?.context?.coffeeRoaster || "").trim().toLowerCase();
+          if (normRoaster && sRoaster && sRoaster !== normRoaster) continue;
+        }
+        seenIds.add(sid);
+        const dose = Number(
+          s?.annotations?.actualDoseWeight ??
+            s?.workflow?.context?.targetDoseWeight ??
+            bean.targetDose ??
+            18.0
+        );
+        if (Number.isFinite(dose) && dose > 0) {
+          totalConsumed += dose;
+        }
+      }
+
+      const totalAvailable = typeof data?.total === "number" ? data.total : undefined;
+      if (items.length < pageSize || (totalAvailable !== undefined && offset + items.length >= totalAvailable)) {
+        break;
+      }
+    }
+  };
+
+  try {
+    if (bean.id && UUID_REGEX.test(bean.id)) {
+      await paginateShots("beanId", bean.id);
+    }
+    if (seenIds.size === 0 && bean.name?.trim()) {
+      await paginateShots("coffeeName", bean.name.trim());
+    }
+    return {
+      shotCount: seenIds.size,
+      consumedGrams: Math.round(totalConsumed * 10) / 10,
+    };
+  } catch {
+    return null;
+  }
 }

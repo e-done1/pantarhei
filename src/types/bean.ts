@@ -28,9 +28,13 @@ export interface PantaBean {
   recommendedRestDays: number;        // Suggested degassing rest window (e.g. 14-21 days)
 
   // Dynamic Batch & Inventory Tracking
-  batchId?: string;                   // Linked Decaid BeanBatch UUID
-  totalGrams: number;                 // Starting bag weight (e.g. 250g)
+  batchId?: string;                   // Linked Decaid BeanBatch UUID (active bag)
+  batches?: BeanBatchSummary[];       // All known bags/batches for this bean (active + archived)
+  weightTracked?: boolean;            // False when imported from unweighted history without explicit bag weight
+  totalGrams: number;                 // Starting/active bag weight (e.g. 250g; 0 if untracked/empty)
   remainingGrams: number;             // Decremented automatically per shot dose
+  lifetimeShotCount?: number;         // Cached historical shot count from Decaid + local shots
+  lifetimeConsumedGrams?: number;     // Cached historical coffee consumed in grams across bags
   isFrozen: boolean;                  // Freezer storage flag
   frozenDate?: string;                // Date moved to freezer (preserves rest calculation)
   freezerId?: string;                 // Linked freezer equipment ID (e.g. "freezer-std", "freezer-deep")
@@ -48,6 +52,17 @@ export interface PantaBean {
   archived?: boolean;                 // Soft-archived when bag is empty
   createdAt: string;                  // ISO timestamp
   updatedAt: string;                  // ISO timestamp
+}
+
+export interface BeanBatchSummary {
+  id: string;
+  weight?: number;
+  weightRemaining?: number;
+  roastDate?: string;
+  frozen?: boolean;
+  archived?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface BeanQueryOptions {
@@ -129,8 +144,12 @@ export function createNewBeanEntry(params: {
   roastProfile?: "Ultra-Light/Nordic" | "Light" | "Medium-Light" | "Medium" | "Dark";
   tastingNotes?: string[];
   recommendedRestDays?: number;
+  batches?: BeanBatchSummary[];
+  weightTracked?: boolean;
   totalGrams: number;
   remainingGrams?: number;
+  lifetimeShotCount?: number;
+  lifetimeConsumedGrams?: number;
   isFrozen?: boolean;
   frozenDate?: string;
   freezerId?: string;
@@ -148,10 +167,20 @@ export function createNewBeanEntry(params: {
 }): PantaBean {
   const now = new Date();
   const todayStr = now.toISOString().split("T")[0];
+  const resolvedTotal =
+    typeof params.totalGrams === "number" && Number.isFinite(params.totalGrams) && params.totalGrams >= 0
+      ? params.totalGrams
+      : 250;
+  const resolvedRemaining =
+    typeof params.remainingGrams === "number" && Number.isFinite(params.remainingGrams) && params.remainingGrams >= 0
+      ? params.remainingGrams
+      : resolvedTotal;
 
   return {
     id: params.id || generateUUID(),
     batchId: params.batchId,
+    batches: params.batches,
+    weightTracked: params.weightTracked,
     name: params.name.trim() || "Untitled Lot",
     roaster: params.roaster.trim() || "Unknown Roaster",
     countryOfOrigin: params.countryOfOrigin?.trim() || "Single Origin",
@@ -165,8 +194,10 @@ export function createNewBeanEntry(params: {
     roastProfile: params.roastProfile || "Light",
     tastingNotes: params.tastingNotes || [],
     recommendedRestDays: params.recommendedRestDays ?? 14,
-    totalGrams: params.totalGrams || 250,
-    remainingGrams: params.remainingGrams ?? (params.totalGrams || 250),
+    totalGrams: resolvedTotal,
+    remainingGrams: resolvedRemaining,
+    lifetimeShotCount: params.lifetimeShotCount,
+    lifetimeConsumedGrams: params.lifetimeConsumedGrams,
     isFrozen: Boolean(params.isFrozen),
     frozenDate: params.isFrozen ? (params.frozenDate || todayStr) : undefined,
     freezerId: params.isFrozen ? params.freezerId : undefined,
@@ -199,6 +230,7 @@ export function cloneBeanAsNewEntry(source: PantaBean, overrides?: Partial<Panta
     ? [...source.varietal]
     : source.varietal;
 
+  const clonedTotal = overrides?.totalGrams ?? (source.totalGrams > 0 ? source.totalGrams : 250);
   return {
     id: newId,
     name: source.name,
@@ -214,8 +246,8 @@ export function cloneBeanAsNewEntry(source: PantaBean, overrides?: Partial<Panta
     roastProfile: source.roastProfile,
     tastingNotes: [...source.tastingNotes],
     recommendedRestDays: source.recommendedRestDays,
-    totalGrams: overrides?.totalGrams ?? source.totalGrams,
-    remainingGrams: overrides?.remainingGrams ?? (overrides?.totalGrams ?? source.totalGrams),
+    totalGrams: clonedTotal,
+    remainingGrams: overrides?.remainingGrams ?? clonedTotal,
     isFrozen: false,
     frozenDate: undefined,
     freezerId: undefined,
@@ -233,26 +265,285 @@ export function cloneBeanAsNewEntry(source: PantaBean, overrides?: Partial<Panta
     updatedAt: now.toISOString(),
     ...overrides,
     batchId: overrides?.batchId,
+    batches: overrides?.batches,
+    weightTracked: overrides?.weightTracked ?? true,
+    lifetimeShotCount: undefined,
+    lifetimeConsumedGrams: undefined,
+  };
+}
+
+function roundGrams(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+/**
+ * Summarizes coffees that currently have > 0g available in stock.
+ */
+export function computeAvailableCoffeeSummary(beans: PantaBean[]): {
+  availableCount: number;
+  totalGrams: number;
+  formattedWeight: string;
+  formattedText: string;
+} {
+  const inStock = beans.filter((b) => (b.remainingGrams || 0) > 0);
+  const availableCount = inStock.length;
+  const totalGrams = roundGrams(inStock.reduce((acc, b) => acc + (b.remainingGrams || 0), 0));
+  const formattedWeight = totalGrams >= 1000 ? `${(totalGrams / 1000).toFixed(2)} kg` : `${totalGrams}g`;
+  const formattedText = `${availableCount} ${availableCount === 1 ? "coffee" : "coffees"}, ${formattedWeight}`;
+  return { availableCount, totalGrams, formattedWeight, formattedText };
+}
+
+/**
+ * Adds a new bag (BeanBatch) to an existing coffee while preserving previous bag consumption history.
+ */
+export function addBagToBean(
+  bean: PantaBean,
+  bag: {
+    id?: string;
+    weight: number;
+    remainingGrams?: number;
+    roastDate?: string;
+    isFrozen?: boolean;
+    frozenDate?: string;
+    freezerId?: string;
+    freezerName?: string;
+    freezerTempC?: number;
+  },
+  nowIso = new Date().toISOString()
+): PantaBean {
+  const todayStr = nowIso.split("T")[0];
+  const safeWeight = Number.isFinite(bag.weight) && bag.weight > 0 ? roundGrams(bag.weight) : 250;
+  const safeRemaining =
+    typeof bag.remainingGrams === "number" && Number.isFinite(bag.remainingGrams) && bag.remainingGrams >= 0
+      ? Math.min(safeWeight, roundGrams(bag.remainingGrams))
+      : safeWeight;
+
+  const existingBatches: BeanBatchSummary[] =
+    Array.isArray(bean.batches) && bean.batches.length > 0
+      ? bean.batches.map((b) => ({
+          ...b,
+          archived: Boolean(b.archived || (typeof b.weightRemaining === "number" && b.weightRemaining <= 0)),
+        }))
+      : bean.weightTracked !== false && bean.totalGrams > 0
+      ? [
+          {
+            id: bean.batchId || `local-batch-${bean.id}`,
+            weight: bean.totalGrams,
+            weightRemaining: bean.remainingGrams,
+            roastDate: bean.roastDate,
+            frozen: bean.isFrozen,
+            archived: (bean.remainingGrams || 0) <= 0,
+            createdAt: bean.createdAt,
+            updatedAt: bean.updatedAt,
+          },
+        ]
+      : [];
+
+  const newBatch: BeanBatchSummary = {
+    id: bag.id || generateUUID(),
+    weight: safeWeight,
+    weightRemaining: safeRemaining,
+    roastDate: bag.roastDate || todayStr,
+    frozen: Boolean(bag.isFrozen),
+    archived: safeRemaining <= 0,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  const nextBatches = [...existingBatches, newBatch];
+  const activeBatches = nextBatches.filter((b) => !b.archived);
+  const hadRemainingBefore = existingBatches.some((b) => !b.archived && (b.weightRemaining ?? 0) > 0);
+  const activeTotal =
+    activeBatches.length > 0
+      ? roundGrams(activeBatches.reduce((sum, b) => sum + (b.weight ?? 0), 0))
+      : safeWeight;
+  const activeRemaining = roundGrams(
+    activeBatches.reduce((sum, b) => sum + (b.weightRemaining ?? b.weight ?? 0), 0)
+  );
+  const primaryActive =
+    activeBatches.find((b) => (b.weightRemaining ?? b.weight ?? 0) > 0) || newBatch;
+
+  return {
+    ...bean,
+    batchId: primaryActive.id,
+    batches: nextBatches,
+    weightTracked: true,
+    totalGrams: activeTotal,
+    remainingGrams: activeRemaining,
+    roastDate: !hadRemainingBefore ? bag.roastDate || bean.roastDate : bean.roastDate,
+    isFrozen: !hadRemainingBefore ? Boolean(bag.isFrozen) : bean.isFrozen,
+    frozenDate: !hadRemainingBefore
+      ? bag.isFrozen
+        ? bag.frozenDate || todayStr
+        : undefined
+      : bean.frozenDate,
+    freezerId: !hadRemainingBefore ? (bag.isFrozen ? bag.freezerId : undefined) : bean.freezerId,
+    freezerName: !hadRemainingBefore ? (bag.isFrozen ? bag.freezerName : undefined) : bean.freezerName,
+    freezerTempC: !hadRemainingBefore ? (bag.isFrozen ? bag.freezerTempC : undefined) : bean.freezerTempC,
+    archived: false,
+    updatedAt: nowIso,
   };
 }
 
 /**
  * Deducts a shot's dose from a bean's remainingGrams (clamped >= 0, 0.1g precision).
+ * When multi-bag batches exist, deducts sequentially from the active batch and rolls over.
  */
 export function deductBeanDose(
   bean: PantaBean,
   doseGrams: number,
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
+  options?: { incrementShotStats?: boolean }
 ): PantaBean {
+  const safeDose = Number.isFinite(doseGrams) && doseGrams > 0 ? roundGrams(doseGrams) : 0;
+  const statsPatch =
+    options?.incrementShotStats && safeDose > 0
+      ? {
+          lifetimeShotCount: (bean.lifetimeShotCount ?? 0) + 1,
+          lifetimeConsumedGrams: roundGrams((bean.lifetimeConsumedGrams ?? 0) + safeDose),
+        }
+      : {};
+
+  if (Array.isArray(bean.batches) && bean.batches.length > 0) {
+    const nextBatches = bean.batches.map((b) => ({ ...b }));
+    const activeIndices = nextBatches
+      .map((b, idx) => ({ b, idx }))
+      .filter(({ b }) => !b.archived && (b.weightRemaining ?? b.weight ?? 0) > 0);
+
+    activeIndices.sort((a, b) => {
+      if (bean.batchId) {
+        if (a.b.id === bean.batchId && b.b.id !== bean.batchId) return -1;
+        if (b.b.id === bean.batchId && a.b.id !== bean.batchId) return 1;
+      }
+      return a.idx - b.idx;
+    });
+
+    let remainingToDeduct = safeDose;
+    for (let i = 0; i < activeIndices.length && remainingToDeduct > 0; i++) {
+      const target = nextBatches[activeIndices[i].idx];
+      const avail = target.weightRemaining ?? target.weight ?? 0;
+      const take = Math.min(avail, remainingToDeduct);
+      const nextRem = roundGrams(Math.max(0, avail - take));
+      target.weightRemaining = nextRem;
+      target.updatedAt = nowIso;
+      if (nextRem <= 0 && i < activeIndices.length - 1) {
+        target.archived = true;
+      }
+      remainingToDeduct = roundGrams(Math.max(0, remainingToDeduct - take));
+    }
+
+    const activeBatches = nextBatches.filter((b) => !b.archived);
+    const totalRemaining = roundGrams(
+      activeBatches.reduce((sum, b) => sum + (b.weightRemaining ?? b.weight ?? 0), 0)
+    );
+    const activeTotal = roundGrams(
+      activeBatches.reduce((sum, b) => sum + (b.weight ?? 0), 0)
+    );
+    const nextPrimary =
+      activeBatches.find((b) => (b.weightRemaining ?? b.weight ?? 0) > 0) || activeBatches[0];
+
+    return {
+      ...bean,
+      batchId: nextPrimary?.id ?? bean.batchId,
+      batches: nextBatches,
+      totalGrams: activeTotal > 0 ? activeTotal : bean.totalGrams,
+      remainingGrams: totalRemaining,
+      updatedAt: nowIso,
+      ...statsPatch,
+    };
+  }
+
   const currentRemaining =
     typeof bean.remainingGrams === "number" && Number.isFinite(bean.remainingGrams)
       ? bean.remainingGrams
       : bean.totalGrams || 250;
-  const safeDose = Number.isFinite(doseGrams) && doseGrams > 0 ? doseGrams : 0;
+
   return {
     ...bean,
-    remainingGrams: Math.max(0, Math.round((currentRemaining - safeDose) * 10) / 10),
+    remainingGrams: Math.max(0, roundGrams(currentRemaining - safeDose)),
     updatedAt: nowIso,
+    ...statsPatch,
+  };
+}
+
+/**
+ * Computes lifetime consumption stats across bags and recorded shots for a bean.
+ */
+export function computeBeanConsumptionStats(
+  bean: PantaBean,
+  localShots: Array<{
+    beanId?: string;
+    beanName?: string;
+    roaster?: string;
+    actualDose?: number;
+    targetDose?: number;
+  }> = []
+): {
+  totalConsumedGrams: number;
+  shotCount: number;
+  bagsCount: number;
+  activeBagsCount: number;
+  totalPurchasedGrams: number;
+} {
+  const normName = (bean.name || "").trim().toLowerCase();
+  const normRoaster = (bean.roaster || "").trim().toLowerCase();
+
+  let localShotCount = 0;
+  let localShotConsumed = 0;
+  for (const s of localShots) {
+    const idMatch = Boolean(bean.id && s.beanId && s.beanId === bean.id);
+    const sName = (s.beanName || "").trim().toLowerCase();
+    const sRoaster = (s.roaster || "").trim().toLowerCase();
+    const nameMatch =
+      Boolean(normName && sName && sName === normName) &&
+      (!normRoaster || !sRoaster || sRoaster === normRoaster);
+    if (idMatch || nameMatch) {
+      localShotCount += 1;
+      const dose = Number(s.actualDose || s.targetDose || 0);
+      if (Number.isFinite(dose) && dose > 0) {
+        localShotConsumed += dose;
+      }
+    }
+  }
+
+  const shotCount = Math.max(localShotCount, bean.lifetimeShotCount ?? 0);
+  const bestShotConsumed = roundGrams(Math.max(localShotConsumed, bean.lifetimeConsumedGrams ?? 0));
+
+  const weightedBatches = (bean.batches || []).filter(
+    (b) => typeof b.weight === "number" && Number.isFinite(b.weight) && b.weight > 0
+  );
+
+  let bagsCount = 0;
+  let activeBagsCount = 0;
+  let totalPurchasedGrams = 0;
+  let batchConsumedGrams = 0;
+
+  if (weightedBatches.length > 0) {
+    bagsCount = weightedBatches.length;
+    for (const b of weightedBatches) {
+      const w = b.weight || 0;
+      const rem = typeof b.weightRemaining === "number" ? b.weightRemaining : w;
+      totalPurchasedGrams += w;
+      batchConsumedGrams += Math.max(0, w - rem);
+      if (!b.archived && rem > 0) {
+        activeBagsCount += 1;
+      }
+    }
+    totalPurchasedGrams = roundGrams(totalPurchasedGrams);
+    batchConsumedGrams = roundGrams(batchConsumedGrams);
+  } else if (bean.weightTracked !== false && bean.totalGrams > 0) {
+    bagsCount = 1;
+    totalPurchasedGrams = roundGrams(bean.totalGrams);
+    batchConsumedGrams = roundGrams(Math.max(0, bean.totalGrams - (bean.remainingGrams ?? bean.totalGrams)));
+    activeBagsCount = (bean.remainingGrams ?? 0) > 0 ? 1 : 0;
+  }
+
+  return {
+    totalConsumedGrams: roundGrams(Math.max(bestShotConsumed, batchConsumedGrams)),
+    shotCount,
+    bagsCount,
+    activeBagsCount,
+    totalPurchasedGrams,
   };
 }
 
@@ -460,8 +751,9 @@ export function extractBeansFromShots(
       roaster: s.roaster || "Decaid Synced",
       countryOfOrigin: s.roaster?.toLowerCase().includes("ethiopia") ? "Ethiopia" : "Single Origin",
       roastDate,
-      totalGrams: 250,
-      remainingGrams: 250,
+      weightTracked: false,
+      totalGrams: 0,
+      remainingGrams: 0,
       preferredProfileId: s.profileTitle,
       tastingNotes: s.tags && s.tags.length > 0 ? s.tags : ["Sweet", "Balanced"],
     });
