@@ -5,6 +5,7 @@ import {
   calculateRestDays,
   cloneBeanAsNewEntry,
   createNewBeanEntry,
+  deductBeanDose,
   getVarietalsList,
 } from "../types/bean.ts";
 import {
@@ -148,7 +149,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
 
   // Total Available Stock Calculation across all beans
   const totalStockGrams = useMemo(() => {
-    return beans.reduce((acc, b) => acc + (b.remainingGrams || 0), 0);
+    const raw = beans.reduce((acc, b) => acc + (b.remainingGrams || 0), 0);
+    return Math.round(raw * 10) / 10;
   }, [beans]);
 
   const totalStockFormatted = useMemo(() => {
@@ -253,16 +255,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
   const handleQuickDeduct = (e: React.MouseEvent, bean: PantaBean) => {
     e.stopPropagation();
     const dose = bean.targetDose || 18.0;
-    const updatedRemaining = Math.max(0, Math.round((bean.remainingGrams - dose) * 10) / 10);
-    const updated: PantaBean = {
-      ...bean,
-      remainingGrams: updatedRemaining,
-      updatedAt: new Date().toISOString(),
-    };
+    const updated = deductBeanDose(bean, dose);
     onSaveBean(updated);
-    if (bean.id === activeBeanId) {
-      onSelectBean(updated);
-    }
   };
 
   // Save Form (New or Edit)
@@ -659,7 +653,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                     type="number"
                     min="1"
                     max="10000"
-                    step="1"
+                    step="0.1"
                     value={formTotalGrams}
                     onChange={(e) => {
                       const val = Number(e.target.value) || 0;
@@ -680,7 +674,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                     type="number"
                     min="0"
                     max={formTotalGrams}
-                    step="1"
+                    step="0.1"
                     value={formRemainingGrams}
                     onChange={(e) => setFormRemainingGrams(Number(e.target.value) || 0)}
                     className="w-full px-3 py-1.5 rounded-xl bg-decent-surface border border-decent-border font-mono text-xs text-emerald-400 font-bold focus:outline-none focus:border-emerald-400"
@@ -1175,7 +1169,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                   const isSelected = b.id === activeBeanId;
                   const rest = calculateRestDays(b, new Date(), freezersList);
                   const totalGrams = b.totalGrams || 250;
-                  const remainingGrams = b.remainingGrams ?? totalGrams;
+                  const remainingGrams = Math.round((b.remainingGrams ?? totalGrams) * 10) / 10;
                   const pctRemaining = Math.round((remainingGrams / totalGrams) * 100);
 
                   const totalLabel = totalGrams >= 1000 ? `${(totalGrams / 1000).toFixed(1)}kg` : `${totalGrams}g`;

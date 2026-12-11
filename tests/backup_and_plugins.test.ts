@@ -462,6 +462,66 @@ test("Interoperability: decaid.saveProfile writes profiles to Decaid profiles_v2
   assert.ok(res.locations.some((l) => l.includes("profiles_v2") || l.includes("profiles")));
 });
 
+test("Deduplication: mergeBeans protects newer local remainingGrams and preserves batchId", () => {
+  const localDecremented: PantaBean[] = [
+    {
+      ...SAMPLE_BEANS[0],
+      id: "bean-uuid-1",
+      batchId: "batch-uuid-1",
+      roastDate: "2026-11-01",
+      totalGrams: 250,
+      remainingGrams: 214,
+      updatedAt: "2026-12-11T12:00:00Z",
+    },
+  ];
+
+  // Case 1: Older remote or batchless synthetic 250g default must not overwrite local 214g
+  const staleIncoming: PantaBean[] = [
+    {
+      ...SAMPLE_BEANS[0],
+      id: "bean-uuid-1",
+      roastDate: "2026-11-01T00:00:00Z",
+      totalGrams: 250,
+      remainingGrams: 250,
+      updatedAt: "2026-12-11T13:00:00Z",
+    },
+  ];
+  const mergedStale = mergeBeans(localDecremented, staleIncoming, "merge_deduplicate");
+  assert.equal(mergedStale.length, 1);
+  assert.equal(mergedStale[0].remainingGrams, 214, "Batchless 250g default does not overwrite decremented local weight");
+  assert.equal(mergedStale[0].batchId, "batch-uuid-1", "Existing batchId is preserved");
+
+  // Case 2: Older timestamp with a batch does not overwrite newer local weight
+  const olderRemoteBatch: PantaBean[] = [
+    {
+      ...SAMPLE_BEANS[0],
+      id: "bean-uuid-1",
+      batchId: "batch-uuid-1",
+      roastDate: "2026-11-01T00:00:00Z",
+      totalGrams: 250,
+      remainingGrams: 250,
+      updatedAt: "2026-12-10T08:00:00Z",
+    },
+  ];
+  const mergedOlder = mergeBeans(localDecremented, olderRemoteBatch, "merge_deduplicate");
+  assert.equal(mergedOlder[0].remainingGrams, 214, "Older remote batch does not clobber newer local weight");
+
+  // Case 3: Newer remote batch weightRemaining updates local weight
+  const newerRemoteBatch: PantaBean[] = [
+    {
+      ...SAMPLE_BEANS[0],
+      id: "bean-uuid-1",
+      batchId: "batch-uuid-1",
+      roastDate: "2026-11-01T00:00:00Z",
+      totalGrams: 250,
+      remainingGrams: 196,
+      updatedAt: "2026-12-11T14:00:00Z",
+    },
+  ];
+  const mergedNewer = mergeBeans(localDecremented, newerRemoteBatch, "merge_deduplicate");
+  assert.equal(mergedNewer[0].remainingGrams, 196, "Newer remote batch weightRemaining updates local inventory");
+});
+
 test("Version Sync: APP_VERSION, backup envelopes, and skin manifests match package.json", () => {
   const root = process.cwd();
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf-8"));

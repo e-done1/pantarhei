@@ -11,14 +11,14 @@ import { simulator, type TelemetryPoint, type MachineSnapshot, type ScaleSnapsho
 import type { CockpitTabId, CoffeeTabConfig, SteamTabConfig, WaterTabConfig, MaintenanceTabConfig } from "./types/cockpitTabs.ts";
 import { loadSteamConfigFromStorage, saveSteamConfigToStorage } from "./types/cockpitTabs.ts";
 import type { PantaBean } from "./types/bean.ts";
-import { loadBeansFromStorage, saveBeansToStorage, createNewBeanEntry, extractBeansFromShots } from "./types/bean.ts";
+import { loadBeansFromStorage, saveBeansToStorage, createNewBeanEntry, extractBeansFromShots, deductBeanDose } from "./types/bean.ts";
 import type { CafeHeaderConfig } from "./types/header.ts";
 import { uploadShotToVisualizer, loadVisualizerSettings } from "./services/visualizerBridge.ts";
 import { extractCoffeeDetails } from "./services/dyeBridge.ts";
 import { buildBackupEnvelope, saveAutoBackup } from "./services/backupManager.ts";
 import curatedProfilesData from "./assets/profiles/curated_profiles.json";
 import { loadCustomProfilesFromStorage } from "./types/profile.ts";
-import { syncFromDecaidGateway, saveBeanToDecaid, parseDecaidProfile } from "./services/legacyMigration.ts";
+import { syncFromDecaidGateway, saveBeanToDecaid, reconcilePostShotBeanWeight, parseDecaidProfile } from "./services/legacyMigration.ts";
 import {
   loadSimplicityMode,
   saveSimplicityMode,
@@ -70,7 +70,7 @@ import {
   saveShotHistoryToStorage,
   createShotRecord,
 } from "./types/shot.ts";
-import { mergeShots, mergeBeans } from "./types/backup.ts";
+import { mergeShots, mergeBeans, normalizeBeanKey } from "./types/backup.ts";
 
 
 
@@ -500,6 +500,7 @@ export function App() {
           targetYield: preset.output,
           coffeeName: matchedBean?.name || preset.beanName,
           coffeeRoaster: matchedBean?.roaster || preset.beanRoaster,
+          beanBatchId: matchedBean?.batchId,
           beanId: matchedBean?.id || preset.beanId || undefined,
           coffeeDetails: extractCoffeeDetails(matchedBean),
           grinderModel: activeEquipment?.grinder,
@@ -938,6 +939,70 @@ export function App() {
           decaid.saveShot(newRecord).catch((e) => console.warn("[PantaRhei] Error updating shot in Decaid:", e));
         }
 
+        // Deduct used dose from active bean locally and reconcile BeanBatch.weightRemaining with Decaid
+        const shotBean = snapCtx.activeBean;
+        const usedDose =
+          newRecord.actualDose ||
+          newRecord.targetDose ||
+          snapCtx.coffeeConfig.dose ||
+          shotBean?.targetDose ||
+          18.0;
+        let nextBeansForBackup = snapCtx.beans;
+        if (shotBean && usedDose > 0) {
+          const preShotRemaining =
+            typeof shotBean.remainingGrams === "number" && Number.isFinite(shotBean.remainingGrams)
+              ? shotBean.remainingGrams
+              : shotBean.totalGrams || 250;
+          const deductedBean = deductBeanDose(shotBean, usedDose);
+          const baseBeans = loadBeansFromStorage(snapCtx.beans);
+          const hasBean = baseBeans.some((b) => b.id === shotBean.id);
+          nextBeansForBackup = hasBean
+            ? baseBeans.map((b) => (b.id === shotBean.id ? deductedBean : b))
+            : [deductedBean, ...baseBeans];
+          saveBeansToStorage(nextBeansForBackup);
+          setBeans(nextBeansForBackup);
+          setActiveBean((prev) => (!prev || prev.id === shotBean.id ? deductedBean : prev));
+          setLastShotBean(deductedBean);
+
+          if (isLive) {
+            reconcilePostShotBeanWeight(decaid.getBaseUrl(), shotBean, preShotRemaining, usedDose)
+              .then((reconciled) => {
+                const syncedBean: PantaBean = {
+                  ...deductedBean,
+                  ...(reconciled.beanId ? { id: reconciled.beanId } : {}),
+                  ...(reconciled.batchId ? { batchId: reconciled.batchId } : {}),
+                  remainingGrams: reconciled.remainingGrams,
+                };
+                setBeans((prev) => {
+                  const updated = prev.map((b) =>
+                    b.id === shotBean.id ||
+                    b.id === deductedBean.id ||
+                    (reconciled.beanId && b.id === reconciled.beanId)
+                      ? syncedBean
+                      : b
+                  );
+                  saveBeansToStorage(updated);
+                  return updated;
+                });
+                setActiveBean((prev) => {
+                  if (prev && (prev.id === shotBean.id || prev.id === deductedBean.id)) {
+                    if (syncedBean.id !== prev.id) {
+                      try {
+                        localStorage.setItem("pantarhei_active_bean_id", syncedBean.id);
+                      } catch {}
+                    }
+                    return syncedBean;
+                  }
+                  return prev;
+                });
+                setLastShotBean((prev) =>
+                  prev && (prev.id === shotBean.id || prev.id === deductedBean.id) ? syncedBean : prev
+                );
+              })
+              .catch(() => {});
+          }
+        }
+
         const visCfg = loadVisualizerSettings();
         if (visCfg.autoUpload && visCfg.userToken) {
           uploadShotToVisualizer(decaid.getBaseUrl(), newRecord, visCfg).catch(() => {});
@@ -972,7 +1037,7 @@ export function App() {
               },
             },
             profiles: loadCustomProfilesFromStorage(),
-            beans: snapCtx.beans,
+            beans: nextBeansForBackup,
             shots: updatedShots.length > 0 ? updatedShots : [newRecord, ...snapCtx.shots],
           });
           saveAutoBackup(autoEnvelope);
@@ -1111,13 +1176,11 @@ export function App() {
       });
     }
 
-    let mergedBeansList: PantaBean[] = beans;
+    let mergedBeansList: PantaBean[] = loadBeansFromStorage(beans);
     if (data.beans && data.beans.length > 0) {
-      setBeans((prev) => {
-        mergedBeansList = mergeBeans(prev, data.beans!, "merge_deduplicate");
-        saveBeansToStorage(mergedBeansList);
-        return mergedBeansList;
-      });
+      mergedBeansList = mergeBeans(mergedBeansList, data.beans, "merge_deduplicate");
+      saveBeansToStorage(mergedBeansList);
+      setBeans(mergedBeansList);
     }
 
     if (data.equipment) {
@@ -1176,11 +1239,18 @@ export function App() {
         localStorage.setItem("pantarhei_last_shot_summary", JSON.stringify(summary));
       } catch {}
 
-      // 3. Active bean & last shot bean
-      const allAvailableBeans = data.beans && data.beans.length > 0 ? data.beans : mergedBeansList;
+      // 3. Active bean & last shot bean (always prefer merged record so local weight is preserved)
+      const allAvailableBeans = mergedBeansList.length > 0 ? mergedBeansList : data.beans || [];
       const targetBean =
-        data.activeBean ||
+        (data.activeBean &&
+          allAvailableBeans.find(
+            (b) =>
+              b.id === data.activeBean!.id ||
+              (data.activeBean!.batchId && b.batchId === data.activeBean!.batchId) ||
+              normalizeBeanKey(b) === normalizeBeanKey(data.activeBean!)
+          )) ||
         allAvailableBeans.find((b) => b.id === latest.beanId || b.name === latest.beanName) ||
+        data.activeBean ||
         (allAvailableBeans.length > 0 ? allAvailableBeans[0] : undefined);
 
       if (targetBean) {
@@ -1469,6 +1539,7 @@ export function App() {
                           targetYield: selected.targetYield || coffeeConfig.targetYield,
                           coffeeName: selected.name,
                           coffeeRoaster: selected.roaster,
+                          beanBatchId: selected.batchId,
                           beanId: selected.id,
                           coffeeDetails: extractCoffeeDetails(selected),
                           grinderModel: activeEquipment?.grinder,
@@ -1492,6 +1563,7 @@ export function App() {
                         targetYield: selected.targetYield || coffeeConfig.targetYield,
                         coffeeName: selected.name,
                         coffeeRoaster: selected.roaster,
+                        beanBatchId: selected.batchId,
                         beanId: selected.id,
                         coffeeDetails: extractCoffeeDetails(selected),
                         grinderModel: activeEquipment?.grinder,
@@ -1510,8 +1582,40 @@ export function App() {
                       saveBeansToStorage(updated);
                       return updated;
                     });
+                    setActiveBean((prev) => (prev && prev.id === newBean.id ? newBean : prev));
+                    setLastShotBean((prev) => (prev && prev.id === newBean.id ? newBean : prev));
                     if (decaid.isLiveConnected()) {
-                      saveBeanToDecaid(decaid.getBaseUrl(), newBean).catch(() => {});
+                      saveBeanToDecaid(decaid.getBaseUrl(), newBean)
+                        .then((res) => {
+                          if (!res) return;
+                          const synced: PantaBean = {
+                            ...newBean,
+                            id: res.beanId || newBean.id,
+                            batchId: res.batchId ?? newBean.batchId,
+                          };
+                          setBeans((prev) => {
+                            const updated = prev.map((b) =>
+                              b.id === newBean.id || b.id === synced.id ? synced : b
+                            );
+                            saveBeansToStorage(updated);
+                            return updated;
+                          });
+                          setActiveBean((prev) => {
+                            if (prev && (prev.id === newBean.id || prev.id === synced.id)) {
+                              if (synced.id !== prev.id) {
+                                try {
+                                  localStorage.setItem("pantarhei_active_bean_id", synced.id);
+                                } catch {}
+                              }
+                              return synced;
+                            }
+                            return prev;
+                          });
+                          setLastShotBean((prev) =>
+                            prev && (prev.id === newBean.id || prev.id === synced.id) ? synced : prev
+                          );
+                        })
+                        .catch(() => {});
                     }
                   }}
                 />
@@ -1533,6 +1637,7 @@ export function App() {
                       targetYield: targetYield,
                       coffeeName: activeBean?.name,
                       coffeeRoaster: activeBean?.roaster,
+                      beanBatchId: activeBean?.batchId,
                       beanId: activeBean?.id,
                       coffeeDetails: extractCoffeeDetails(activeBean),
                       grinderModel: activeEquipment?.grinder,
@@ -1629,6 +1734,9 @@ export function App() {
                         targetYield: selectedShot.targetYield,
                         coffeeName: selectedShot.beanName,
                         coffeeRoaster: selectedShot.roaster,
+                        beanBatchId: matchingBean?.batchId,
+                        beanId: matchingBean?.id,
+                        coffeeDetails: extractCoffeeDetails(matchingBean),
                         grinderModel: selectedShot.equipment?.grinder,
                         grinderSetting: selectedShot.grindSetting,
                         steamConfig,

@@ -3,7 +3,7 @@
  */
 
 import type { PantaBean } from "../src/types/bean.ts";
-import { cloneBeanAsNewEntry, calculateRestDays, getVarietalsList, formatVarietals } from "../src/types/bean.ts";
+import { cloneBeanAsNewEntry, calculateRestDays, getVarietalsList, formatVarietals, deductBeanDose } from "../src/types/bean.ts";
 import { BeanSearchIndex } from "../src/services/beanSearch.ts";
 
 function assert(condition: boolean, message: string) {
@@ -267,5 +267,23 @@ const frozenDeepBean: PantaBean = {
 const restFrozenDeep = calculateRestDays(frozenDeepBean, new Date("2026-11-16T12:00:00Z"));
 assert(restFrozenDeep.freezerSlowdownFactor === 50, "Deep freezer -40°C gives 50x slowdown factor");
 assert(restFrozenDeep.actualAgingDays === 8.3, "Calculates exact physiological actual aging (8.3d) at -40°C");
+
+// 8. Test deductBeanDose & batchId clearing on clone
+const trackedBean: PantaBean = {
+  ...sampleBeans[0],
+  batchId: "batch-uuid-1",
+  totalGrams: 250,
+  remainingGrams: 250,
+};
+const afterShot1 = deductBeanDose(trackedBean, 18.5, "2026-12-11T10:00:00Z");
+assert(afterShot1.remainingGrams === 231.5, "deductBeanDose subtracts fractional dose cleanly");
+assert(afterShot1.batchId === "batch-uuid-1", "deductBeanDose preserves batchId");
+assert(afterShot1.updatedAt === "2026-12-11T10:00:00Z", "deductBeanDose updates updatedAt timestamp");
+
+const afterEmptyShot = deductBeanDose({ ...trackedBean, remainingGrams: 10 }, 18.0);
+assert(afterEmptyShot.remainingGrams === 0, "deductBeanDose clamps remainingGrams at 0");
+
+const clonedFromTracked = cloneBeanAsNewEntry(trackedBean);
+assert(clonedFromTracked.batchId === undefined, "Cloned bean clears batchId for new bag");
 
 console.log("\n🎉 ALL TESTS PASSED SUCCESSFULLY!");

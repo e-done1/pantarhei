@@ -12,8 +12,11 @@ import {
   parseDecaidShot,
   convertDecaidMeasurementsToTelemetry,
   syncFromDecaidGateway,
+  saveBeanToDecaid,
+  reconcilePostShotBeanWeight,
   type ProfileWithFolder,
 } from "../src/services/legacyMigration.ts";
+import type { PantaBean } from "../src/types/bean.ts";
 import type { ProfileItem } from "../src/types/profile.ts";
 import type { ShotRecord } from "../src/types/shot.ts";
 
@@ -618,6 +621,7 @@ test("Migration: syncFromDecaidGateway indexes beans, equipment, and transitions
     assert.equal(result.beans.length, 2);
     const b1 = result.beans.find((b) => b.id === "bean-123");
     assert.ok(b1);
+    assert.equal(b1.batchId, "batch-1");
     assert.equal(b1.name, "Benti Nenka, Hambela Wamena");
     assert.equal(b1.roaster, "Peony");
     assert.equal(b1.countryOfOrigin, "Ethiopia");
@@ -654,6 +658,148 @@ test("Migration: syncFromDecaidGateway indexes beans, equipment, and transitions
     assert.equal(result.activeEquipment.basket, "HE Basket");
     assert.deepEqual(result.activeEquipment.tampers, ["Bravo Tamper"]);
     assert.deepEqual(result.activeEquipment.distributors, ["6.5 mm spacers on leveler"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Migration: saveBeanToDecaid persists weightRemaining on existing and newly created batches", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; method: string; body?: any }> = [];
+
+  try {
+    // 1. Existing batchId -> PUT /api/v1/beans/{id} + PUT /api/v1/bean-batches/{batchId}
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
+      const method = init?.method || "GET";
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      calls.push({ url: urlStr, method, body });
+      return { ok: true, json: async () => ({ id: "batch-existing" }) } as any;
+    }) as any;
+
+    const existingBean: PantaBean = {
+      id: "11111111-1111-4111-8111-111111111111",
+      batchId: "22222222-2222-4222-8222-222222222222",
+      name: "Worka Sakaro",
+      roaster: "Sey",
+      countryOfOrigin: "Ethiopia",
+      process: "Washed",
+      roastDate: "2026-11-01",
+      roastProfile: "Light",
+      tastingNotes: [],
+      recommendedRestDays: 14,
+      totalGrams: 250,
+      remainingGrams: 214,
+      isFrozen: false,
+      targetDose: 18,
+      targetYield: 36,
+      targetGrind: "4.0",
+      createdAt: "2026-11-01T00:00:00Z",
+      updatedAt: "2026-12-11T10:00:00Z",
+    };
+
+    const res1 = await saveBeanToDecaid("http://mock:8080", existingBean);
+    assert.deepEqual(res1, {
+      beanId: "11111111-1111-4111-8111-111111111111",
+      batchId: "22222222-2222-4222-8222-222222222222",
+    });
+    const batchPut = calls.find((c) => c.url.includes("/api/v1/bean-batches/22222222") && c.method === "PUT");
+    assert.ok(batchPut);
+    assert.equal(batchPut.body.weight, 250);
+    assert.equal(batchPut.body.weightRemaining, 214);
+
+    // 2. Missing batch -> creates bean/batch and follows up with PUT weightRemaining
+    calls.length = 0;
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
+      const method = init?.method || "GET";
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      calls.push({ url: urlStr, method, body });
+
+      if (urlStr.endsWith("/api/v1/beans") && method === "POST") {
+        return { ok: true, json: async () => ({ id: "bean-created-1" }) } as any;
+      }
+      if (urlStr.endsWith("/api/v1/beans/bean-created-1/batches") && method === "GET") {
+        return { ok: true, json: async () => [] } as any;
+      }
+      if (urlStr.endsWith("/api/v1/beans/bean-created-1/batches") && method === "POST") {
+        return { ok: true, json: async () => ({ id: "batch-created-1" }) } as any;
+      }
+      if (urlStr.endsWith("/api/v1/bean-batches/batch-created-1") && method === "PUT") {
+        return { ok: true, json: async () => ({ id: "batch-created-1", weightRemaining: 232 }) } as any;
+      }
+      return { ok: false, status: 404 } as any;
+    }) as any;
+
+    const newBean: PantaBean = {
+      ...existingBean,
+      id: "bean-local-slug",
+      batchId: undefined,
+      remainingGrams: 232,
+    };
+    const res2 = await saveBeanToDecaid("http://mock:8080", newBean);
+    assert.deepEqual(res2, { beanId: "bean-created-1", batchId: "batch-created-1" });
+    const postBatch = calls.find((c) => c.url.endsWith("/api/v1/beans/bean-created-1/batches") && c.method === "POST");
+    assert.ok(postBatch);
+    assert.equal(postBatch.body.weightRemaining, undefined, "POST batch omits weightRemaining per OpenAPI schema");
+    const followUpPut = calls.find((c) => c.url.endsWith("/api/v1/bean-batches/batch-created-1") && c.method === "PUT");
+    assert.ok(followUpPut);
+    assert.equal(followUpPut.body.weightRemaining, 232);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Migration: reconcilePostShotBeanWeight updates Decaid when unchanged and avoids double-deduction", async () => {
+  const originalFetch = globalThis.fetch;
+  const bean: PantaBean = {
+    id: "11111111-1111-4111-8111-111111111111",
+    batchId: "batch-1",
+    name: "Benti Nenka",
+    roaster: "Peony",
+    countryOfOrigin: "Ethiopia",
+    process: "Natural",
+    roastDate: "2026-11-01",
+    tastingNotes: [],
+    recommendedRestDays: 14,
+    totalGrams: 250,
+    remainingGrams: 250,
+    isFrozen: false,
+    targetDose: 18,
+    targetYield: 36,
+    targetGrind: "4.0",
+    createdAt: "2026-11-01T00:00:00Z",
+    updatedAt: "2026-12-11T10:00:00Z",
+  };
+
+  try {
+    // 1. Remote batch still at 250g -> sends PUT weightRemaining: 232
+    let putBody: any = null;
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      if ((init?.method || "GET") === "GET") {
+        return { ok: true, json: async () => ({ id: "batch-1", weight: 250, weightRemaining: 250 }) } as any;
+      }
+      putBody = JSON.parse(String(init?.body));
+      return { ok: true, json: async () => ({ id: "batch-1", weight: 250, weightRemaining: 232 }) } as any;
+    }) as any;
+
+    const r1 = await reconcilePostShotBeanWeight("http://mock:8080", bean, 250, 18);
+    assert.equal(r1.remainingGrams, 232);
+    assert.equal(r1.updatedRemotely, true);
+    assert.equal(putBody?.weightRemaining, 232);
+
+    // 2. Remote batch already decremented to 231.5g by Decaid/DYE2 -> adopts 231.5 without PUT
+    let putCalled = false;
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      if ((init?.method || "GET") === "PUT") {
+        putCalled = true;
+      }
+      return { ok: true, json: async () => ({ id: "batch-1", weight: 250, weightRemaining: 231.5 }) } as any;
+    }) as any;
+
+    const r2 = await reconcilePostShotBeanWeight("http://mock:8080", bean, 250, 18);
+    assert.equal(r2.remainingGrams, 231.5);
+    assert.equal(putCalled, false, "Does not overwrite or double-deduct when Decaid already decremented");
   } finally {
     globalThis.fetch = originalFetch;
   }

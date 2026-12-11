@@ -118,7 +118,7 @@ export function normalizeProfileKey(p: Partial<ProfileItem>): string {
 export function normalizeBeanKey(b: Partial<PantaBean>): string {
   const name = (b.name || "").toLowerCase().trim();
   const roaster = (b.roaster || "").toLowerCase().trim();
-  const roastDate = (b.roastDate || "").trim();
+  const roastDate = (b.roastDate || "").trim().split("T")[0];
   return `${name}::${roaster}::${roastDate}`;
 }
 
@@ -179,34 +179,57 @@ export function mergeBeans(
     return [...incoming];
   }
 
-  const existingMap = new Map<string, PantaBean>();
-  for (const b of current) {
-    existingMap.set(normalizeBeanKey(b), b);
-  }
-
   const merged = [...current];
 
-  for (const item of incoming) {
+  const findExistingIndex = (item: PantaBean): number => {
+    if (item.id) {
+      const byId = merged.findIndex((b) => b.id === item.id);
+      if (byId !== -1) return byId;
+    }
+    if (item.batchId) {
+      const byBatch = merged.findIndex((b) => b.batchId && b.batchId === item.batchId);
+      if (byBatch !== -1) return byBatch;
+    }
     const key = normalizeBeanKey(item);
-    if (!existingMap.has(key)) {
+    return merged.findIndex((b) => normalizeBeanKey(b) === key);
+  };
+
+  for (const item of incoming) {
+    const idx = findExistingIndex(item);
+    if (idx === -1) {
       merged.push(item);
-      existingMap.set(key, item);
     } else {
-      // Update details like remaining grams or tasting notes if incoming has more data
-      const idx = merged.findIndex((b) => normalizeBeanKey(b) === key);
-      if (idx !== -1) {
-        merged[idx] = {
-          ...merged[idx],
-          totalGrams: item.totalGrams ?? merged[idx].totalGrams,
-          remainingGrams: item.remainingGrams ?? merged[idx].remainingGrams,
-          isFrozen: item.isFrozen ?? merged[idx].isFrozen,
-          frozenDate: item.frozenDate ?? merged[idx].frozenDate,
-          freezerId: item.freezerId ?? merged[idx].freezerId,
-          freezerName: item.freezerName ?? merged[idx].freezerName,
-          freezerTempC: item.freezerTempC ?? merged[idx].freezerTempC,
-          tastingNotes: Array.from(new Set([...(merged[idx].tastingNotes || []), ...(item.tastingNotes || [])])),
-        };
-      }
+      const existing = merged[idx];
+      const existingTs = Date.parse(existing.updatedAt || "") || 0;
+      const incomingTs = Date.parse(item.updatedAt || "") || 0;
+      const isSyntheticBatchlessDefault =
+        !item.batchId &&
+        item.totalGrams === 250 &&
+        item.remainingGrams === 250 &&
+        existing.remainingGrams < existing.totalGrams;
+      const keepExistingWeights = existingTs > incomingTs || isSyntheticBatchlessDefault;
+      const latestUpdatedAt =
+        existingTs > incomingTs
+          ? existing.updatedAt
+          : item.updatedAt || existing.updatedAt;
+
+      merged[idx] = {
+        ...existing,
+        batchId: item.batchId ?? existing.batchId,
+        totalGrams: keepExistingWeights
+          ? existing.totalGrams
+          : item.totalGrams ?? existing.totalGrams,
+        remainingGrams: keepExistingWeights
+          ? existing.remainingGrams
+          : item.remainingGrams ?? existing.remainingGrams,
+        isFrozen: item.isFrozen ?? existing.isFrozen,
+        frozenDate: item.frozenDate ?? existing.frozenDate,
+        freezerId: item.freezerId ?? existing.freezerId,
+        freezerName: item.freezerName ?? existing.freezerName,
+        freezerTempC: item.freezerTempC ?? existing.freezerTempC,
+        tastingNotes: Array.from(new Set([...(existing.tastingNotes || []), ...(item.tastingNotes || [])])),
+        updatedAt: latestUpdatedAt,
+      };
     }
   }
 

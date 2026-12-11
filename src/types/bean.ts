@@ -28,6 +28,7 @@ export interface PantaBean {
   recommendedRestDays: number;        // Suggested degassing rest window (e.g. 14-21 days)
 
   // Dynamic Batch & Inventory Tracking
+  batchId?: string;                   // Linked Decaid BeanBatch UUID
   totalGrams: number;                 // Starting bag weight (e.g. 250g)
   remainingGrams: number;             // Decremented automatically per shot dose
   isFrozen: boolean;                  // Freezer storage flag
@@ -114,6 +115,7 @@ export function generateUUID(): string {
  */
 export function createNewBeanEntry(params: {
   id?: string;
+  batchId?: string;
   name: string;
   roaster: string;
   countryOfOrigin?: string;
@@ -149,6 +151,7 @@ export function createNewBeanEntry(params: {
 
   return {
     id: params.id || generateUUID(),
+    batchId: params.batchId,
     name: params.name.trim() || "Untitled Lot",
     roaster: params.roaster.trim() || "Unknown Roaster",
     countryOfOrigin: params.countryOfOrigin?.trim() || "Single Origin",
@@ -229,6 +232,27 @@ export function cloneBeanAsNewEntry(source: PantaBean, overrides?: Partial<Panta
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
     ...overrides,
+    batchId: overrides?.batchId,
+  };
+}
+
+/**
+ * Deducts a shot's dose from a bean's remainingGrams (clamped >= 0, 0.1g precision).
+ */
+export function deductBeanDose(
+  bean: PantaBean,
+  doseGrams: number,
+  nowIso = new Date().toISOString()
+): PantaBean {
+  const currentRemaining =
+    typeof bean.remainingGrams === "number" && Number.isFinite(bean.remainingGrams)
+      ? bean.remainingGrams
+      : bean.totalGrams || 250;
+  const safeDose = Number.isFinite(doseGrams) && doseGrams > 0 ? doseGrams : 0;
+  return {
+    ...bean,
+    remainingGrams: Math.max(0, Math.round((currentRemaining - safeDose) * 10) / 10),
+    updatedAt: nowIso,
   };
 }
 
