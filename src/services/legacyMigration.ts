@@ -11,7 +11,7 @@
  * profile tiles in the Profile Drawer (PL presentation).
  */
 
-import type { ProfileItem, ProfileStep } from "../types/profile.ts";
+import type { ProfileItem, ProfileStep, RecentProfileEntry } from "../types/profile.ts";
 import type { ShotRecord } from "../types/shot.ts";
 import type { ActiveEquipmentSelection } from "../types/equipment.ts";
 import type { PantaBean, BeanBatchSummary } from "../types/bean.ts";
@@ -71,6 +71,8 @@ export interface DecaidGatewaySyncResult {
   equipment: DecaidDiscoveredEquipment;
   activeEquipment?: Partial<ActiveEquipmentSelection>;
   latestShot?: ShotRecord;
+  latestShotProfileSteps?: ProfileStep[];
+  recentProfiles?: RecentProfileEntry[];
   activeBean?: PantaBean;
   activeProfileTitle?: string;
   activeDose?: number;
@@ -974,15 +976,27 @@ export function deduplicateShots(
  */
 export function convertDecaidMeasurementsToTelemetry(
   measurements: any[],
-  baseTimestamp: number = Date.now()
+  baseTimestamp: number = Date.now(),
+  profileSteps?: Array<{ name?: string; pump?: string }>
 ): TelemetryPoint[] {
   if (!Array.isArray(measurements) || measurements.length === 0) return [];
 
-  const firstT = measurements[0]?.machine?.timestamp
-    ? new Date(measurements[0].machine.timestamp).getTime()
+  const getSubstate = (m: any): string =>
+    String(m?.machine?.state?.substate ?? m?.machine?.substate ?? "")
+      .trim()
+      .toLowerCase();
+  const isPreheatSubstate = (substate: string): boolean =>
+    substate === "preparingforshot" || substate === "heating" || substate === "preheating";
+
+  const firstActiveIdx = measurements.findIndex((m) => !isPreheatSubstate(getSubstate(m)));
+  const activeMeasurements =
+    firstActiveIdx > 0 ? measurements.slice(firstActiveIdx) : measurements;
+
+  const firstT = activeMeasurements[0]?.machine?.timestamp
+    ? new Date(activeMeasurements[0].machine.timestamp).getTime()
     : baseTimestamp;
 
-  return measurements.map((m: any, i: number) => {
+  return activeMeasurements.map((m: any, i: number) => {
     const rawT = m.machine?.timestamp
       ? new Date(m.machine.timestamp).getTime()
       : firstT + i * 250;
@@ -998,6 +1012,37 @@ export function convertDecaidMeasurementsToTelemetry(
     const steamTemperature = Math.round((m.machine?.steamTemperature ?? 0) * 10) / 10;
     const puckResistance = flow > 0.1 ? Math.round((pressure / (flow * flow)) * 100) / 100 : 0;
 
+    const rawFrame =
+      typeof m?.machine?.profileFrame === "number" && Number.isFinite(m.machine.profileFrame)
+        ? Math.max(0, Math.round(m.machine.profileFrame))
+        : typeof m?.machine?.frameNumber === "number" && Number.isFinite(m.machine.frameNumber)
+        ? Math.max(0, Math.round(m.machine.frameNumber))
+        : undefined;
+
+    const profileStepName =
+      rawFrame !== undefined &&
+      Array.isArray(profileSteps) &&
+      typeof profileSteps[rawFrame]?.name === "string" &&
+      profileSteps[rawFrame].name!.trim()
+        ? profileSteps[rawFrame].name!.trim()
+        : undefined;
+    const stepName =
+      profileStepName ?? (rawFrame !== undefined ? `Step ${rawFrame + 1}` : undefined);
+
+    const substate = getSubstate(m);
+    let phase: TelemetryPoint["phase"];
+    if (substate.includes("preinfusion")) {
+      phase = "preinfusion";
+    } else if (stepName && /soak|bloom|pause/i.test(stepName)) {
+      phase = "soak";
+    } else if (stepName && /pre.?infus|fill/i.test(stepName)) {
+      phase = "preinfusion";
+    } else if (rawFrame !== undefined) {
+      phase = rawFrame === 0 && timeSeconds < 5 ? "preinfusion" : "extraction";
+    } else {
+      phase = timeSeconds < 5 ? "preinfusion" : "extraction";
+    }
+
     return {
       timestamp: baseTimestamp + Math.round(timeSeconds * 1000),
       timeSeconds,
@@ -1011,7 +1056,9 @@ export function convertDecaidMeasurementsToTelemetry(
       targetGroupTemp,
       steamTemperature,
       puckResistance,
-      phase: timeSeconds < 5 ? "preinfusion" : "extraction",
+      phase,
+      ...(rawFrame !== undefined ? { profileFrame: rawFrame } : {}),
+      ...(stepName ? { stepName } : {}),
       channelDetected: false,
     };
   });
@@ -1321,6 +1368,62 @@ export async function syncFromDecaidGateway(
           discoveredBeansMap.set(beanKey, newBean);
         }
       }
+
+      // Collect genuinely recent distinct profile titles from shot history (paginating up to 6 distinct)
+      const recentProfMap = new Map<string, RecentProfileEntry>();
+      const recordRecent = (title?: string, ts?: number) => {
+        const trimmed = (title || "").trim();
+        if (!trimmed) return;
+        const key = trimmed.toLowerCase();
+        const safeTs = typeof ts === "number" && Number.isFinite(ts) ? ts : 0;
+        const prev = recentProfMap.get(key);
+        if (!prev || safeTs > prev.timestamp) {
+          recentProfMap.set(key, { title: trimmed, timestamp: safeTs });
+        }
+      };
+      for (const s of result.shots) {
+        recordRecent(s.profileTitle, s.timestamp);
+      }
+
+      if (recentProfMap.size < 6 && items.length >= limit) {
+        const pageSize = 100;
+        let offset = items.length;
+        for (let page = 0; page < 10 && recentProfMap.size < 6; page++) {
+          try {
+            const pageRes = await fetch(
+              `${baseUrl}/api/v1/shots?limit=${pageSize}&offset=${offset}`,
+              {
+                headers: { "Content-Type": "application/json" },
+                signal: createTimeoutSignal(4000),
+              }
+            );
+            if (!pageRes.ok) break;
+            const pageData = await pageRes.json().catch(() => null);
+            const pageItems: any[] = Array.isArray(pageData)
+              ? pageData
+              : Array.isArray(pageData?.items)
+              ? pageData.items
+              : [];
+            if (pageItems.length === 0) break;
+            for (const pItem of pageItems) {
+              const title =
+                pItem?.workflow?.name || pItem?.workflow?.profile?.title;
+              const rawTs = pItem?.timestamp ? Date.parse(pItem.timestamp) : NaN;
+              recordRecent(title, Number.isFinite(rawTs) ? rawTs : 0);
+            }
+            offset += pageItems.length;
+            if (pageItems.length < pageSize) break;
+          } catch {
+            break;
+          }
+        }
+      }
+
+      if (recentProfMap.size > 0) {
+        result.recentProfiles = Array.from(recentProfMap.values()).sort(
+          (a, b) => b.timestamp - a.timestamp
+        );
+      }
     }
   } catch (err) {
     console.warn("[PantaRhei] Decaid Gateway shots endpoint unreachable:", err);
@@ -1336,8 +1439,18 @@ export async function syncFromDecaidGateway(
       });
       if (detailRes.ok) {
         const detail = await detailRes.json();
+        const detailSteps: ProfileStep[] | undefined = Array.isArray(detail?.workflow?.profile?.steps)
+          ? detail.workflow.profile.steps
+          : undefined;
+        if (detailSteps && detailSteps.length > 0) {
+          result.latestShotProfileSteps = detailSteps;
+        }
         if (detail.measurements && Array.isArray(detail.measurements)) {
-          const telemetry = convertDecaidMeasurementsToTelemetry(detail.measurements, latestShot.timestamp);
+          const telemetry = convertDecaidMeasurementsToTelemetry(
+            detail.measurements,
+            latestShot.timestamp,
+            detailSteps
+          );
           if (telemetry.length > 0) {
             latestShot.telemetry = telemetry;
             const finalPt = telemetry[telemetry.length - 1];

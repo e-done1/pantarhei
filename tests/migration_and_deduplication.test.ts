@@ -1037,3 +1037,160 @@ test("Migration: singleDosePortions syncs via BeanBatch.extras on hydrate, save,
     globalThis.fetch = originalFetch;
   }
 });
+
+test("Migration: convertDecaidMeasurementsToTelemetry trims preheat and maps 6-step DE1 profileFrame names", () => {
+  const steps = [
+    { name: "Fill Protection", pump: "flow" },
+    { name: "Fill Fast Ramp Up", pump: "flow" },
+    { name: "Fill Regulation", pump: "flow" },
+    { name: "Pause", pump: "flow" },
+    { name: "Pressure Fill", pump: "pressure" },
+    { name: "Flow", pump: "flow" },
+  ];
+
+  const measurements = [
+    // Leading DE1 preparingForShot frame (often reports profileFrame: 5 before pouring starts)
+    {
+      machine: {
+        timestamp: "2026-12-11T18:14:22.100Z",
+        state: { state: "espresso", substate: "preparingForShot" },
+        flow: 0.35,
+        pressure: 0.01,
+        profileFrame: 5,
+      },
+      scale: { weight: 0, weightFlow: 0 },
+    },
+    {
+      machine: {
+        timestamp: "2026-12-11T18:14:32.100Z",
+        state: { state: "espresso", substate: "pouring" },
+        flow: 4.1,
+        pressure: 0.2,
+        profileFrame: 0,
+      },
+      scale: { weight: 0, weightFlow: 0 },
+    },
+    {
+      machine: {
+        timestamp: "2026-12-11T18:14:34.100Z",
+        state: { state: "espresso", substate: "pouring" },
+        flow: 5.2,
+        pressure: 0.9,
+        profileFrame: 3,
+      },
+      scale: { weight: 0.3, weightFlow: 0.2 },
+    },
+    {
+      machine: {
+        timestamp: "2026-12-11T18:14:35.100Z",
+        state: { state: "espresso", substate: "pouring" },
+        flow: 4.4,
+        pressure: 2.5,
+        profileFrame: 4,
+      },
+      scale: { weight: 0.9, weightFlow: 0.6 },
+    },
+    {
+      machine: {
+        timestamp: "2026-12-11T18:14:36.100Z",
+        state: { state: "espresso", substate: "pouring" },
+        flow: 1.8,
+        pressure: 3.1,
+        profileFrame: 5,
+      },
+      scale: { weight: 2.4, weightFlow: 1.5 },
+    },
+  ];
+
+  const telemetry = convertDecaidMeasurementsToTelemetry(measurements, 1797012872100, steps);
+  assert.equal(telemetry.length, 4, "Leading preparingForShot frames are trimmed");
+  assert.equal(telemetry[0].timeSeconds, 0);
+  assert.equal(telemetry[0].profileFrame, 0);
+  assert.equal(telemetry[0].stepName, "Fill Protection");
+  assert.equal(telemetry[0].phase, "preinfusion");
+
+  assert.equal(telemetry[1].timeSeconds, 2.0);
+  assert.equal(telemetry[1].profileFrame, 3);
+  assert.equal(telemetry[1].stepName, "Pause");
+  assert.equal(telemetry[1].phase, "soak");
+
+  assert.equal(telemetry[2].timeSeconds, 3.0);
+  assert.equal(telemetry[2].profileFrame, 4);
+  assert.equal(telemetry[2].stepName, "Pressure Fill");
+  assert.equal(telemetry[2].phase, "preinfusion");
+
+  assert.equal(telemetry[3].timeSeconds, 4.0);
+  assert.equal(telemetry[3].profileFrame, 5);
+  assert.equal(telemetry[3].stepName, "Flow");
+  assert.equal(telemetry[3].phase, "extraction");
+});
+
+test("Migration: syncFromDecaidGateway paginates recentProfiles and hydrates latestShotProfileSteps", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      const urlStr = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
+      if (urlStr.endsWith("/api/v1/profiles")) return { ok: true, json: async () => [] } as any;
+      if (urlStr.endsWith("/api/v1/grinders") || urlStr.endsWith("/api/v1/beans") || urlStr.includes("/bean-batches")) {
+        return { ok: true, json: async () => [] } as any;
+      }
+      if (urlStr.includes("/api/v1/shots?limit=2&offset=0") || urlStr.endsWith("/api/v1/shots?limit=2")) {
+        return {
+          ok: true,
+          json: async () => ({
+            items: [
+              { id: "s1", timestamp: "2026-12-11T18:00:00Z", workflow: { name: "Prof A", context: {} } },
+              { id: "s2", timestamp: "2026-12-11T17:00:00Z", workflow: { name: "Prof A", context: {} } },
+            ],
+          }),
+        } as any;
+      }
+      if (urlStr.includes("/api/v1/shots?limit=100&offset=2")) {
+        return {
+          ok: true,
+          json: async () => ({
+            items: [
+              { id: "s3", timestamp: "2026-12-11T16:00:00Z", workflow: { name: "Prof B", context: {} } },
+              { id: "s4", timestamp: "2026-12-11T15:00:00Z", workflow: { name: "Prof C", context: {} } },
+              { id: "s5", timestamp: "2026-12-11T14:00:00Z", workflow: { name: "Prof D", context: {} } },
+              { id: "s6", timestamp: "2026-12-11T13:00:00Z", workflow: { name: "Prof E", context: {} } },
+              { id: "s7", timestamp: "2026-12-11T12:00:00Z", workflow: { name: "Prof F", context: {} } },
+            ],
+          }),
+        } as any;
+      }
+      if (urlStr.endsWith("/api/v1/shots/s1")) {
+        return {
+          ok: true,
+          json: async () => ({
+            id: "s1",
+            workflow: {
+              name: "Prof A",
+              profile: {
+                title: "Prof A",
+                steps: [{ name: "Fill Protection" }, { name: "Main Flow" }],
+              },
+              context: {},
+            },
+            measurements: [
+              { machine: { timestamp: "2026-12-11T18:00:00Z", state: { substate: "pouring" }, profileFrame: 0, flow: 6, pressure: 0.5 }, scale: { weight: 0, weightFlow: 0 } },
+              { machine: { timestamp: "2026-12-11T18:00:05Z", state: { substate: "pouring" }, profileFrame: 1, flow: 1.8, pressure: 4.0 }, scale: { weight: 10, weightFlow: 1.8 } },
+            ],
+          }),
+        } as any;
+      }
+      return { ok: false, status: 404 } as any;
+    }) as any;
+
+    const res = await syncFromDecaidGateway("http://mock:8080", 2);
+    assert.deepEqual(
+      res.recentProfiles?.map((r) => r.title),
+      ["Prof A", "Prof B", "Prof C", "Prof D", "Prof E", "Prof F"]
+    );
+    assert.equal(res.latestShotProfileSteps?.length, 2);
+    assert.equal(res.latestShot?.telemetry?.[0].stepName, "Fill Protection");
+    assert.equal(res.latestShot?.telemetry?.[1].stepName, "Main Flow");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

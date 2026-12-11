@@ -5,6 +5,9 @@ import {
   cloneProfile,
   createDefaultProfileSteps,
   COMMON_PROFILE_CATEGORIES,
+  compareProfileTitlesAZ,
+  deduplicateProfileLibrary,
+  resolveRecentProfiles,
   serializeToDecaidV2,
   serializeToDecaidTcl,
   generateProfileFilename,
@@ -255,6 +258,83 @@ test("History Filter Tags: Supports custom coffee and profile filter tags with r
   const updatedProfiles = [...customProfileTags, "Gentle Decline"];
   const filteredProfiles = updatedProfiles.filter((t) => t !== "Scott Rao Flow");
   assert.deepEqual(filteredProfiles, ["Gentle Decline"]);
+});
+
+test("Profile Sorting & Deduplication: natural case-insensitive A-Z sorting and title deduplication", () => {
+  const customA = createNewProfile({ id: "c-1", title: "Peony/FlowHUNB1.10" });
+  const customB = createNewProfile({ id: "c-2", title: "A-Flow" });
+  const customC = createNewProfile({ id: "c-3", title: "adaptive" });
+  const customD = createNewProfile({ id: "c-4", title: "Peony/FlowHUNB1.6" });
+  const customE = createNewProfile({ id: "c-5", title: "Peony/FlowHUNB1.8" });
+  const curatedDup = createNewProfile({ id: "cur-1", title: "  peony/flowhunb1.8 ", isCustom: false });
+  const curatedUnique = createNewProfile({ id: "cur-2", title: "Zebra Dark", isCustom: false });
+
+  const deduped = deduplicateProfileLibrary([customA, customB, customC, customD, customE], [curatedDup, curatedUnique]);
+  assert.equal(deduped.length, 6, "Curated duplicate by case-insensitive title is skipped");
+  assert.equal(
+    deduped.find((p) => p.title.toLowerCase() === "peony/flowhunb1.8")?.id,
+    "c-5",
+    "Custom/synced entry wins over curated duplicate"
+  );
+
+  const sorted = [...deduped].sort(compareProfileTitlesAZ).map((p) => p.title);
+  assert.deepEqual(sorted, [
+    "A-Flow",
+    "adaptive",
+    "Peony/FlowHUNB1.6",
+    "Peony/FlowHUNB1.8",
+    "Peony/FlowHUNB1.10",
+    "Zebra Dark",
+  ]);
+});
+
+test("Recent Profiles Resolution: returns only genuinely used profiles ordered by recency up to 6 and respects visibility", () => {
+  const profiles = Array.from({ length: 10 }, (_, idx) =>
+    createNewProfile({ id: `prof-${idx + 1}`, title: `Profile ${idx + 1}` })
+  );
+
+  // Only 3 profiles used across shots + recentUsage -> must NOT backfill to 6 with dummies
+  const threeUsed = resolveRecentProfiles({
+    allProfiles: profiles,
+    shots: [
+      { profileTitle: "Profile 8", timestamp: 2000 },
+      { profileTitle: "Profile 3", timestamp: 1000 },
+    ],
+    recentUsage: [{ title: "Profile 5", timestamp: 3000 }],
+    maxCount: 6,
+  });
+  assert.deepEqual(
+    threeUsed.map((p) => p.title),
+    ["Profile 5", "Profile 8", "Profile 3"],
+    "Never backfills unused/dummy profiles when fewer than 6 have been used"
+  );
+
+  // 8 used profiles -> caps at top 6 by timestamp
+  const eightShots = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({
+    profileTitle: `Profile ${n}`,
+    timestamp: n * 1000,
+  }));
+  const topSix = resolveRecentProfiles({
+    allProfiles: profiles,
+    shots: eightShots,
+    maxCount: 6,
+    hiddenProfileIds: new Set(["Profile 7", "prof-7"]),
+    includeHidden: false,
+  });
+  assert.deepEqual(
+    topSix.map((p) => p.title),
+    ["Profile 8", "Profile 6", "Profile 5", "Profile 4", "Profile 3", "Profile 2"],
+    "Caps at 6 and excludes hidden profile unless includeHidden is true"
+  );
+
+  const topSixWithHidden = resolveRecentProfiles({
+    allProfiles: profiles,
+    shots: eightShots,
+    maxCount: 6,
+    hiddenProfileIds: new Set(["prof-7"]),
+    includeHidden: true,
+  });
+  assert.equal(topSixWithHidden[1].title, "Profile 7");
 });
 
 

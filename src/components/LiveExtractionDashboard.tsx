@@ -396,7 +396,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
               </span>
             )}
             <span className="px-2.5 py-0.5 rounded-full bg-decent-dark border border-decent-border text-amber-300 uppercase tracking-widest text-[10px] font-bold">
-              {safePhase} ({safeTime.toFixed(1)}s)
+              {currentPoint?.stepName || safePhase} ({safeTime.toFixed(1)}s)
             </span>
           </div>
         </div>

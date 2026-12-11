@@ -17,7 +17,19 @@ import { uploadShotToVisualizer, loadVisualizerSettings } from "./services/visua
 import { extractCoffeeDetails } from "./services/dyeBridge.ts";
 import { buildBackupEnvelope, saveAutoBackup } from "./services/backupManager.ts";
 import curatedProfilesData from "./assets/profiles/curated_profiles.json";
-import { loadCustomProfilesFromStorage } from "./types/profile.ts";
+import {
+  loadCustomProfilesFromStorage,
+  saveCustomProfilesToStorage,
+  loadRecentProfileUsage,
+  saveRecentProfileUsage,
+  mergeRecentProfileUsage,
+  recordRecentProfileUsage,
+  deduplicateProfileLibrary,
+  compareProfileTitlesAZ,
+  type ProfileItem,
+  type ProfileStep,
+  type RecentProfileEntry,
+} from "./types/profile.ts";
 import { syncFromDecaidGateway, saveBeanToDecaid, reconcilePostShotBeanWeight, addNewBagBatchToDecaid, fetchDecaidBeanConsumption, parseDecaidProfile } from "./services/legacyMigration.ts";
 import {
   loadSimplicityMode,
@@ -50,7 +62,6 @@ import { EquipmentSelectionModal } from "./components/EquipmentSelectionModal.ts
 import type { ScreensaverConfig } from "./types/screensaver.ts";
 import { loadScreensaverConfigFromStorage } from "./types/screensaver.ts";
 import type { ShotRecord } from "./types/shot.ts";
-import type { ProfileItem } from "./types/profile.ts";
 import type { EquipmentInventory, ActiveEquipmentSelection } from "./types/equipment.ts";
 import type { MachineMaintenanceConfig } from "./types/maintenance.ts";
 import {
@@ -70,7 +81,7 @@ import {
   saveShotHistoryToStorage,
   createShotRecord,
 } from "./types/shot.ts";
-import { mergeShots, mergeBeans, normalizeBeanKey } from "./types/backup.ts";
+import { mergeShots, mergeBeans, mergeProfiles, normalizeBeanKey } from "./types/backup.ts";
 
 
 
@@ -352,6 +363,12 @@ export function App() {
     return "Default Espresso";
   });
   const [activeProfile, setActiveProfile] = useState<ProfileItem | null>(null);
+  const [recentProfileUsage, setRecentProfileUsage] = useState<RecentProfileEntry[]>(() =>
+    loadRecentProfileUsage()
+  );
+  const [lastShotProfileSteps, setLastShotProfileSteps] = useState<ProfileStep[] | undefined>(
+    undefined
+  );
 
   // Home Cafe Header & Theming
   const [headerConfig, setHeaderConfig] = useState<CafeHeaderConfig>({
@@ -451,17 +468,14 @@ export function App() {
         });
       }
     }
-    const seen = new Set<string>();
-    const combined: ProfileItem[] = [];
-    for (const p of [...custom, ...curated]) {
-      const key = p.title.trim().toLowerCase();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      combined.push(p);
-    }
-    combined.sort((a, b) => a.title.localeCompare(b.title));
+    const combined = deduplicateProfileLibrary(custom, curated);
+    combined.sort(compareProfileTitlesAZ);
     return combined;
-  }, [activeProfileTitle, mainPaneView]);
+  }, [activeProfileTitle, mainPaneView, recentProfileUsage]);
+
+  useEffect(() => {
+    decaid.setActiveProfileSteps(activeProfile?.steps);
+  }, [activeProfile]);
 
   const handleActivatePreset = useCallback(
     (preset: SimplicityPreset) => {
@@ -495,6 +509,7 @@ export function App() {
       if (matchedProfile) {
         setActiveProfileTitle(matchedProfile.title);
         setActiveProfile(matchedProfile);
+        setRecentProfileUsage(recordRecentProfileUsage(matchedProfile.title));
         decaid.selectProfile(matchedProfile, {
           dose: preset.dose,
           targetYield: preset.output,
@@ -760,8 +775,13 @@ export function App() {
         if (decaid.getScaleStatus() === "connected") {
           hadLiveScaleRef.current = true;
         }
-        telemetryHistoryRef.current.push(point);
-        setTelemetryHistory([...telemetryHistoryRef.current]);
+        const isPreheat =
+          (mach.activity?.kind === "espresso" && mach.activity.phase === "heating") ||
+          point.phase === "idle";
+        if (!isPreheat) {
+          telemetryHistoryRef.current.push(point);
+          setTelemetryHistory([...telemetryHistoryRef.current]);
+        }
       }
     });
 
@@ -903,6 +923,13 @@ export function App() {
         setCompletedShotHistory(points);
         setLastShotBean(snapCtx.activeBean);
         setLastShotProfileTitle(snapCtx.activeProfileTitle);
+        const shotMatchedProf = allAvailableProfiles.find(
+          (p) => p.title.trim().toLowerCase() === (snapCtx.activeProfileTitle || "").trim().toLowerCase()
+        );
+        setLastShotProfileSteps(shotMatchedProf?.steps || activeProfile?.steps);
+        if (snapCtx.activeProfileTitle) {
+          setRecentProfileUsage(recordRecentProfileUsage(snapCtx.activeProfileTitle));
+        }
         setLastShotSummary({
           extractionTime: finalPt.timeSeconds,
           yieldGrams: safeFinalYield,
@@ -1182,17 +1209,40 @@ export function App() {
     equipment?: Partial<EquipmentInventory>;
     activeEquipment?: Partial<ActiveEquipmentSelection>;
     latestShot?: ShotRecord;
+    latestShotProfileSteps?: ProfileStep[];
+    recentProfiles?: RecentProfileEntry[];
     activeBean?: PantaBean;
     activeProfileTitle?: string;
     activeDose?: number;
     activeTargetYield?: number;
   }) => {
+    if (data.profiles && data.profiles.length > 0) {
+      const mergedProfs = mergeProfiles(
+        loadCustomProfilesFromStorage(),
+        data.profiles,
+        "merge_deduplicate"
+      );
+      saveCustomProfilesToStorage(mergedProfs);
+    }
+
     let mergedShotsList: ShotRecord[] = shots;
     if (data.shots && data.shots.length > 0) {
       setShots((prev) => {
         mergedShotsList = mergeShots(prev, data.shots, "merge_deduplicate");
         saveShotHistoryToStorage(mergedShotsList);
         return mergedShotsList;
+      });
+    }
+
+    const shotRecentEntries: RecentProfileEntry[] = (data.shots || [])
+      .filter((s) => Boolean(s?.profileTitle))
+      .map((s) => ({ title: s.profileTitle, timestamp: s.timestamp || 0 }));
+    const incomingRecent = [...(data.recentProfiles || []), ...shotRecentEntries];
+    if (incomingRecent.length > 0) {
+      setRecentProfileUsage((prev) => {
+        const mergedRecent = mergeRecentProfileUsage(prev, incomingRecent);
+        saveRecentProfileUsage(mergedRecent);
+        return mergedRecent;
       });
     }
 
@@ -1283,12 +1333,24 @@ export function App() {
 
       // 4. Active profile & last shot profile
       const profTitle = data.activeProfileTitle || latest.profileTitle;
+      const syncedPool = [...(data.profiles || []), ...loadCustomProfilesFromStorage()];
+      const matchedProf = profTitle
+        ? syncedPool.find((p) => p.title.trim().toLowerCase() === profTitle.trim().toLowerCase())
+        : undefined;
       if (profTitle) {
         setActiveProfileTitle(profTitle);
         setLastShotProfileTitle(profTitle);
+        if (matchedProf) {
+          setActiveProfile(matchedProf);
+        }
         try {
           localStorage.setItem("pantarhei_active_profile_title", profTitle);
         } catch {}
+      }
+      if (data.latestShotProfileSteps && data.latestShotProfileSteps.length > 0) {
+        setLastShotProfileSteps(data.latestShotProfileSteps);
+      } else if (matchedProf?.steps && matchedProf.steps.length > 0) {
+        setLastShotProfileSteps(matchedProf.steps);
       }
 
       // 5. Active dose & target yield for Cockpit
@@ -1471,6 +1533,8 @@ export function App() {
             equipment: data.equipment,
             activeEquipment: data.activeEquipment,
             latestShot: data.latestShot || realShots[0],
+            latestShotProfileSteps: data.latestShotProfileSteps,
+            recentProfiles: data.recentProfiles,
             activeBean: data.activeBean,
             activeProfileTitle: data.activeProfileTitle,
             activeDose: data.activeDose,
@@ -1662,6 +1726,15 @@ export function App() {
                     lastShotSummary={lastShotSummary}
                     lastShotBean={lastShotBean}
                     lastShotProfileTitle={lastShotProfileTitle}
+                    lastShotProfileSteps={
+                      lastShotProfileSteps && lastShotProfileSteps.length > 0
+                        ? lastShotProfileSteps
+                        : allAvailableProfiles.find(
+                            (p) =>
+                              p.title.trim().toLowerCase() ===
+                              (lastShotProfileTitle || "").trim().toLowerCase()
+                          )?.steps
+                    }
                     lastShotHistory={completedShotHistory}
                     onOpenSummaryModal={() => setShowSummaryModal(true)}
                   />
@@ -1786,9 +1859,13 @@ export function App() {
                   embedded={true}
                   onClose={() => setMainPaneView("graph")}
                   activeProfileTitle={activeProfileTitle}
+                  shots={shots}
+                  recentProfileUsage={recentProfileUsage}
+                  onRecentProfileUsageChange={setRecentProfileUsage}
                   onSelectProfile={(p) => {
                     setActiveProfileTitle(p.title);
                     setActiveProfile(p);
+                    setRecentProfileUsage(recordRecentProfileUsage(p.title));
                     const targetDose = Number(p.target_dose) || coffeeConfig.dose;
                     const targetYield = Number(p.target_weight) || coffeeConfig.targetYield;
                     decaid.selectProfile(p, {
@@ -1855,6 +1932,12 @@ export function App() {
                     });
                     setLastShotBean(matchingBean);
                     setLastShotProfileTitle(selectedShot.profileTitle);
+                    const refProf = allAvailableProfiles.find(
+                      (p) =>
+                        p.title.trim().toLowerCase() ===
+                        (selectedShot.profileTitle || "").trim().toLowerCase()
+                    );
+                    setLastShotProfileSteps(refProf?.steps);
                     setLastShotSummary({
                       extractionTime: selectedShot.durationSeconds,
                       yieldGrams: selectedShot.actualYield,
@@ -1871,6 +1954,9 @@ export function App() {
                       setActiveBean(matchingBean);
                     }
                     setActiveProfileTitle(selectedShot.profileTitle);
+                    if (selectedShot.profileTitle) {
+                      setRecentProfileUsage(recordRecentProfileUsage(selectedShot.profileTitle));
+                    }
                     setCoffeeConfig((prev) => ({
                       ...prev,
                       dose: selectedShot.actualDose,

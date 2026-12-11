@@ -223,6 +223,184 @@ export function saveCustomProfilesToStorage(profiles: ProfileItem[]): void {
   }
 }
 
+export const RECENT_PROFILES_STORAGE_KEY = "pantarhei_recent_profiles";
+
+export interface RecentProfileEntry {
+  title: string;
+  timestamp: number;
+}
+
+export function compareProfileTitlesAZ(
+  a: Pick<ProfileItem, "title">,
+  b: Pick<ProfileItem, "title">
+): number {
+  return (a.title || "").trim().localeCompare((b.title || "").trim(), undefined, {
+    sensitivity: "base",
+    numeric: true,
+  });
+}
+
+/**
+ * Deduplicates profile library keeping custom/Decaid profiles first and skipping
+ * curated entries whose trimmed lowercase title already exists.
+ */
+export function deduplicateProfileLibrary(
+  customProfiles: ProfileItem[],
+  curatedProfiles: ProfileItem[]
+): ProfileItem[] {
+  const seen = new Set<string>();
+  const combined: ProfileItem[] = [];
+  for (const p of [...customProfiles, ...curatedProfiles]) {
+    if (!p || typeof p.title !== "string") continue;
+    const key = p.title.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    combined.push(p);
+  }
+  return combined;
+}
+
+export function mergeRecentProfileUsage(
+  existing: RecentProfileEntry[],
+  incoming: RecentProfileEntry[],
+  maxEntries: number = 24
+): RecentProfileEntry[] {
+  const map = new Map<string, RecentProfileEntry>();
+  for (const raw of [...existing, ...incoming]) {
+    if (!raw || typeof raw.title !== "string") continue;
+    const title = raw.title.trim();
+    if (!title) continue;
+    const key = title.toLowerCase();
+    const ts = typeof raw.timestamp === "number" && Number.isFinite(raw.timestamp) ? raw.timestamp : 0;
+    const prev = map.get(key);
+    if (!prev || ts >= prev.timestamp) {
+      map.set(key, {
+        title: prev && prev.timestamp > ts ? prev.title : title,
+        timestamp: Math.max(prev?.timestamp ?? 0, ts),
+      });
+    }
+  }
+  return Array.from(map.values())
+    .sort((a, b) => b.timestamp - a.timestamp || compareProfileTitlesAZ(a, b))
+    .slice(0, maxEntries);
+}
+
+export function loadRecentProfileUsage(): RecentProfileEntry[] {
+  try {
+    const raw = typeof window !== "undefined" ? localStorage.getItem(RECENT_PROFILES_STORAGE_KEY) : null;
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const normalized: RecentProfileEntry[] = [];
+    parsed.forEach((item, idx) => {
+      if (typeof item === "string" && item.trim()) {
+        normalized.push({ title: item.trim(), timestamp: Math.max(1, parsed.length - idx) });
+      } else if (item && typeof item.title === "string" && item.title.trim()) {
+        normalized.push({
+          title: item.title.trim(),
+          timestamp:
+            typeof item.timestamp === "number" && Number.isFinite(item.timestamp)
+              ? item.timestamp
+              : Math.max(1, parsed.length - idx),
+        });
+      }
+    });
+    return mergeRecentProfileUsage([], normalized);
+  } catch {
+    return [];
+  }
+}
+
+export function saveRecentProfileUsage(entries: RecentProfileEntry[]): void {
+  try {
+    if (typeof window !== "undefined") {
+      localStorage.setItem(RECENT_PROFILES_STORAGE_KEY, JSON.stringify(entries));
+    }
+  } catch {}
+}
+
+export function recordRecentProfileUsage(
+  title: string,
+  timestamp: number = Date.now(),
+  maxEntries: number = 24
+): RecentProfileEntry[] {
+  const trimmed = title.trim();
+  if (!trimmed) return loadRecentProfileUsage();
+  const updated = mergeRecentProfileUsage(
+    loadRecentProfileUsage(),
+    [{ title: trimmed, timestamp }],
+    maxEntries
+  );
+  saveRecentProfileUsage(updated);
+  return updated;
+}
+
+/**
+ * Resolves genuinely most-recently-used profiles (capped at maxCount, never backfilled with unused/dummy profiles).
+ */
+export function resolveRecentProfiles(params: {
+  allProfiles: ProfileItem[];
+  shots?: Array<{ profileTitle?: string; timestamp?: number }>;
+  recentUsage?: RecentProfileEntry[];
+  activeProfileTitle?: string;
+  maxCount?: number;
+  includeHidden?: boolean;
+  hiddenProfileIds?: Set<string>;
+}): ProfileItem[] {
+  const {
+    allProfiles,
+    shots = [],
+    recentUsage = [],
+    activeProfileTitle,
+    maxCount = 6,
+    includeHidden = false,
+    hiddenProfileIds,
+  } = params;
+
+  const usageMap = new Map<string, number>();
+  for (const entry of recentUsage) {
+    const key = (entry.title || "").trim().toLowerCase();
+    if (!key) continue;
+    const ts = typeof entry.timestamp === "number" && Number.isFinite(entry.timestamp) ? entry.timestamp : 0;
+    const prev = usageMap.get(key);
+    if (prev === undefined || ts > prev) {
+      usageMap.set(key, ts);
+    }
+  }
+  for (const shot of shots) {
+    const key = (shot.profileTitle || "").trim().toLowerCase();
+    if (!key) continue;
+    const ts = typeof shot.timestamp === "number" && Number.isFinite(shot.timestamp) ? shot.timestamp : 0;
+    const prev = usageMap.get(key);
+    if (prev === undefined || ts > prev) {
+      usageMap.set(key, ts);
+    }
+  }
+  const activeKey = (activeProfileTitle || "").trim().toLowerCase();
+  if (activeKey && !usageMap.has(activeKey)) {
+    usageMap.set(activeKey, Date.now());
+  }
+
+  if (usageMap.size === 0) return [];
+
+  const profileByTitle = new Map<string, ProfileItem>();
+  for (const p of allProfiles) {
+    if (!p?.title) continue;
+    if (!includeHidden && hiddenProfileIds?.has(p.id)) continue;
+    const key = p.title.trim().toLowerCase();
+    if (!profileByTitle.has(key)) {
+      profileByTitle.set(key, p);
+    }
+  }
+
+  return Array.from(usageMap.entries())
+    .map(([key, ts]) => ({ profile: profileByTitle.get(key), ts }))
+    .filter((entry): entry is { profile: ProfileItem; ts: number } => Boolean(entry.profile))
+    .sort((a, b) => b.ts - a.ts || compareProfileTitlesAZ(a.profile, b.profile))
+    .slice(0, maxCount)
+    .map((entry) => entry.profile);
+}
+
 /**
  * Generate a safe, standard filename for saving to profiles or profiles_v2
  */

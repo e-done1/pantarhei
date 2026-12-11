@@ -324,7 +324,11 @@ export async function fetchDecaidShotForCard(
   const resolvedCoffee = await resolveDecaidBeanDetails(base, rawShot, parsed);
 
   const history: TelemetryPoint[] = Array.isArray(rawShot?.measurements) && rawShot.measurements.length > 0
-    ? convertDecaidMeasurementsToTelemetry(rawShot.measurements, parsed.timestamp)
+    ? convertDecaidMeasurementsToTelemetry(
+        rawShot.measurements,
+        parsed.timestamp,
+        rawShot?.workflow?.profile?.steps
+      )
     : parsed.telemetry;
 
   const extractionTime =

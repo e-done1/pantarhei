@@ -29,6 +29,7 @@ interface CenterStatusPaneProps {
   };
   lastShotBean?: PantaBean;
   lastShotProfileTitle?: string;
+  lastShotProfileSteps?: Array<{ name?: string }>;
   lastShotHistory?: TelemetryPoint[];
   onOpenSummaryModal?: () => void;
   highContrastTelemetry?: boolean;
@@ -65,6 +66,7 @@ export interface DerivativePoint {
 interface StepMarker {
   timeSeconds: number;
   name: string;
+  frameIndex?: number;
 }
 
 const drawRoundRect = (
@@ -93,6 +95,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   lastShotSummary,
   lastShotBean,
   lastShotProfileTitle,
+  lastShotProfileSteps,
   lastShotHistory = [],
   onOpenSummaryModal,
 }) => {
@@ -311,36 +314,55 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     };
   }, [lastShotSummary, lastShotBean, gatewayLocalIp]);
 
-  // Extract Step Transitions from Shot Telemetry
+  // Extract Step Transitions from Shot Telemetry (preferring real DE1 profile step names & frame indices)
   const stepMarkers: StepMarker[] = React.useMemo(() => {
     if (lastShotHistory.length === 0) return [];
     const markers: StepMarker[] = [];
     let prevName = "";
+    let prevFrame: number | undefined = undefined;
 
     lastShotHistory.forEach((pt) => {
-      const rawName = pt.stepName || pt.phase || "Extraction";
-      const displayName =
-        rawName === "preinfusion"
-          ? "Pre-infusion"
-          : rawName === "soak"
-          ? "Soak"
-          : rawName === "extraction"
-          ? "Extraction"
-          : rawName === "decline"
-          ? "Decline"
-          : rawName.charAt(0).toUpperCase() + rawName.slice(1);
+      const frame = typeof pt.profileFrame === "number" ? pt.profileFrame : undefined;
+      const profileStepName =
+        frame !== undefined && Array.isArray(lastShotProfileSteps)
+          ? lastShotProfileSteps[frame]?.name?.trim()
+          : undefined;
+      const explicitStepName = pt.stepName?.trim();
+      let displayName: string;
+      if (explicitStepName) {
+        displayName = explicitStepName;
+      } else if (profileStepName) {
+        displayName = profileStepName;
+      } else {
+        const rawPhase: string = pt.phase || "extraction";
+        displayName =
+          rawPhase === "preinfusion"
+            ? "Pre-infusion"
+            : rawPhase === "soak"
+            ? "Soak"
+            : rawPhase === "extraction"
+            ? "Extraction"
+            : rawPhase === "decline"
+            ? "Decline"
+            : rawPhase.charAt(0).toUpperCase() + rawPhase.slice(1);
+      }
 
-      if (displayName !== prevName) {
+      const frameChanged = frame !== undefined && frame !== prevFrame;
+      const nameChanged = frame === undefined && displayName !== prevName;
+
+      if (markers.length === 0 || frameChanged || nameChanged) {
         prevName = displayName;
+        prevFrame = frame;
         markers.push({
           timeSeconds: pt.timeSeconds,
           name: displayName,
+          frameIndex: frame,
         });
       }
     });
 
     return markers;
-  }, [lastShotHistory]);
+  }, [lastShotHistory, lastShotProfileSteps]);
 
   // High-Resolution Large Telemetry Graph Rendering with Full Axis Reference Numbers & Step Transitions
   useEffect(() => {
@@ -475,7 +497,10 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
           ? `${firstStepName} (0-${firstStepEndTime.toFixed(1)}s)`
           : firstStepName;
       const firstBadgeW = Math.max(54, ctx.measureText(firstStepLabel).width + 14);
-      const firstBadgeX = (padLeft + firstStepEndX) / 2;
+      const firstBadgeX = Math.max(
+        padLeft + firstBadgeW / 2 + 2,
+        Math.min(padLeft + plotW - firstBadgeW / 2 - 2, (padLeft + firstStepEndX) / 2)
+      );
 
       firstStepData = {
         name: firstStepName,
@@ -1427,7 +1452,32 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       <div className="w-full flex items-center justify-between text-[11px] text-decent-muted pl-2 pr-44 pt-0.5 shrink-0 gap-2">
         <span className="flex items-center space-x-1.5 min-w-0 truncate">
           <Layers className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          <span className="truncate">Profile Steps: {stepMarkers.map((m) => m.name).join(" → ")}</span>
+          {lastShotProfileSteps && lastShotProfileSteps.length > 0 ? (
+            <span className="truncate">
+              <span className="text-slate-300 font-semibold">
+                Profile Steps ({stepMarkers.length}/{lastShotProfileSteps.length}):{" "}
+              </span>
+              {lastShotProfileSteps.map((step, idx) => {
+                const name = step.name?.trim() || `Step ${idx + 1}`;
+                const hit =
+                  stepMarkers.find((m) => m.frameIndex === idx) ||
+                  stepMarkers.find(
+                    (m) => m.frameIndex === undefined && m.name.toLowerCase() === name.toLowerCase()
+                  );
+                return (
+                  <React.Fragment key={`${idx}-${name}`}>
+                    {idx > 0 && <span className="text-slate-500"> → </span>}
+                    <span className={hit ? "text-amber-300 font-medium" : "text-slate-500"}>
+                      {name}
+                      {hit ? ` (${hit.timeSeconds.toFixed(1)}s)` : " (skipped)"}
+                    </span>
+                  </React.Fragment>
+                );
+              })}
+            </span>
+          ) : (
+            <span className="truncate">Profile Steps: {stepMarkers.map((m) => m.name).join(" → ")}</span>
+          )}
         </span>
         <span className="shrink-0 hidden sm:inline">Decaid WebUI v1 · 10Hz Telemetry Buffer</span>
       </div>

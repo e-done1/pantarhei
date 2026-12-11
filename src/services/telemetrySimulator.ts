@@ -22,7 +22,8 @@ export interface TelemetryPoint {
   steamTemperature: number;       // °C
   puckResistance: number;         // bar / (ml/s)
   phase: "idle" | "preinfusion" | "soak" | "extraction" | "done";
-  stepName?: string;              // e.g. "Pre-infusion", "Soak", "Extraction", "Decline"
+  profileFrame?: number;          // Active DE1 profile step index (0-based)
+  stepName?: string;              // e.g. "Fill Protection", "Pressure Fill", "Flow"
   channelDetected: boolean;
 }
 

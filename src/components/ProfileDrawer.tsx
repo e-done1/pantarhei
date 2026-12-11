@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from "react";
 import curatedProfilesData from "../assets/profiles/curated_profiles.json";
-import type { ProfileItem, ProfileStep } from "../types/profile.ts";
+import type { ProfileItem, ProfileStep, RecentProfileEntry } from "../types/profile.ts";
+import type { ShotRecord } from "../types/shot.ts";
 import {
   COMMON_PROFILE_CATEGORIES,
   createNewProfile,
@@ -8,6 +9,12 @@ import {
   createDefaultProfileSteps,
   loadCustomProfilesFromStorage,
   saveCustomProfilesToStorage,
+  compareProfileTitlesAZ,
+  deduplicateProfileLibrary,
+  loadRecentProfileUsage,
+  mergeRecentProfileUsage,
+  recordRecentProfileUsage,
+  resolveRecentProfiles,
   serializeToDecaidV2,
   serializeToDecaidTcl,
   generateProfileFilename,
@@ -40,6 +47,9 @@ interface ProfileDrawerProps {
   activeProfileTitle: string;
   onSelectProfile: (profile: ProfileItem) => void;
   onSaveProfile?: (profile: ProfileItem) => void;
+  shots?: ShotRecord[];
+  recentProfileUsage?: RecentProfileEntry[];
+  onRecentProfileUsageChange?: (entries: RecentProfileEntry[]) => void;
   embedded?: boolean;
 }
 
@@ -62,11 +72,17 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
   activeProfileTitle,
   onSelectProfile,
   onSaveProfile,
+  shots = [],
+  recentProfileUsage,
+  onRecentProfileUsageChange,
   embedded = false,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [localRecentUsage, setLocalRecentUsage] = useState<RecentProfileEntry[]>(() =>
+    loadRecentProfileUsage()
+  );
 
   // Profile Visibility Control (Eye icon / Hidden Profile IDs) persisted in localStorage
   const [hiddenProfileIds, setHiddenProfileIds] = useState<Set<string>>(() => {
@@ -139,6 +155,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
   useEffect(() => {
     if (isOpen) {
       setCustomProfiles(loadCustomProfilesFromStorage());
+      setLocalRecentUsage(loadRecentProfileUsage());
     }
   }, [isOpen]);
 
@@ -182,19 +199,30 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
     return list;
   }, []);
 
-  // Combined profiles: Custom profiles are prioritized at the top
+  // Combined deduplicated profiles: Custom/synced profiles take priority over curated entries
   const allProfiles: ProfileItem[] = useMemo(() => {
-    return [...customProfiles, ...curatedProfiles];
+    return deduplicateProfileLibrary(customProfiles, curatedProfiles);
   }, [customProfiles, curatedProfiles]);
 
-  // Pre-seeded recent profiles (constant shelf, respects visibility filter)
-  const recentProfiles: ProfileItem[] = useMemo(() => {
-    const base = allProfiles.slice(0, 5);
-    if (showHidden) return base;
-    return base.filter((p) => !hiddenProfileIds.has(p.id));
-  }, [allProfiles, showHidden, hiddenProfileIds]);
+  const mergedRecentUsage = useMemo(
+    () => mergeRecentProfileUsage(localRecentUsage, recentProfileUsage || []),
+    [localRecentUsage, recentProfileUsage]
+  );
 
-  // Reactive Search Filtering & Alphabetical A-to-Z sorting
+  // Up to 6 genuinely most-recently-used profiles (2-3 rows in 2-col layout), never backfilled with dummies
+  const recentProfiles: ProfileItem[] = useMemo(() => {
+    return resolveRecentProfiles({
+      allProfiles,
+      shots,
+      recentUsage: mergedRecentUsage,
+      activeProfileTitle,
+      maxCount: 6,
+      includeHidden: showHidden,
+      hiddenProfileIds,
+    });
+  }, [allProfiles, shots, mergedRecentUsage, activeProfileTitle, showHidden, hiddenProfileIds]);
+
+  // Reactive Search Filtering & Natural Alphabetical A-to-Z sorting
   const filteredProfiles = useMemo(() => {
     let result = allProfiles;
 
@@ -208,12 +236,11 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
     }
 
     if (!searchQuery.trim()) {
-      // Sorted alphabetically from A to Z
-      return [...result].sort((a, b) => a.title.localeCompare(b.title));
+      return [...result].sort(compareProfileTitlesAZ);
     }
 
     const q = searchQuery.toLowerCase().trim();
-    // Scoring: title startsWith > title includes > notes includes, with alphabetical tie-break
+    // Scoring: title startsWith > title includes > notes includes, with natural A-to-Z tie-break
     return [...result]
       .filter(
         (p) =>
@@ -226,7 +253,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
         const aStart = a.title.toLowerCase().startsWith(q) ? 1 : 0;
         const bStart = b.title.toLowerCase().startsWith(q) ? 1 : 0;
         if (bStart !== aStart) return bStart - aStart;
-        return a.title.localeCompare(b.title);
+        return compareProfileTitlesAZ(a, b);
       });
   }, [allProfiles, searchQuery, selectedCategory, showHidden, hiddenProfileIds]);
 
@@ -304,6 +331,9 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
     if (onSaveProfile) {
       onSaveProfile(cloned);
     }
+    const nextRecent = recordRecentProfileUsage(cloned.title);
+    setLocalRecentUsage(nextRecent);
+    onRecentProfileUsageChange?.(nextRecent);
     onSelectProfile(cloned);
   };
 
@@ -428,8 +458,119 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
     if (onSaveProfile) {
       onSaveProfile(savedItem);
     }
+    const nextRecent = recordRecentProfileUsage(savedItem.title);
+    setLocalRecentUsage(nextRecent);
+    onRecentProfileUsageChange?.(nextRecent);
     onSelectProfile(savedItem);
     setIsFormOpen(false);
+  };
+
+  const handleSelectCard = (p: ProfileItem) => {
+    const nextRecent = recordRecentProfileUsage(p.title);
+    setLocalRecentUsage(nextRecent);
+    onRecentProfileUsageChange?.(nextRecent);
+    onSelectProfile(p);
+    onClose();
+  };
+
+  const renderProfileCard = (p: ProfileItem, keyPrefix: string) => {
+    const isSelected = p.title === activeProfileTitle;
+    const isHidden = hiddenProfileIds.has(p.id);
+
+    return (
+      <div
+        key={`${keyPrefix}-${p.id}`}
+        onClick={() => handleSelectCard(p)}
+        className={`p-3 rounded-xl border transition-all cursor-pointer group ${
+          isHidden
+            ? "bg-decent-dark/40 border-dashed border-slate-600 opacity-55"
+            : isSelected
+            ? "bg-amber-950/30 border-amber-500/80 shadow-md"
+            : "bg-decent-card border-decent-border/60 hover:border-slate-500"
+        }`}
+      >
+        <div className="flex items-start justify-between">
+          <div className="flex-1 min-w-0 pr-2">
+            <div className="flex items-center space-x-2">
+              <span className="text-xs font-bold text-white truncate">{p.title}</span>
+              {p.isCustom && (
+                <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/25 text-amber-300 border border-amber-500/40 font-mono">
+                  CUSTOM
+                </span>
+              )}
+            </div>
+            <div className="flex items-center space-x-2 mt-1 text-[10px] text-decent-muted">
+              <span>By {p.author || "Decent"}</span>
+              {p.target_temperature && <span>· {p.target_temperature}°C</span>}
+              {p.target_weight && <span>· {p.target_weight}g target</span>}
+              {p.steps && <span>· {p.steps.length} steps</span>}
+            </div>
+          </div>
+
+          {/* Right Action Icons */}
+          <div className="flex items-center space-x-1.5 shrink-0">
+            <span className="text-[10px] text-decent-muted uppercase px-2 py-0.5 rounded-full bg-decent-dark border border-decent-border">
+              {p.category}
+            </span>
+
+            {/* Visibility Control (Eye / EyeOff) */}
+            <button
+              type="button"
+              title={isHidden ? "Unhide profile" : "Hide profile from list"}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleProfileVisibility(p.id);
+              }}
+              className={`p-1 rounded-lg border transition-colors cursor-pointer ${
+                isHidden
+                  ? "text-rose-400 border-rose-500/50 bg-rose-950/40"
+                  : "text-decent-muted hover:text-amber-300 border-transparent hover:border-slate-500"
+              }`}
+            >
+              {isHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            </button>
+
+            {/* Edit Button */}
+            <button
+              type="button"
+              title="Edit Profile"
+              onClick={(e) => handleOpenEditForm(e, p)}
+              className="p-1 rounded-lg text-decent-muted hover:text-amber-300 hover:bg-slate-800 border border-transparent hover:border-amber-500/40 transition-colors cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+
+            {/* Clone Button */}
+            <button
+              type="button"
+              title="Clone as Custom Profile"
+              onClick={(e) => handleClone(e, p)}
+              className="p-1 rounded-lg text-decent-muted hover:text-cyan-300 hover:bg-slate-800 border border-transparent hover:border-cyan-500/40 transition-colors cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+            </button>
+
+            {/* Export / Download v2 JSON Button */}
+            <button
+              type="button"
+              title="Download Decaid v2 JSON (.json)"
+              onClick={(e) => handleDownloadFile(e, p, "v2")}
+              className="p-1 rounded-lg text-decent-muted hover:text-emerald-300 hover:bg-slate-800 border border-transparent hover:border-emerald-500/40 transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+            </button>
+
+            {isSelected && <Check className="w-4 h-4 text-emerald-400 ml-1" />}
+          </div>
+        </div>
+
+        {p.notes && (
+          <p className="text-[11px] text-slate-400 mt-1.5 line-clamp-2 leading-relaxed">
+            {p.notes}
+          </p>
+        )}
+      </div>
+    );
   };
 
   const handleDownloadFile = (e: React.MouseEvent, p: ProfileItem, format: "v2" | "tcl") => {
@@ -624,168 +765,40 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
               )}
             </div>
 
-            {/* Profiles Scroll Area: Holds Recent Profiles Shelf & Profile Library */}
-            <div className="flex-1 overflow-y-auto space-y-2.5 pr-1 min-h-0">
-              {/* Recent Profiles Shelf (Inside scrollable container so it scrolls naturally without covering tags) */}
+            {/* Profiles Scroll Area: Holds Recent Profiles Shelf (full editable cards) & A-Z Profile Library */}
+            <div className="flex-1 overflow-y-auto space-y-3 pr-1 min-h-0">
               {!searchQuery.trim() && selectedCategory === null && recentProfiles.length > 0 && (
                 <div className="p-3 rounded-2xl bg-slate-950/90 border border-slate-800 shadow-inner">
-                  <div className="text-[11px] font-bold text-amber-400 uppercase tracking-wider flex items-center space-x-1.5 mb-2">
-                    <Clock className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Recent Profiles</span>
+                  <div className="text-[11px] font-bold text-amber-400 uppercase tracking-wider flex items-center justify-between mb-2">
+                    <span className="flex items-center space-x-1.5">
+                      <Clock className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Recent Profiles</span>
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-400 font-normal">
+                      {recentProfiles.length} recently used
+                    </span>
                   </div>
-                  <div className={embedded ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2" : "space-y-1.5"}>
-                    {recentProfiles.map((p) => {
-                      const isHidden = hiddenProfileIds.has(p.id);
-                      return (
-                        <div
-                          key={p.id}
-                          onClick={() => {
-                            onSelectProfile(p);
-                            onClose();
-                          }}
-                          className={`px-3 py-2 rounded-xl border cursor-pointer flex items-center justify-between transition-all ${
-                            isHidden
-                              ? "bg-slate-900/40 border-dashed border-slate-700 opacity-60"
-                              : "bg-slate-900 hover:bg-slate-800 border-slate-700 hover:border-amber-400 shadow-sm"
-                          }`}
-                        >
-                          <div className="flex items-center space-x-2 truncate">
-                            <span className="text-xs font-bold text-white truncate">{p.title}</span>
-                            {p.isCustom && (
-                              <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono">
-                                CUSTOM
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-center space-x-2 shrink-0">
-                            <span className="text-[10px] text-amber-400 font-mono uppercase">{p.category}</span>
-                            <button
-                              type="button"
-                              title={isHidden ? "Unhide profile" : "Hide profile from list"}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleProfileVisibility(p.id);
-                              }}
-                              className={`p-1 rounded-lg border transition-colors cursor-pointer ${
-                                isHidden
-                                  ? "text-rose-400 border-rose-500/50 bg-rose-950/40"
-                                  : "text-slate-400 hover:text-amber-300 border-transparent hover:border-slate-500"
-                              }`}
-                            >
-                              {isHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
+                  <div className={embedded ? "grid grid-cols-1 md:grid-cols-2 gap-2" : "space-y-2"}>
+                    {recentProfiles.map((p) => renderProfileCard(p, "recent"))}
                   </div>
                 </div>
               )}
 
-              {/* All / Filtered Profiles */}
-              <div className={embedded ? "grid grid-cols-1 md:grid-cols-2 gap-2" : "space-y-2"}>
-              {filteredProfiles.map((p) => {
-                const isSelected = p.title === activeProfileTitle;
-                const isHidden = hiddenProfileIds.has(p.id);
-
-                return (
-                  <div
-                    key={p.id}
-                    onClick={() => {
-                      onSelectProfile(p);
-                      onClose();
-                    }}
-                    className={`p-3 rounded-xl border transition-all cursor-pointer group ${
-                      isHidden
-                        ? "bg-decent-dark/40 border-dashed border-slate-600 opacity-55"
-                        : isSelected
-                        ? "bg-amber-950/30 border-amber-500/80 shadow-md"
-                        : "bg-decent-card border-decent-border/60 hover:border-slate-500"
-                    }`}
-                  >
-                    <div className="flex items-start justify-between">
-                      <div className="flex-1 min-w-0 pr-2">
-                        <div className="flex items-center space-x-2">
-                          <span className="text-xs font-bold text-white truncate">{p.title}</span>
-                          {p.isCustom && (
-                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/25 text-amber-300 border border-amber-500/40 font-mono">
-                              CUSTOM
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center space-x-2 mt-1 text-[10px] text-decent-muted">
-                          <span>By {p.author || "Decent"}</span>
-                          {p.target_temperature && <span>· {p.target_temperature}°C</span>}
-                          {p.target_weight && <span>· {p.target_weight}g target</span>}
-                          {p.steps && <span>· {p.steps.length} steps</span>}
-                        </div>
-                      </div>
-
-                      {/* Right Action Icons */}
-                      <div className="flex items-center space-x-1.5 shrink-0">
-                        <span className="text-[10px] text-decent-muted uppercase px-2 py-0.5 rounded-full bg-decent-dark border border-decent-border">
-                          {p.category}
-                        </span>
-
-                        {/* Visibility Control (Eye / EyeOff) */}
-                        <button
-                          type="button"
-                          title={isHidden ? "Unhide profile" : "Hide profile from list"}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleProfileVisibility(p.id);
-                          }}
-                          className={`p-1 rounded-lg border transition-colors cursor-pointer ${
-                            isHidden
-                              ? "text-rose-400 border-rose-500/50 bg-rose-950/40"
-                              : "text-decent-muted hover:text-amber-300 border-transparent hover:border-slate-500"
-                          }`}
-                        >
-                          {isHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                        </button>
-
-                        {/* Edit Button */}
-                        <button
-                          type="button"
-                          title="Edit Profile"
-                          onClick={(e) => handleOpenEditForm(e, p)}
-                          className="p-1 rounded-lg text-decent-muted hover:text-amber-300 hover:bg-slate-800 border border-transparent hover:border-amber-500/40 transition-colors cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-
-                        {/* Clone Button */}
-                        <button
-                          type="button"
-                          title="Clone as Custom Profile"
-                          onClick={(e) => handleClone(e, p)}
-                          className="p-1 rounded-lg text-decent-muted hover:text-cyan-300 hover:bg-slate-800 border border-transparent hover:border-cyan-500/40 transition-colors cursor-pointer"
-                        >
-                          <Copy className="w-3.5 h-3.5" />
-                        </button>
-
-                        {/* Export / Download v2 JSON Button */}
-                        <button
-                          type="button"
-                          title="Download Decaid v2 JSON (.json)"
-                          onClick={(e) => handleDownloadFile(e, p, "v2")}
-                          className="p-1 rounded-lg text-decent-muted hover:text-emerald-300 hover:bg-slate-800 border border-transparent hover:border-emerald-500/40 transition-colors cursor-pointer"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                        </button>
-
-                        {isSelected && <Check className="w-4 h-4 text-emerald-400 ml-1" />}
-                      </div>
-                    </div>
-
-                    {p.notes && (
-                      <p className="text-[11px] text-slate-400 mt-1.5 line-clamp-2 leading-relaxed">
-                        {p.notes}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
+              {/* All / Filtered Profiles (A-Z) */}
+              <div>
+                <div className="text-[11px] font-bold text-slate-300 uppercase tracking-wider flex items-center justify-between mb-2 px-1">
+                  <span>
+                    {searchQuery.trim() || selectedCategory !== null
+                      ? "Matching Profiles"
+                      : "All Profiles (A–Z)"}
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-400 font-normal">
+                    {filteredProfiles.length}
+                  </span>
+                </div>
+                <div className={embedded ? "grid grid-cols-1 md:grid-cols-2 gap-2" : "space-y-2"}>
+                  {filteredProfiles.map((p) => renderProfileCard(p, "all"))}
+                </div>
               </div>
             </div>
           </>

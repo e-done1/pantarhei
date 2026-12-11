@@ -109,6 +109,7 @@ export class DecaidClient {
   // Live WebSocket state & UL compliance tracking
   private liveShotStartTimestamp = 0;
   private ulSafetyRestricted = false;
+  private activeProfileSteps: Array<{ name?: string }> = [];
   private lastMachineSnapshot: MachineSnapshot = {
     state: "idle",
     groupTemperature: 93.0,
@@ -835,22 +836,37 @@ export class DecaidClient {
             if (activity.kind === "espresso" && activity.phase === "heating") {
               phase = "idle";
               stepName = "Preheating Shot";
-            } else if (activity.kind === "espresso" && activity.phase === "preinfusion") {
-              phase = "preinfusion";
-              stepName = "Pre-infusion";
             } else if (activity.kind === "espresso" && activity.phase === "done") {
               phase = "done";
               stepName = "Done";
-            } else if (substateValue.toLowerCase().includes("soak")) {
-              phase = "soak";
-              stepName = "Soak";
             } else {
-              if (elapsed < 6 || (this.lastScaleSnapshot.weightFlow < 0.2 && elapsed < 12)) {
+              const frameStepName = this.activeProfileSteps[profileFrame]?.name?.trim();
+              if (frameStepName) {
+                stepName = frameStepName;
+                if (/soak|bloom|pause/i.test(frameStepName)) {
+                  phase = "soak";
+                } else if (
+                  (activity.kind === "espresso" && activity.phase === "preinfusion") ||
+                  /pre.?infus|fill/i.test(frameStepName)
+                ) {
+                  phase = "preinfusion";
+                } else {
+                  phase = "extraction";
+                }
+              } else if (activity.kind === "espresso" && activity.phase === "preinfusion") {
                 phase = "preinfusion";
                 stepName = "Pre-infusion";
+              } else if (substateValue.toLowerCase().includes("soak")) {
+                phase = "soak";
+                stepName = "Soak";
               } else {
-                phase = "extraction";
-                stepName = "Extraction";
+                if (elapsed < 6 || (this.lastScaleSnapshot.weightFlow < 0.2 && elapsed < 12)) {
+                  phase = "preinfusion";
+                  stepName = "Pre-infusion";
+                } else {
+                  phase = "extraction";
+                  stepName = "Extraction";
+                }
               }
             }
           } else if (activity.kind === "warmingUp" || activity.kind === "booting") {
@@ -878,6 +894,7 @@ export class DecaidClient {
             steamTemperature: steamTemp,
             puckResistance: Math.round(resistance * 100) / 100,
             phase,
+            profileFrame,
             stepName: stepName || substateValue || (isExtracting ? "Extraction" : "Idle"),
             channelDetected: dRdt < -1.5,
           };
@@ -1814,6 +1831,10 @@ export class DecaidClient {
     this.notifyDeviceListeners();
   }
 
+  public setActiveProfileSteps(steps?: Array<{ name?: string }>): void {
+    this.activeProfileSteps = Array.isArray(steps) ? steps : [];
+  }
+
   // Hardware Command Actions
   public async selectProfile(
     profile: ProfileItem,
@@ -1836,6 +1857,7 @@ export class DecaidClient {
       includeSteamSettings?: boolean;
     }
   ): Promise<boolean> {
+    this.activeProfileSteps = Array.isArray(profile.steps) ? profile.steps : [];
     simulator.setProfile(profile);
 
     const targetGroupTemp = Number(profile.target_temperature || profile.steps?.[0]?.temperature || 93.0);
