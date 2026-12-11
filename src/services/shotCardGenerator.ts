@@ -129,6 +129,9 @@ export async function generateShotCardBlob(
     varietals,
     options.bean?.farm,
     options.bean?.altitude,
+    typeof options.bean?.scaScore === "number" && options.bean.scaScore > 0
+      ? `SCA ${options.bean.scaScore}`
+      : "",
   ]
     .filter(Boolean)
     .join(" · ");

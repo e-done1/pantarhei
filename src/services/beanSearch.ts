@@ -75,6 +75,10 @@ export class BeanSearchIndex {
     addTokens(bean.farm);
     addTokens(bean.process);
     addTokens(bean.cropYear);
+    if (typeof bean.scaScore === "number" && bean.scaScore > 0) {
+      tokens.add("sca");
+      tokens.add(String(bean.scaScore));
+    }
 
     // Multi-varietal indexing: index each distinct variety and its sub-tokens
     const varietals = getVarietalsList(bean.varietal);

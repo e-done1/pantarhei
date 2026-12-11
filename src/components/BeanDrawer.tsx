@@ -9,6 +9,7 @@ import {
   deductBeanDose,
   computeAvailableCoffeeSummary,
   computeBeanConsumptionStats,
+  normalizeScaScore,
   getVarietalsList,
 } from "../types/bean.ts";
 import {
@@ -41,6 +42,7 @@ export interface NewBagFormPayload {
   weight: number;
   remainingGrams: number;
   roastDate: string;
+  scaScore?: number;
   isFrozen: boolean;
   frozenDate?: string;
   freezerId?: string;
@@ -111,6 +113,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
   const [formCropYear, setFormCropYear] = useState("");
   const [formRoastDate, setFormRoastDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [formRoastProfile, setFormRoastProfile] = useState<"Ultra-Light/Nordic" | "Light" | "Medium-Light" | "Medium" | "Dark">("Light");
+  const [formScaScore, setFormScaScore] = useState<string>("");
   const [formTotalGrams, setFormTotalGrams] = useState<number>(250);
   const [formRemainingGrams, setFormRemainingGrams] = useState<number>(250);
   const [formTargetDose, setFormTargetDose] = useState<number>(18.0);
@@ -206,6 +209,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     setFormCropYear(new Date().getFullYear().toString());
     setFormRoastDate(new Date().toISOString().split("T")[0]);
     setFormRoastProfile("Light");
+    setFormScaScore("");
     setFormTotalGrams(250);
     setFormRemainingGrams(250);
     setFormTargetDose(18.0);
@@ -241,6 +245,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     setFormCropYear(bean.cropYear || "");
     setFormRoastDate(bean.roastDate);
     setFormRoastProfile(bean.roastProfile || "Light");
+    setFormScaScore(typeof bean.scaScore === "number" && bean.scaScore > 0 ? String(bean.scaScore) : "");
     setFormTotalGrams(bean.totalGrams || 250);
     setFormRemainingGrams(bean.remainingGrams ?? bean.totalGrams ?? 250);
     setFormTargetDose(bean.targetDose || 18.0);
@@ -272,6 +277,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     setFormTotalGrams(250);
     setFormRemainingGrams(250);
     setFormRoastDate(todayStr);
+    setFormScaScore(typeof bean.scaScore === "number" && bean.scaScore > 0 ? String(bean.scaScore) : "");
     setFormRestDays(bean.recommendedRestDays ?? 14);
     setFormIsFrozen(false);
     setFormFrozenDate(todayStr);
@@ -301,6 +307,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
   const handleSaveForm = (e: React.FormEvent) => {
     e.preventDefault();
 
+    const parsedScaScore = normalizeScaScore(formScaScore);
+
     if (newBagTargetBean) {
       const bagWeight = Number(formTotalGrams) > 0 ? Number(formTotalGrams) : 250;
       const bagRemaining = Math.min(
@@ -312,6 +320,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
           weight: bagWeight,
           remainingGrams: bagRemaining,
           roastDate: formRoastDate,
+          scaScore: parsedScaScore,
           isFrozen: formIsFrozen,
           frozenDate: formIsFrozen ? (formFrozenDate || new Date().toISOString().split("T")[0]) : undefined,
           freezerId: formIsFrozen ? formFreezerId : undefined,
@@ -355,6 +364,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
               activeBatch.weightRemaining = Math.max(0, Math.round((prevRem + delta) * 10) / 10);
             }
             activeBatch.roastDate = formRoastDate;
+            activeBatch.qualityScore = parsedScaScore;
             activeBatch.frozen = formIsFrozen;
             activeBatch.updatedAt = nowIso;
           }
@@ -372,6 +382,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
           cropYear: formCropYear.trim() || undefined,
           roastDate: formRoastDate,
           roastProfile: formRoastProfile,
+          scaScore: parsedScaScore,
           batches: nextBatches,
           weightTracked: true,
           totalGrams: nextTotal,
@@ -414,6 +425,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
         cropYear: formCropYear,
         roastDate: formRoastDate,
         roastProfile: formRoastProfile,
+        scaScore: parsedScaScore,
         weightTracked: true,
         totalGrams: nextTotal,
         remainingGrams: nextRemaining,
@@ -618,16 +630,16 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
               </div>
             </div>
 
-            {/* Altitude & Harvest Crop Year */}
-            <div className="grid grid-cols-2 gap-3">
+            {/* Altitude, Harvest Crop Year & SCA Score */}
+            <div className="grid grid-cols-3 gap-2.5">
               <div>
                 <label className="block text-[11px] font-semibold text-decent-muted uppercase tracking-wider mb-1 flex items-center space-x-1">
                   <Mountain className="w-3 h-3 text-cyan-400" />
-                  <span>Altitude / Elevation</span>
+                  <span>Altitude</span>
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. 2100m, 1850-2100m"
+                  placeholder="e.g. 2100m"
                   value={formAltitude}
                   onChange={(e) => setFormAltitude(e.target.value)}
                   className="w-full px-3 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-xs text-white placeholder-decent-muted/60 focus:outline-none focus:border-amber-500/80 font-mono"
@@ -637,14 +649,31 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
               <div>
                 <label className="block text-[11px] font-semibold text-decent-muted uppercase tracking-wider mb-1 flex items-center space-x-1">
                   <Calendar className="w-3 h-3 text-amber-400" />
-                  <span>Crop / Harvest Year</span>
+                  <span>Crop Year</span>
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. 2024, 2023/2024"
+                  placeholder="e.g. 2024"
                   value={formCropYear}
                   onChange={(e) => setFormCropYear(e.target.value)}
                   className="w-full px-3 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-xs text-white placeholder-decent-muted/60 focus:outline-none focus:border-amber-500/80 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-decent-muted uppercase tracking-wider mb-1 flex items-center space-x-1">
+                  <Sparkles className="w-3 h-3 text-emerald-400" />
+                  <span>SCA Score</span>
+                </label>
+                <input
+                  type="number"
+                  min="50"
+                  max="100"
+                  step="0.25"
+                  placeholder="e.g. 87.5"
+                  value={formScaScore}
+                  onChange={(e) => setFormScaScore(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-xs text-emerald-300 font-bold placeholder-decent-muted/60 focus:outline-none focus:border-emerald-400 font-mono"
                 />
               </div>
             </div>
@@ -796,8 +825,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
               </div>
             </div>
 
-            {/* Roast Date & Rest Days */}
-            <div className="grid grid-cols-2 gap-3">
+            {/* Roast Date, Rest Days (& SCA Score in Add New Bag mode) */}
+            <div className={`grid gap-3 ${newBagTargetBean ? "grid-cols-3" : "grid-cols-2"}`}>
               <div>
                 <label className="block text-[11px] font-semibold text-decent-muted uppercase tracking-wider mb-1">
                   Roast Date
@@ -823,6 +852,25 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                   className="w-full px-3 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-xs text-white font-mono focus:outline-none focus:border-amber-500/80"
                 />
               </div>
+
+              {newBagTargetBean && (
+                <div>
+                  <label className="block text-[11px] font-semibold text-decent-muted uppercase tracking-wider mb-1 flex items-center space-x-1">
+                    <Sparkles className="w-3 h-3 text-emerald-400" />
+                    <span>SCA Score</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="50"
+                    max="100"
+                    step="0.25"
+                    placeholder="e.g. 87.5"
+                    value={formScaScore}
+                    onChange={(e) => setFormScaScore(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-xs text-emerald-300 font-bold placeholder-decent-muted/60 focus:outline-none focus:border-emerald-400 font-mono"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Dial-in Target Dose, Yield & Grind */}
@@ -1359,8 +1407,13 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                           <Snowflake className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
                         )}
                         {b.roastProfile && (
-                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-mono">
+                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-mono shrink-0">
                             {b.roastProfile}
+                          </span>
+                        )}
+                        {typeof b.scaScore === "number" && b.scaScore > 0 && (
+                          <span className="text-[9.5px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 font-mono font-bold shrink-0">
+                            SCA {b.scaScore}
                           </span>
                         )}
                       </div>

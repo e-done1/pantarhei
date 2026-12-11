@@ -139,6 +139,9 @@ export function extractCoffeeDetails(
   }
   if (bean.process?.trim()) details.process = bean.process.trim();
   if (bean.roastDate?.trim()) details.roastDate = bean.roastDate.trim();
+  if (typeof bean.scaScore === "number" && Number.isFinite(bean.scaScore) && bean.scaScore > 0) {
+    details.scaScore = bean.scaScore;
+  }
   if (Array.isArray(bean.tastingNotes) && bean.tastingNotes.length > 0) {
     details.tastingNotes = bean.tastingNotes.map((t) => String(t).trim()).filter(Boolean);
   }

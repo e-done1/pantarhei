@@ -1366,6 +1366,7 @@ export function App() {
           remainingGrams: bagParams.remainingGrams,
           roastDate: bagParams.roastDate,
           roastProfile: targetBean.roastProfile,
+          scaScore: bagParams.scaScore,
           isFrozen: bagParams.isFrozen,
           frozenDate: bagParams.frozenDate,
         })

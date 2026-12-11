@@ -24,6 +24,7 @@ export interface PantaBean {
   // Sensory & Roasting
   roastDate: string;                  // YYYY-MM-DD
   roastProfile?: "Ultra-Light/Nordic" | "Light" | "Medium-Light" | "Medium" | "Dark";
+  scaScore?: number;                  // Specialty Coffee Association cupping/quality score (e.g. 87.5)
   tastingNotes: string[];             // Granular flavor descriptors e.g. ["Bergamot", "Jasmine", "Peach", "Earl Grey"]
   recommendedRestDays: number;        // Suggested degassing rest window (e.g. 14-21 days)
 
@@ -58,6 +59,7 @@ export interface BeanBatchSummary {
   id: string;
   weight?: number;
   weightRemaining?: number;
+  qualityScore?: number;
   roastDate?: string;
   frozen?: boolean;
   archived?: boolean;
@@ -142,6 +144,7 @@ export function createNewBeanEntry(params: {
   cropYear?: string;
   roastDate?: string;
   roastProfile?: "Ultra-Light/Nordic" | "Light" | "Medium-Light" | "Medium" | "Dark";
+  scaScore?: number;
   tastingNotes?: string[];
   recommendedRestDays?: number;
   batches?: BeanBatchSummary[];
@@ -192,6 +195,7 @@ export function createNewBeanEntry(params: {
     cropYear: params.cropYear || now.getFullYear().toString(),
     roastDate: params.roastDate || todayStr,
     roastProfile: params.roastProfile || "Light",
+    scaScore: normalizeScaScore(params.scaScore),
     tastingNotes: params.tastingNotes || [],
     recommendedRestDays: params.recommendedRestDays ?? 14,
     totalGrams: resolvedTotal,
@@ -244,6 +248,7 @@ export function cloneBeanAsNewEntry(source: PantaBean, overrides?: Partial<Panta
     cropYear: overrides?.cropYear ?? source.cropYear,
     roastDate: overrides?.roastDate ?? todayStr,
     roastProfile: source.roastProfile,
+    scaScore: normalizeScaScore(overrides?.scaScore ?? source.scaScore),
     tastingNotes: [...source.tastingNotes],
     recommendedRestDays: source.recommendedRestDays,
     totalGrams: clonedTotal,
@@ -276,6 +281,13 @@ function roundGrams(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+export function normalizeScaScore(score: unknown): number | undefined {
+  if (score === undefined || score === null || score === "") return undefined;
+  const n = typeof score === "number" ? score : Number(score);
+  if (!Number.isFinite(n) || n <= 0 || n > 100) return undefined;
+  return Math.round(n * 100) / 100;
+}
+
 /**
  * Summarizes coffees that currently have > 0g available in stock.
  */
@@ -303,6 +315,7 @@ export function addBagToBean(
     weight: number;
     remainingGrams?: number;
     roastDate?: string;
+    scaScore?: number;
     isFrozen?: boolean;
     frozenDate?: string;
     freezerId?: string;
@@ -339,10 +352,12 @@ export function addBagToBean(
         ]
       : [];
 
+  const newBatchScore = normalizeScaScore(bag.scaScore);
   const newBatch: BeanBatchSummary = {
     id: bag.id || generateUUID(),
     weight: safeWeight,
     weightRemaining: safeRemaining,
+    ...(newBatchScore !== undefined ? { qualityScore: newBatchScore } : {}),
     roastDate: bag.roastDate || todayStr,
     frozen: Boolean(bag.isFrozen),
     archived: safeRemaining <= 0,
@@ -367,6 +382,7 @@ export function addBagToBean(
     ...bean,
     batchId: primaryActive.id,
     batches: nextBatches,
+    ...(newBatchScore !== undefined ? { scaScore: newBatchScore } : {}),
     weightTracked: true,
     totalGrams: activeTotal,
     remainingGrams: activeRemaining,
@@ -759,6 +775,7 @@ function mergeDuplicatePair(a: PantaBean, b: PantaBean): PantaBean {
     ...primary,
     batchId: primary.batchId ?? secondary.batchId,
     ...(mergedBatches ? { batches: mergedBatches } : {}),
+    scaScore: primary.scaScore ?? secondary.scaScore,
     weightTracked: primary.weightTracked !== undefined ? primary.weightTracked : secondary.weightTracked,
     tastingNotes: Array.from(new Set([...(primary.tastingNotes || []), ...(secondary.tastingNotes || [])])),
     ...(mergedShotCount !== undefined ? { lifetimeShotCount: mergedShotCount } : {}),

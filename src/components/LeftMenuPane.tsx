@@ -281,8 +281,15 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                   <span className="truncate">{activeBean.name}</span>
                   <ChevronRight className="w-4 h-4 text-decent-muted shrink-0" />
                 </div>
-                <div className="text-xs text-decent-muted mt-0.5 truncate">
-                  {formatVarietals(activeBean.varietal)}{activeBean.process ? ` · ${activeBean.process}` : ""}
+                <div className="text-xs text-decent-muted mt-0.5 flex items-center justify-between gap-2">
+                  <span className="truncate">
+                    {formatVarietals(activeBean.varietal)}{activeBean.process ? ` · ${activeBean.process}` : ""}
+                  </span>
+                  {typeof activeBean.scaScore === "number" && activeBean.scaScore > 0 && (
+                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 font-mono font-bold shrink-0">
+                      SCA {activeBean.scaScore}
+                    </span>
+                  )}
                 </div>
                 {activeBean.isFrozen && rest && (
                   <div className="flex items-center flex-wrap gap-1.5 mt-2 pt-2 border-t border-decent-border/50">

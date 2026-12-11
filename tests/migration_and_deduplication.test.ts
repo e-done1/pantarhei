@@ -524,6 +524,7 @@ test("Migration: syncFromDecaidGateway indexes beans, equipment, and transitions
               id: "batch-1",
               beanId: "bean-123",
               roastLevel: "light",
+              qualityScore: 88.5,
               frozen: false,
               archived: false,
             },
@@ -631,6 +632,7 @@ test("Migration: syncFromDecaidGateway indexes beans, equipment, and transitions
     assert.equal(b1.countryOfOrigin, "Ethiopia");
     assert.equal(b1.process, "Natural");
     assert.equal(b1.roastProfile, "Light");
+    assert.equal(b1.scaScore, 88.5, "Hydrates BeanBatch.qualityScore into scaScore");
     assert.equal(b1.isFrozen, false);
 
     const b2 = result.beans.find((b) => b.id === "bean-456");
@@ -690,6 +692,7 @@ test("Migration: saveBeanToDecaid persists weightRemaining on existing and newly
       process: "Washed",
       roastDate: "2026-11-01",
       roastProfile: "Light",
+      scaScore: 87.75,
       tastingNotes: [],
       recommendedRestDays: 14,
       totalGrams: 250,
@@ -711,6 +714,7 @@ test("Migration: saveBeanToDecaid persists weightRemaining on existing and newly
     assert.ok(batchPut);
     assert.equal(batchPut.body.weight, 250);
     assert.equal(batchPut.body.weightRemaining, 214);
+    assert.equal(batchPut.body.qualityScore, 87.75);
 
     // 2. Missing batch -> creates bean/batch and follows up with PUT weightRemaining
     calls.length = 0;
@@ -857,6 +861,7 @@ test("Migration: addNewBagBatchToDecaid archives depleted batch and creates new 
       weight: 250,
       remainingGrams: 250,
       roastDate: "2026-12-10",
+      scaScore: 89.5,
       isFrozen: false,
     });
     assert.deepEqual(res, {
@@ -868,6 +873,7 @@ test("Migration: addNewBagBatchToDecaid archives depleted batch and creates new 
     assert.equal(archivedPut?.body?.archived, true);
     const createdPost = calls.find((c) => c.url.endsWith("/batches") && c.method === "POST");
     assert.equal(createdPost?.body?.weight, 250);
+    assert.equal(createdPost?.body?.qualityScore, 89.5);
   } finally {
     globalThis.fetch = originalFetch;
   }

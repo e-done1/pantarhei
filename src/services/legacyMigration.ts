@@ -15,7 +15,7 @@ import type { ProfileItem, ProfileStep } from "../types/profile.ts";
 import type { ShotRecord } from "../types/shot.ts";
 import type { ActiveEquipmentSelection } from "../types/equipment.ts";
 import type { PantaBean, BeanBatchSummary } from "../types/bean.ts";
-import { createNewBeanEntry, deductBeanDose } from "../types/bean.ts";
+import { createNewBeanEntry, deductBeanDose, normalizeScaScore } from "../types/bean.ts";
 import type { TelemetryPoint } from "./telemetrySimulator.ts";
 import { normalizeShotKey } from "../types/backup.ts";
 
@@ -1125,6 +1125,9 @@ export async function syncFromDecaidGateway(
           id: b.id,
           ...(typeof b.weight === "number" ? { weight: b.weight } : {}),
           ...(typeof b.weightRemaining === "number" ? { weightRemaining: b.weightRemaining } : {}),
+          ...(typeof b.qualityScore === "number" && Number.isFinite(b.qualityScore)
+            ? { qualityScore: b.qualityScore }
+            : {}),
           ...(b.roastDate ? { roastDate: String(b.roastDate).split("T")[0] } : {}),
           frozen: Boolean(b.frozen),
           archived: Boolean(b.archived),
@@ -1199,6 +1202,9 @@ export async function syncFromDecaidGateway(
 
       const rawRoastOrCreated = batch?.roastDate || batch?.createdAt || rb.createdAt;
       const roastDate = rawRoastOrCreated ? String(rawRoastOrCreated).split("T")[0] : undefined;
+      const scaScore = normalizeScaScore(
+        batch?.qualityScore ?? beanBatches.find((b) => typeof b?.qualityScore === "number")?.qualityScore
+      );
       const beanUpdatedTs = Date.parse(rb.updatedAt || "") || 0;
       const batchUpdatedTs = Date.parse(batch?.updatedAt || "") || 0;
       const bestUpdatedAt =
@@ -1220,6 +1226,7 @@ export async function syncFromDecaidGateway(
         altitude: altitudeText,
         roastDate,
         roastProfile,
+        scaScore,
         isFrozen: Boolean(batch?.frozen),
         baristaNotes: rb.notes || undefined,
         archived: Boolean(rb.archived || batch?.archived),
@@ -1378,6 +1385,9 @@ export async function syncFromDecaidGateway(
             }
             if (shotBatch.roastDate) {
               matchedBean.roastDate = String(shotBatch.roastDate).split("T")[0];
+            }
+            if (typeof shotBatch.qualityScore === "number") {
+              matchedBean.scaScore = normalizeScaScore(shotBatch.qualityScore);
             }
             if (shotBatch.updatedAt) {
               const currentTs = Date.parse(matchedBean.updatedAt || "") || 0;
@@ -1575,7 +1585,8 @@ export interface SaveBeanToDecaidResult {
  */
 export async function saveBeanToDecaid(
   baseUrl: string,
-  bean: PantaBean
+  bean: PantaBean,
+  options?: { skipBatchSync?: boolean }
 ): Promise<SaveBeanToDecaidResult | null> {
   if (!bean.name || !bean.roaster) return null;
 
@@ -1635,6 +1646,9 @@ export async function saveBeanToDecaid(
   }
 
   if (!canonicalBeanId) return null;
+  if (options?.skipBatchSync) {
+    return { beanId: canonicalBeanId, ...(bean.batchId ? { batchId: bean.batchId } : {}) };
+  }
 
   const totalWeight =
     typeof bean.totalGrams === "number" && Number.isFinite(bean.totalGrams) && bean.totalGrams > 0
@@ -1648,9 +1662,12 @@ export async function saveBeanToDecaid(
   const roastLevel = toDecaidRoastLevel(bean.roastProfile);
   const freezeDateIso = bean.isFrozen ? toIsoDateTime(bean.frozenDate) : undefined;
 
+  const scaScore = normalizeScaScore(bean.scaScore);
+
   const batchUpdatePayload: Record<string, unknown> = {
     weight: totalWeight,
     weightRemaining: remainingWeight,
+    qualityScore: scaScore !== undefined ? scaScore : null,
     ...(roastDateIso ? { roastDate: roastDateIso } : {}),
     ...(roastLevel ? { roastLevel } : {}),
     frozen: Boolean(bean.isFrozen),
@@ -1708,6 +1725,7 @@ export async function saveBeanToDecaid(
 
     const createBatchPayload: Record<string, unknown> = {
       weight: totalWeight,
+      ...(scaScore !== undefined ? { qualityScore: scaScore } : {}),
       ...(roastDateIso ? { roastDate: roastDateIso } : {}),
       ...(roastLevel ? { roastLevel } : {}),
       frozen: Boolean(bean.isFrozen),
@@ -1897,14 +1915,12 @@ export async function addNewBagBatchToDecaid(
     remainingGrams?: number;
     roastDate?: string;
     roastProfile?: PantaBean["roastProfile"];
+    scaScore?: number;
     isFrozen?: boolean;
     frozenDate?: string;
   }
 ): Promise<AddNewBagBatchResult | null> {
-  const savedBean = await saveBeanToDecaid(baseUrl, {
-    ...bean,
-    batchId: undefined,
-  });
+  const savedBean = await saveBeanToDecaid(baseUrl, bean, { skipBatchSync: true });
   const canonicalBeanId =
     savedBean?.beanId || (bean.id && UUID_REGEX.test(bean.id) ? bean.id : null);
   if (!canonicalBeanId) return null;
@@ -1939,6 +1955,7 @@ export async function addNewBagBatchToDecaid(
       : safeWeight;
   const roastDateIso = toIsoDateTime(newBag.roastDate);
   const roastLevel = toDecaidRoastLevel(newBag.roastProfile ?? bean.roastProfile);
+  const bagQualityScore = normalizeScaScore(newBag.scaScore ?? bean.scaScore);
   const freezeDateIso = newBag.isFrozen ? toIsoDateTime(newBag.frozenDate) : undefined;
 
   try {
@@ -1949,6 +1966,7 @@ export async function addNewBagBatchToDecaid(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           weight: safeWeight,
+          ...(bagQualityScore !== undefined ? { qualityScore: bagQualityScore } : {}),
           ...(roastDateIso ? { roastDate: roastDateIso } : {}),
           ...(roastLevel ? { roastLevel } : {}),
           frozen: Boolean(newBag.isFrozen),

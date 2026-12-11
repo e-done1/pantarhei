@@ -26,6 +26,7 @@ export interface CoffeeDetailsSnapshot {
   varietal?: string | string[];
   process?: string;
   roastDate?: string;
+  scaScore?: number;
   tastingNotes?: string[];
 }
 
@@ -114,6 +115,7 @@ async function resolveDecaidBeanDetails(
   varietal?: string[];
   process: string;
   roastDate: string;
+  scaScore?: number;
   tastingNotes: string[];
 }> {
   const ctx = rawShot?.workflow?.context || {};
@@ -125,6 +127,7 @@ async function resolveDecaidBeanDetails(
 
   let matchedBean: any = null;
   let batchRoastDate = "";
+  let batchQualityScore: number | undefined;
 
   // 1. Direct lookup via beanBatchId -> /api/v1/bean-batches/{id} -> /api/v1/beans/{beanId}
   const batchId = typeof ctx.beanBatchId === "string" ? ctx.beanBatchId.trim() : "";
@@ -135,6 +138,9 @@ async function resolveDecaidBeanDetails(
         const batch = await batchRes.json();
         if (batch?.roastDate) {
           batchRoastDate = String(batch.roastDate).slice(0, 10);
+        }
+        if (typeof batch?.qualityScore === "number" && Number.isFinite(batch.qualityScore) && batch.qualityScore > 0) {
+          batchQualityScore = Math.round(batch.qualityScore * 100) / 100;
         }
         if (batch?.beanId) {
           const beanRes = await fetch(`${base}/api/v1/beans/${encodeURIComponent(String(batch.beanId))}`);
@@ -198,6 +204,10 @@ async function resolveDecaidBeanDetails(
     roastDate: String(
       coffeeDetails.roastDate || batchRoastDate || parsed.roastDate || ""
     ).trim(),
+    scaScore:
+      typeof coffeeDetails.scaScore === "number" && Number.isFinite(coffeeDetails.scaScore) && coffeeDetails.scaScore > 0
+        ? coffeeDetails.scaScore
+        : batchQualityScore,
     tastingNotes,
   };
 }
@@ -372,6 +382,7 @@ export async function fetchDecaidShotForCard(
     varietal: resolvedCoffee.varietal,
     process: resolvedCoffee.process,
     roastDate: resolvedCoffee.roastDate,
+    scaScore: resolvedCoffee.scaScore,
     totalGrams: 0,
     remainingGrams: 0,
     isFrozen: false,

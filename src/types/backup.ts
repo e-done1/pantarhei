@@ -281,6 +281,9 @@ export function mergeBeans(
         id: resolvedId,
         batchId: item.batchId ?? existing.batchId,
         ...(mergedBatches ? { batches: mergedBatches } : {}),
+        scaScore: keepExistingWeights
+          ? existing.scaScore ?? item.scaScore
+          : item.scaScore ?? existing.scaScore,
         weightTracked: isPoisonedUnweightedDefault
           ? false
           : keepExistingWeights

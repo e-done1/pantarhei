@@ -14,6 +14,8 @@ import {
   computeBeanConsumptionStats,
   deduplicateBeans,
   upsertBeanInList,
+  createNewBeanEntry,
+  normalizeScaScore,
 } from "../src/types/bean.ts";
 import { BeanSearchIndex } from "../src/services/beanSearch.ts";
 
@@ -389,5 +391,26 @@ const upsertedList = upsertBeanInList(
   "bean-el-diviso"
 );
 assert(upsertedList.length === 1 && upsertedList[0].remainingGrams === 52, "upsertBeanInList collapses alias slug and canonical UUID into one entry");
+
+// 11. Test SCA score creation, normalization, cloning, addBagToBean, and search indexing
+const scaBean = createNewBeanEntry({
+  name: "Finca La Palma",
+  roaster: "La Cabra",
+  totalGrams: 250,
+  scaScore: 88.75,
+});
+assert(scaBean.scaScore === 88.75, "createNewBeanEntry stores scaScore");
+assert(normalizeScaScore("89.25") === 89.25, "normalizeScaScore parses string inputs");
+assert(normalizeScaScore(105) === undefined && normalizeScaScore(-1) === undefined, "normalizeScaScore rejects out-of-range scores");
+
+const clonedSca = cloneBeanAsNewEntry(scaBean);
+assert(clonedSca.scaScore === 88.75, "cloneBeanAsNewEntry preserves scaScore");
+
+const bagWithSca = addBagToBean(scaBean, { weight: 250, scaScore: 90.25 });
+assert(bagWithSca.scaScore === 90.25 && bagWithSca.batches?.[bagWithSca.batches.length - 1].qualityScore === 90.25, "addBagToBean records qualityScore on batch and updates scaScore");
+
+const scaIndex = new BeanSearchIndex([scaBean]);
+assert(scaIndex.search("88.75").length === 1, "BeanSearchIndex matches exact SCA score");
+assert(scaIndex.search("sca").length === 1, "BeanSearchIndex matches 'sca' token for scored beans");
 
 console.log("\n🎉 ALL TESTS PASSED SUCCESSFULLY!");
