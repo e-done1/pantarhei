@@ -14,7 +14,7 @@ import type {
   MaintenanceTabConfig,
 } from "./cockpitTabs.ts";
 import type { ProfileItem } from "./profile.ts";
-import type { PantaBean, BeanBatchSummary } from "./bean.ts";
+import { deduplicateBeans, type PantaBean, type BeanBatchSummary } from "./bean.ts";
 import type { ShotRecord } from "./shot.ts";
 import type { EquipmentInventory, ActiveEquipmentSelection } from "./equipment.ts";
 import type { MachineMaintenanceConfig } from "./maintenance.ts";
@@ -170,16 +170,18 @@ export function mergeProfiles(
   return merged;
 }
 
+const BACKUP_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function mergeBeans(
   current: PantaBean[],
   incoming: PantaBean[],
   strategy: ImportStrategy
 ): PantaBean[] {
   if (strategy === "replace_all") {
-    return [...incoming];
+    return deduplicateBeans(incoming);
   }
 
-  const merged = [...current];
+  const merged = deduplicateBeans(current);
 
   const findExistingIndex = (item: PantaBean): number => {
     if (item.id) {
@@ -191,7 +193,23 @@ export function mergeBeans(
       if (byBatch !== -1) return byBatch;
     }
     const key = normalizeBeanKey(item);
-    return merged.findIndex((b) => normalizeBeanKey(b) === key);
+    const byKey = merged.findIndex((b) => normalizeBeanKey(b) === key);
+    if (byKey !== -1) return byKey;
+
+    const itemName = (item.name || "").toLowerCase().trim();
+    const itemRoaster = (item.roaster || "").toLowerCase().trim();
+    if (!itemName) return -1;
+
+    return merged.findIndex((b) => {
+      if ((b.name || "").toLowerCase().trim() !== itemName) return false;
+      if ((b.roaster || "").toLowerCase().trim() !== itemRoaster) return false;
+      return (
+        b.weightTracked !== true ||
+        !BACKUP_UUID_REGEX.test(b.id) ||
+        !b.batchId ||
+        (item.weightTracked === false && b.weightTracked !== true)
+      );
+    });
   };
 
   for (const item of incoming) {
@@ -207,6 +225,10 @@ export function mergeBeans(
         existing.weightTracked !== true &&
         existing.totalGrams === 250 &&
         existing.remainingGrams === 250;
+      const isExistingUnmodifiedPhantom =
+        existing.weightTracked !== true &&
+        existing.totalGrams === 250 &&
+        existing.remainingGrams === 250;
       const isSyntheticBatchlessDefault =
         !item.batchId &&
         item.totalGrams === 250 &&
@@ -214,6 +236,7 @@ export function mergeBeans(
         existing.remainingGrams < existing.totalGrams;
       const keepExistingWeights =
         !isPoisonedUnweightedDefault &&
+        !(isExistingUnmodifiedPhantom && item.weightTracked === true) &&
         (existingTs > incomingTs || isSyntheticBatchlessDefault);
       const latestUpdatedAt =
         existingTs > incomingTs
@@ -248,8 +271,14 @@ export function mergeBeans(
           ? Math.max(existing.lifetimeConsumedGrams ?? 0, item.lifetimeConsumedGrams ?? 0)
           : undefined;
 
+      const resolvedId =
+        item.id && BACKUP_UUID_REGEX.test(item.id) && !BACKUP_UUID_REGEX.test(existing.id)
+          ? item.id
+          : existing.id;
+
       merged[idx] = {
         ...existing,
+        id: resolvedId,
         batchId: item.batchId ?? existing.batchId,
         ...(mergedBatches ? { batches: mergedBatches } : {}),
         weightTracked: isPoisonedUnweightedDefault
@@ -276,7 +305,7 @@ export function mergeBeans(
     }
   }
 
-  return merged;
+  return deduplicateBeans(merged);
 }
 
 export function mergeShots(

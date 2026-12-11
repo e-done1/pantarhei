@@ -1137,12 +1137,12 @@ export async function syncFromDecaidGateway(
         (b) =>
           !b.archived &&
           ((typeof b.weight === "number" && b.weight > 0) ||
-            (typeof b.weightRemaining === "number" && b.weightRemaining >= 0))
+            (typeof b.weightRemaining === "number" && b.weightRemaining > 0))
       );
       const anyBatchWeighted = batchesSummary.some(
         (b) =>
           (typeof b.weight === "number" && b.weight > 0) ||
-          typeof b.weightRemaining === "number"
+          (typeof b.weightRemaining === "number" && b.weightRemaining > 0)
       );
 
       const batch =
@@ -1197,7 +1197,8 @@ export async function syncFromDecaidGateway(
             ) / 10
           : 0;
 
-      const roastDate = batch?.roastDate ? String(batch.roastDate).split("T")[0] : undefined;
+      const rawRoastOrCreated = batch?.roastDate || batch?.createdAt || rb.createdAt;
+      const roastDate = rawRoastOrCreated ? String(rawRoastOrCreated).split("T")[0] : undefined;
       const beanUpdatedTs = Date.parse(rb.updatedAt || "") || 0;
       const batchUpdatedTs = Date.parse(batch?.updatedAt || "") || 0;
       const bestUpdatedAt =

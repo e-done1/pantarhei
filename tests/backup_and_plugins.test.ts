@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { APP_VERSION } from "../src/utils/appVersion.ts";
+import { computeAvailableCoffeeSummary } from "../src/types/bean.ts";
 import {
   previewBackupImport,
   mergeProfiles,
@@ -548,6 +549,28 @@ test("Deduplication: mergeBeans self-heals legacy unweighted 250g phantom stock 
   assert.equal(healed[0].remainingGrams, 0, "Unweighted historical bean self-heals from phantom 250g to 0g");
   assert.equal(healed[0].totalGrams, 0, "Unweighted historical bean resets totalGrams to 0g");
   assert.equal(healed[0].weightTracked, false);
+});
+
+test("Deduplication: mergeBeans collapses accumulated clones so only real tracked stock remains", () => {
+  const elDivisoId = "3b25b316-ecaa-47a4-a83c-2f21348d8869";
+  const histId = "9fef0fc0-5204-48ba-bb63-a272e9ffe5ed";
+  const bloatedLocal: PantaBean[] = [
+    { ...SAMPLE_BEANS[0], id: elDivisoId, name: "El Diviso", roaster: "Peony", roastDate: "2026-12-09", totalGrams: 250, remainingGrams: 250, weightTracked: undefined, updatedAt: "2026-12-09T21:00:00Z" },
+    { ...SAMPLE_BEANS[0], id: "bean-el-diviso", name: "El Diviso", roaster: "Peony", roastDate: "2026-12-10", totalGrams: 250, remainingGrams: 250, weightTracked: undefined, updatedAt: "2026-12-10T10:00:00Z" },
+    { ...SAMPLE_BEANS[0], id: "77777777-7777-4777-8777-777777777777", name: "El Diviso", roaster: "Peony", roastDate: "2026-12-11", totalGrams: 250, remainingGrams: 250, weightTracked: undefined, updatedAt: "2026-12-11T09:00:00Z" },
+    { ...SAMPLE_BEANS[0], id: histId, name: "Benti Nenka", roaster: "Peony", roastDate: "2026-12-09", totalGrams: 250, remainingGrams: 250, weightTracked: undefined, updatedAt: "2026-12-09T21:00:00Z" },
+    { ...SAMPLE_BEANS[0], id: histId, name: "Benti Nenka", roaster: "Peony", roastDate: "2026-12-11", totalGrams: 250, remainingGrams: 250, weightTracked: undefined, updatedAt: "2026-12-11T09:00:00Z" },
+  ];
+
+  const decaidIncoming: PantaBean[] = [
+    { ...SAMPLE_BEANS[0], id: elDivisoId, batchId: "117bff41-3979-4646-96d4-76ad5b2e5a1f", name: "El Diviso", roaster: "Peony", roastDate: "2026-12-09", totalGrams: 250, remainingGrams: 70, weightTracked: true, updatedAt: "2026-12-11T18:19:48Z" },
+    { ...SAMPLE_BEANS[0], id: histId, batchId: "352e57b4-5f31-4a4d-9e0c-5d13a922d962", name: "Benti Nenka", roaster: "Peony", roastDate: "2026-11-17", totalGrams: 0, remainingGrams: 0, weightTracked: false, updatedAt: "2026-12-11T18:25:00Z" },
+  ];
+
+  const merged = mergeBeans(bloatedLocal, decaidIncoming, "merge_deduplicate");
+  assert.equal(merged.length, 2, "All 5 bloated entries collapse to 2 unique coffees");
+  const summary = computeAvailableCoffeeSummary(merged);
+  assert.equal(summary.formattedText, "1 coffee, 70g", "Only tracked El Diviso 70g remains in available stock");
 });
 
 test("Version Sync: APP_VERSION, backup envelopes, and skin manifests match package.json", () => {

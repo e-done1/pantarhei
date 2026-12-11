@@ -11,7 +11,7 @@ import { simulator, type TelemetryPoint, type MachineSnapshot, type ScaleSnapsho
 import type { CockpitTabId, CoffeeTabConfig, SteamTabConfig, WaterTabConfig, MaintenanceTabConfig } from "./types/cockpitTabs.ts";
 import { loadSteamConfigFromStorage, saveSteamConfigToStorage } from "./types/cockpitTabs.ts";
 import type { PantaBean } from "./types/bean.ts";
-import { loadBeansFromStorage, saveBeansToStorage, createNewBeanEntry, extractBeansFromShots, deductBeanDose, addBagToBean, computeAvailableCoffeeSummary } from "./types/bean.ts";
+import { loadBeansFromStorage, saveBeansToStorage, createNewBeanEntry, extractBeansFromShots, deductBeanDose, addBagToBean, computeAvailableCoffeeSummary, upsertBeanInList } from "./types/bean.ts";
 import type { CafeHeaderConfig } from "./types/header.ts";
 import { uploadShotToVisualizer, loadVisualizerSettings } from "./services/visualizerBridge.ts";
 import { extractCoffeeDetails } from "./services/dyeBridge.ts";
@@ -957,10 +957,7 @@ export function App() {
             incrementShotStats: true,
           });
           const baseBeans = loadBeansFromStorage(snapCtx.beans);
-          const hasBean = baseBeans.some((b) => b.id === shotBean.id);
-          nextBeansForBackup = hasBean
-            ? baseBeans.map((b) => (b.id === shotBean.id ? deductedBean : b))
-            : [deductedBean, ...baseBeans];
+          nextBeansForBackup = upsertBeanInList(baseBeans, deductedBean, shotBean.id);
           saveBeansToStorage(nextBeansForBackup);
           setBeans(nextBeansForBackup);
           setActiveBean((prev) => (!prev || prev.id === shotBean.id ? deductedBean : prev));
@@ -976,13 +973,7 @@ export function App() {
                   remainingGrams: reconciled.remainingGrams,
                 };
                 setBeans((prev) => {
-                  const updated = prev.map((b) =>
-                    b.id === shotBean.id ||
-                    b.id === deductedBean.id ||
-                    (reconciled.beanId && b.id === reconciled.beanId)
-                      ? syncedBean
-                      : b
-                  );
+                  const updated = upsertBeanInList(prev, syncedBean, shotBean.id, deductedBean.id);
                   saveBeansToStorage(updated);
                   return updated;
                 });
@@ -1362,7 +1353,7 @@ export function App() {
       const addedLocalBatchId = updated.batches?.[updated.batches.length - 1]?.id;
 
       setBeans((prev) => {
-        const next = [updated, ...prev.filter((b) => b.id !== updated.id)];
+        const next = upsertBeanInList(prev, updated, targetBean.id);
         saveBeansToStorage(next);
         return next;
       });
@@ -1401,9 +1392,10 @@ export function App() {
             };
 
             setBeans((prev) => {
-              const next = prev.map((b) =>
-                b.id === updated.id || b.id === res.beanId ? reconcileBagIds(b) : b
-              );
+              const target =
+                prev.find((b) => b.id === updated.id || b.id === res.beanId) || updated;
+              const reconciled = reconcileBagIds(target);
+              const next = upsertBeanInList(prev, reconciled, updated.id, targetBean.id);
               saveBeansToStorage(next);
               return next;
             });
@@ -1718,7 +1710,7 @@ export function App() {
                   }}
                   onSaveBean={(newBean) => {
                     setBeans((prev) => {
-                      const updated = [newBean, ...prev.filter((b) => b.id !== newBean.id)];
+                      const updated = upsertBeanInList(prev, newBean);
                       saveBeansToStorage(updated);
                       return updated;
                     });
@@ -1734,9 +1726,7 @@ export function App() {
                             batchId: res.batchId ?? newBean.batchId,
                           };
                           setBeans((prev) => {
-                            const updated = prev.map((b) =>
-                              b.id === newBean.id || b.id === synced.id ? synced : b
-                            );
+                            const updated = upsertBeanInList(prev, synced, newBean.id);
                             saveBeansToStorage(updated);
                             return updated;
                           });

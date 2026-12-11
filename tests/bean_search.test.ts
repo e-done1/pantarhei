@@ -12,6 +12,8 @@ import {
   addBagToBean,
   computeAvailableCoffeeSummary,
   computeBeanConsumptionStats,
+  deduplicateBeans,
+  upsertBeanInList,
 } from "../src/types/bean.ts";
 import { BeanSearchIndex } from "../src/services/beanSearch.ts";
 
@@ -339,5 +341,53 @@ assert(multiStats.totalConsumedGrams === 500, "computeBeanConsumptionStats recor
 assert(multiStats.bagsCount === 2, "computeBeanConsumptionStats records 2 bags");
 assert(multiStats.activeBagsCount === 0, "computeBeanConsumptionStats reports 0 active bags when empty");
 assert(multiStats.shotCount === 2, "computeBeanConsumptionStats counts incremented shots");
+
+// 10. Test deduplicateBeans & upsertBeanInList (4-clone El Diviso + distinct tracked roast dates)
+const elDivisoUuid = "3b25b316-ecaa-47a4-a83c-2f21348d8869";
+const elDivisoTracked: PantaBean = {
+  ...sampleBeans[0],
+  id: elDivisoUuid,
+  batchId: "117bff41-3979-4646-96d4-76ad5b2e5a1f",
+  name: "El Diviso",
+  roaster: "Peony",
+  roastDate: "2026-12-09",
+  weightTracked: true,
+  totalGrams: 250,
+  remainingGrams: 70,
+  updatedAt: "2026-12-11T18:19:48Z",
+};
+const elDivisoFourClones: PantaBean[] = [
+  { ...elDivisoTracked, batchId: undefined, weightTracked: undefined, roastDate: "2026-12-09", remainingGrams: 250, updatedAt: "2026-12-09T21:00:00Z" },
+  { ...elDivisoTracked, id: "bean-el-diviso", batchId: undefined, weightTracked: undefined, roastDate: "2026-12-10", remainingGrams: 250, updatedAt: "2026-12-10T10:00:00Z" },
+  elDivisoTracked,
+  { ...elDivisoTracked, id: "44444444-4444-4444-8444-444444444444", batchId: undefined, weightTracked: undefined, roastDate: "2026-12-11", remainingGrams: 250, updatedAt: "2026-12-11T08:00:00Z" },
+];
+const dedupedClones = deduplicateBeans(elDivisoFourClones);
+assert(dedupedClones.length === 1, "deduplicateBeans collapses 4 El Diviso clones to 1 entry");
+assert(dedupedClones[0].id === elDivisoUuid && dedupedClones[0].remainingGrams === 70, "deduplicateBeans keeps tracked 70g UUID entry");
+
+// Distinct tracked UUID lots with different roast dates stay separate
+const secondTrackedLot: PantaBean = {
+  ...elDivisoTracked,
+  id: "55555555-5555-4555-8555-555555555555",
+  batchId: "66666666-6666-4666-8666-666666666666",
+  roastDate: "2026-12-15",
+  weightTracked: true,
+  totalGrams: 250,
+  remainingGrams: 250,
+};
+const separateLots = deduplicateBeans([elDivisoTracked, secondTrackedLot]);
+assert(separateLots.length === 2, "deduplicateBeans keeps two distinct tracked UUID lots with different roast dates separate");
+
+// upsertBeanInList avoids duplicate IDs during slug->UUID reconciliation
+const upsertedList = upsertBeanInList(
+  [
+    { ...elDivisoTracked, id: "bean-el-diviso", remainingGrams: 250 },
+    elDivisoTracked,
+  ],
+  { ...elDivisoTracked, remainingGrams: 52 },
+  "bean-el-diviso"
+);
+assert(upsertedList.length === 1 && upsertedList[0].remainingGrams === 52, "upsertBeanInList collapses alias slug and canonical UUID into one entry");
 
 console.log("\n🎉 ALL TESTS PASSED SUCCESSFULLY!");

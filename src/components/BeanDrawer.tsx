@@ -1431,6 +1431,30 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                           />
                         </div>
 
+                        {/* Active Bag Breakdown by Roast Date when multiple bags are open */}
+                        {(() => {
+                          const activeBags = (b.batches || []).filter(
+                            (batch) => !batch.archived && (batch.weightRemaining ?? batch.weight ?? 0) > 0
+                          );
+                          if (activeBags.length <= 1) return null;
+                          return (
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {activeBags.map((bag, bagIdx) => {
+                                const rem = Math.round((bag.weightRemaining ?? bag.weight ?? 0) * 10) / 10;
+                                const label = bag.roastDate ? bag.roastDate.split("T")[0] : `Bag ${bagIdx + 1}`;
+                                return (
+                                  <span
+                                    key={bag.id}
+                                    className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-decent-dark/80 border border-decent-border/60 text-slate-300"
+                                  >
+                                    {label}: <span className="text-emerald-400 font-semibold">{rem}g</span>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
+
                         {/* Lifetime Consumption History */}
                         {(stats.totalConsumedGrams > 0 || stats.shotCount > 0 || stats.bagsCount > 0) && (
                           <div className="mt-1.5 text-[10.5px] font-mono text-slate-400 flex items-center flex-wrap gap-x-1.5">

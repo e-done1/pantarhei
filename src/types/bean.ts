@@ -706,6 +706,141 @@ export function getStorageAndRoastAge(
 
 export const BEANS_STORAGE_KEY = "pantarhei_beans_inventory";
 
+const BEAN_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function normBeanField(val?: string): string {
+  return (val || "").trim().toLowerCase();
+}
+
+function normRoastDateOnly(val?: string): string {
+  return (val || "").trim().split("T")[0];
+}
+
+function beanMergePriority(b: PantaBean): number {
+  let score = 0;
+  if (b.weightTracked === true) score += 100;
+  else if (b.weightTracked === false) score += 20;
+  if (BEAN_UUID_REGEX.test(b.id)) score += 40;
+  if (b.batchId) score += 30;
+  if (b.batches && b.batches.length > 0) score += 20;
+  const isPhantom = b.weightTracked !== true && b.totalGrams === 250 && b.remainingGrams === 250;
+  if (!isPhantom) score += 15;
+  return score;
+}
+
+function mergeDuplicatePair(a: PantaBean, b: PantaBean): PantaBean {
+  const scoreA = beanMergePriority(a);
+  const scoreB = beanMergePriority(b);
+  const tsA = Date.parse(a.updatedAt || "") || 0;
+  const tsB = Date.parse(b.updatedAt || "") || 0;
+  const pickA = scoreA !== scoreB ? scoreA > scoreB : tsA >= tsB;
+  const primary = pickA ? a : b;
+  const secondary = pickA ? b : a;
+
+  const batchMap = new Map<string, BeanBatchSummary>();
+  for (const batch of secondary.batches || []) {
+    if (batch?.id) batchMap.set(batch.id, batch);
+  }
+  for (const batch of primary.batches || []) {
+    if (batch?.id) batchMap.set(batch.id, batch);
+  }
+  const mergedBatches = batchMap.size > 0 ? Array.from(batchMap.values()) : undefined;
+
+  const mergedShotCount =
+    typeof primary.lifetimeShotCount === "number" || typeof secondary.lifetimeShotCount === "number"
+      ? Math.max(primary.lifetimeShotCount ?? 0, secondary.lifetimeShotCount ?? 0)
+      : undefined;
+  const mergedConsumed =
+    typeof primary.lifetimeConsumedGrams === "number" || typeof secondary.lifetimeConsumedGrams === "number"
+      ? Math.max(primary.lifetimeConsumedGrams ?? 0, secondary.lifetimeConsumedGrams ?? 0)
+      : undefined;
+
+  return {
+    ...primary,
+    batchId: primary.batchId ?? secondary.batchId,
+    ...(mergedBatches ? { batches: mergedBatches } : {}),
+    weightTracked: primary.weightTracked !== undefined ? primary.weightTracked : secondary.weightTracked,
+    tastingNotes: Array.from(new Set([...(primary.tastingNotes || []), ...(secondary.tastingNotes || [])])),
+    ...(mergedShotCount !== undefined ? { lifetimeShotCount: mergedShotCount } : {}),
+    ...(mergedConsumed !== undefined ? { lifetimeConsumedGrams: mergedConsumed } : {}),
+    updatedAt: tsA >= tsB ? a.updatedAt : b.updatedAt,
+  };
+}
+
+/**
+ * Collapses duplicate bean records (same id, batchId, name+roaster+roastDate,
+ * or untracked/non-UUID legacy clones of the same coffee) while keeping
+ * distinct tracked lots with different roast dates separate.
+ */
+export function deduplicateBeans(beans: PantaBean[]): PantaBean[] {
+  const result: PantaBean[] = [];
+
+  for (const item of beans) {
+    if (!item || typeof item.id !== "string" || typeof item.name !== "string") continue;
+
+    const itemName = normBeanField(item.name);
+    const itemRoaster = normBeanField(item.roaster);
+    const itemRoast = normRoastDateOnly(item.roastDate);
+
+    const matchIdx = result.findIndex((existing) => {
+      if (existing.id === item.id) return true;
+      if (existing.batchId && item.batchId && existing.batchId === item.batchId) return true;
+
+      const exName = normBeanField(existing.name);
+      const exRoaster = normBeanField(existing.roaster);
+      if (!itemName || exName !== itemName || exRoaster !== itemRoaster) return false;
+
+      if (normRoastDateOnly(existing.roastDate) === itemRoast) return true;
+
+      const eitherUntrackedOrSlug =
+        existing.weightTracked !== true ||
+        item.weightTracked !== true ||
+        !BEAN_UUID_REGEX.test(existing.id) ||
+        !BEAN_UUID_REGEX.test(item.id);
+      return eitherUntrackedOrSlug;
+    });
+
+    if (matchIdx === -1) {
+      result.push(item);
+    } else {
+      result[matchIdx] = mergeDuplicatePair(result[matchIdx], item);
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Replaces a bean (and any alias IDs from slug->UUID reconciliation) cleanly without duplicates.
+ */
+export function upsertBeanInList(
+  beans: PantaBean[],
+  nextBean: PantaBean,
+  ...aliasIds: Array<string | undefined>
+): PantaBean[] {
+  const matchSet = new Set<string>([nextBean.id]);
+  for (const id of aliasIds) {
+    if (id) matchSet.add(id);
+  }
+
+  const nextList: PantaBean[] = [];
+  let inserted = false;
+  for (const b of beans) {
+    if (matchSet.has(b.id)) {
+      if (!inserted) {
+        nextList.push(nextBean);
+        inserted = true;
+      }
+    } else {
+      nextList.push(b);
+    }
+  }
+  if (!inserted) {
+    nextList.unshift(nextBean);
+  }
+  return nextList;
+}
+
 export function loadBeansFromStorage(fallback: PantaBean[] = []): PantaBean[] {
   if (typeof window === "undefined") return fallback;
   try {
@@ -713,7 +848,9 @@ export function loadBeansFromStorage(fallback: PantaBean[] = []): PantaBean[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.filter((b: PantaBean) => b && typeof b.id === "string" && typeof b.name === "string");
+        return deduplicateBeans(
+          parsed.filter((b: PantaBean) => b && typeof b.id === "string" && typeof b.name === "string")
+        );
       }
     }
   } catch {}
