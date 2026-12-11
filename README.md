@@ -6,17 +6,17 @@ PantaRhei is a responsive, data-intensive web skin designed for Decaid on Decent
 
 ## Visual Tour & UI Showcase
 
-| Main Cockpit & Channel Alert Detection | Live Real-Time Extraction Dashboard |
+| Main Cockpit, Active Doses & Real Step Graph | Live Real-Time Extraction Dashboard |
 | :---: | :---: |
 | ![PantaRhei Cockpit & Shot Graph](screenshots/01_cockpit_idle_and_graph.png) | ![Live Extraction Dashboard](screenshots/02_live_extraction_telemetry.png) |
 
-| Post-Shot Summary & Instant QR Sharing | Specialty Coffee & Bean Cellar |
+| Post-Shot Summary & Instant QR Sharing | Bean Cellar: Weights, Single Doses & SCA Score |
 | :---: | :---: |
 | ![Post-Shot Sensory Evaluation & QR Card](screenshots/03_post_shot_summary_modal.png) | ![Specialty Bean Inventory & Rest Tracking](screenshots/04_bean_management.png) |
 
-| Curated Decaid v2 Profiles Library | Historical Extraction Archive |
+| Recent Profiles (Editable) & A–Z Library | Historical Extraction Archive |
 | :---: | :---: |
-| ![Curated Decaid v2 Profiles](screenshots/05_profile_library.png) | ![Shot History Archive](screenshots/06_shot_history.png) |
+| ![Recent Profiles & A-Z Decaid Library](screenshots/05_profile_library.png) | ![Shot History Archive](screenshots/06_shot_history.png) |
 
 | Dedicated Shot Curve & Maximized Graph Inspector | Machine Maintenance & Pairing |
 | :---: | :---: |
@@ -37,7 +37,7 @@ PantaRhei is a responsive, data-intensive web skin designed for Decaid on Decent
 ### 1. Live Extraction & Telemetry Graphs
 - **Real-Time Extraction Physics**: High-frequency 60 FPS telemetry visualizing pressure, water flow, gravimetric flow, temperature, scale weight, and puck resistance ($R = P/F^2$).
 - **Dual Automotive Needle Gauges**: Real-time extraction meters displaying instant head pressure (0–9 bar) and flow rate (0–8 ml/s) needles with dynamic sweep geometry, digital telemetry, and peak hold indicators.
-- **Step Names & Phase Indicators**: Clearly displays current and upcoming profile steps (e.g., Pre-infusion, Soak, Pressure Ramp, Flow Hold, Decline) along with their names, target parameters, and step timers directly aligned with the graph.
+- **Step Names & Real DE1 Frame Mapping**: Maps live DE1 `profileFrame` indices directly to exact step names from `workflow.profile.steps` (both during extraction and in completed shot curves), automatically trims pre-shot boiler preheat (`preparingForShot`) samples so `0.0s` aligns with pouring start, renders non-overlapping timeline badges cleanly inside the plot bounds, and summarizes executed vs. exit-skipped steps (`Profile Steps (X/Y)`) in the graph footer.
 - **Channeling Detection & dR/dt Derivative Math**: Automatically flags potential channeling using mathematical central difference derivative ($dR/dt$) monitoring puck resistance rate of change, displaying debounced warning badges directly on the graph.
 - **Interactive Data Inspector**: Continuous point-by-point scrubbing window across both live and historical curves with sub-second spline interpolation, exposing exact pressure, flow, temperature, weight, and resistance data at every sub-second point along the timeline.
 - **Cockpit Operation Modes & Safety Interlocks**: 4 dedicated operational tabs for Coffee, Steam, Hot Water, and Maintenance (flush/rinse/descale) with context-aware "Go!" button halos, water tank level protection (<250ml cutoff), heating blocker warnings, and UL safety compliance detection.
@@ -72,8 +72,10 @@ PantaRhei is a responsive, data-intensive web skin designed for Decaid on Decent
   - **Physiological "Actual" Aging Calculation**: Computes effective physiological aging ($D_{actual} = D_{room} + D_{frozen} / F$) and surfaces live effective aging tags (`⚡ ~Y.Yd actual`) on active bean cards in the left pane and the cellar drawer.
   - **Multi-Freezer Lot Assignment**: Supports multiple freezers with distinct cabin temperatures in equipment inventory, allowing each bean lot to be assigned to a specific freezer or ambient room storage.
 - **Fast Inverted Multi-Token Search**: Real-time indexed search matching across origin country, region, farm, varietals, process, roast profile, tasting notes, and roaster, paired with instant in-stock filtering.
-- **Remaining Coffee Tracking & Quick Dose Decrement**: Automatically recalculates remaining grams after every brew based on recipe dose, with one-tap -18g dose subtraction and visual low-stock warning indicators.
-- **One-Click Lot Duplication**: Quickly clone existing bean cards when opening new bags or successive roast batches of the same bean.
+- **SCA Cupping Score Tracking**: Record SCA quality scores (`50–100`) on new beans, edits, and individual bags (`+ Bag`); bi-directionally synchronized with Decaid `BeanBatch.qualityScore`, indexed for instant search, displayed as emerald badges on inventory/left-pane cards, and rendered on shareable shot cards.
+- **Single-Dose Canisters / Tubes Tracking**: Track both remaining bag weight and optional pre-weighed single-dose portions across Add, Clone, Edit, and `+ Bag` flows (synced to `BeanBatch.extras`). Whenever single doses are filled, every pulled shot (and quick `-1 dose` action) automatically decrements `1` dose alongside the declared shot weight, while pre-save validation checks `remainingWeight ÷ singleDoses` against your target dose and warns with **`Change #`** (return to adjust weight or dose count) or **`Ignore`**.
+- **Multi-Bag Inventory, Availability & Consumption Stats**: Supports multiple active bags/roast dates per coffee with automatic batch rollover on brew, header/card **Available Coffee Summary** (`N coffees, Xg` across in-stock lots), and lifetime consumption totals (consumed weight, bags, and shot count).
+- **Clone-via-Form Lot Duplication**: Cloning an existing bean opens the prefilled lot form so you can review roast date, storage method, remaining weight, SCA score, and single-dose tube count before activating the new batch.
 
 ### 5. Ecosystem & Plugins Integration
 - **Decaid Plugin Architecture**: Direct bridge with Decaid's native plugin manager to coordinate external tools and services.
@@ -102,8 +104,9 @@ PantaRhei is a responsive, data-intensive web skin designed for Decaid on Decent
 
 ### 9. Profile Suite & Editor
 - **Decaid v2 Profile Builder & Editor**: Visual designer for building and fine-tuning multi-step profiles, configuring step names, pump modes (Flow Control vs. Pressure Control), target pressure/flow values, step duration timers, target temperature, target dose, and target yield.
-- **47 Included Release Profiles**: Curated profiles authored by Idan Gafni covering modern specialty styles (SEY Coffee flat and constant flow, Push MaX-Traction, Peony lever and multi-stage, Filter 3 brews, Tanat Witch HUnt, and Niche Turbo Bloom).
-- **Profile Visibility & Organization**: Hide or unhide profiles with one-tap eye icons, assign custom category tags, search with instant scoring, and sort alphabetically from A to Z.
+- **Real Recent Profiles (Editable Cards) & A–Z Library**: Surfaces up to **6 genuinely most-recently-used profiles** (from actual Decaid shot history, selections, clones, and presets—never dummy placeholders) as full cards with direct **Edit**, **Clone**, **Download**, and **Hide/Show** actions, followed by a deduplicated library sorted naturally A–Z (`sensitivity: "base"`, numeric-aware).
+- **47 Included Release Profiles & Decaid Sync**: Combines Decaid `/api/v1/profiles` with curated profiles authored by Idan Gafni covering modern specialty styles (SEY Coffee flat and constant flow, Push MaX-Traction, Peony lever and multi-stage, Filter 3 brews, Tanat Witch HUnt, and Niche Turbo Bloom).
+- **Profile Visibility & Organization**: Hide or unhide profiles with one-tap eye icons, assign custom category tags, and search with relevance-ranked instant matching.
 
 ### 10. Customizable Ambient Screensaver & Floating Clock
 - **Idle Activation Delay**: Configurable inactivity timer (1, 2, 5, 10, 15, or 30 minutes) before the screensaver engages.
@@ -160,7 +163,7 @@ Decaid supports installing skins directly from GitHub Release assets:
 1. On your Decent tablet, open **Decaid Settings** $\rightarrow$ **WebUI / Skins**.
 2. Select **Install from GitHub Release** and enter:
    - **Repository**: `e-done1/pantarhei`
-   - **Tag**: Select latest release (e.g. `v1.0.0`)
+   - **Tag**: Select latest release (e.g. `v1.0.1`)
 3. Decaid will automatically download, unpack `pantarhei.zip`, and activate the skin.
 
 ### Option B: Manual ZIP Installation
