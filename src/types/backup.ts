@@ -295,6 +295,13 @@ export function mergeBeans(
         remainingGrams: keepExistingWeights
           ? existing.remainingGrams
           : item.remainingGrams ?? existing.remainingGrams,
+        singleDosePortions: keepExistingWeights
+          ? existing.singleDosePortions !== undefined
+            ? existing.singleDosePortions
+            : item.singleDosePortions
+          : item.singleDosePortions !== undefined
+          ? item.singleDosePortions
+          : existing.singleDosePortions,
         ...(mergedShotCount !== undefined ? { lifetimeShotCount: mergedShotCount } : {}),
         ...(mergedConsumedGrams !== undefined ? { lifetimeConsumedGrams: mergedConsumedGrams } : {}),
         isFrozen: item.isFrozen ?? existing.isFrozen,

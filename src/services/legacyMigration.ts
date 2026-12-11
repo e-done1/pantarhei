@@ -15,7 +15,12 @@ import type { ProfileItem, ProfileStep } from "../types/profile.ts";
 import type { ShotRecord } from "../types/shot.ts";
 import type { ActiveEquipmentSelection } from "../types/equipment.ts";
 import type { PantaBean, BeanBatchSummary } from "../types/bean.ts";
-import { createNewBeanEntry, deductBeanDose, normalizeScaScore } from "../types/bean.ts";
+import {
+  createNewBeanEntry,
+  deductBeanDose,
+  normalizeScaScore,
+  normalizeSingleDosePortions,
+} from "../types/bean.ts";
 import type { TelemetryPoint } from "./telemetrySimulator.ts";
 import { normalizeShotKey } from "../types/backup.ts";
 
@@ -1121,19 +1126,25 @@ export async function syncFromDecaidGateway(
       const beanBatches = batchesByBeanId.get(rb.id) || [];
       const batchesSummary: BeanBatchSummary[] = beanBatches
         .filter((b) => b && typeof b.id === "string")
-        .map((b) => ({
-          id: b.id,
-          ...(typeof b.weight === "number" ? { weight: b.weight } : {}),
-          ...(typeof b.weightRemaining === "number" ? { weightRemaining: b.weightRemaining } : {}),
-          ...(typeof b.qualityScore === "number" && Number.isFinite(b.qualityScore)
-            ? { qualityScore: b.qualityScore }
-            : {}),
-          ...(b.roastDate ? { roastDate: String(b.roastDate).split("T")[0] } : {}),
-          frozen: Boolean(b.frozen),
-          archived: Boolean(b.archived),
-          ...(b.createdAt ? { createdAt: b.createdAt } : {}),
-          ...(b.updatedAt ? { updatedAt: b.updatedAt } : {}),
-        }));
+        .map((b) => {
+          const singleDoses = normalizeSingleDosePortions(b?.extras?.singleDosePortions);
+          const hasExtrasObj = Boolean(b?.extras && typeof b.extras === "object" && !Array.isArray(b.extras));
+          return {
+            id: b.id,
+            ...(typeof b.weight === "number" ? { weight: b.weight } : {}),
+            ...(typeof b.weightRemaining === "number" ? { weightRemaining: b.weightRemaining } : {}),
+            ...(singleDoses !== undefined ? { singleDosePortions: singleDoses } : {}),
+            ...(typeof b.qualityScore === "number" && Number.isFinite(b.qualityScore)
+              ? { qualityScore: b.qualityScore }
+              : {}),
+            ...(b.roastDate ? { roastDate: String(b.roastDate).split("T")[0] } : {}),
+            frozen: Boolean(b.frozen),
+            archived: Boolean(b.archived),
+            ...(hasExtrasObj ? { extras: { ...b.extras } } : {}),
+            ...(b.createdAt ? { createdAt: b.createdAt } : {}),
+            ...(b.updatedAt ? { updatedAt: b.updatedAt } : {}),
+          };
+        });
 
       const nonArchivedBatches = beanBatches.filter((b) => !b?.archived);
       const activeWeightedBatches = batchesSummary.filter(
@@ -1202,6 +1213,13 @@ export async function syncFromDecaidGateway(
 
       const rawRoastOrCreated = batch?.roastDate || batch?.createdAt || rb.createdAt;
       const roastDate = rawRoastOrCreated ? String(rawRoastOrCreated).split("T")[0] : undefined;
+      const activeSingleDoseBatches = batchesSummary.filter(
+        (b) => !b.archived && typeof b.singleDosePortions === "number"
+      );
+      const singleDosePortions =
+        activeSingleDoseBatches.length > 0
+          ? activeSingleDoseBatches.reduce((sum, b) => sum + (b.singleDosePortions ?? 0), 0)
+          : undefined;
       const scaScore = normalizeScaScore(
         batch?.qualityScore ?? beanBatches.find((b) => typeof b?.qualityScore === "number")?.qualityScore
       );
@@ -1234,6 +1252,7 @@ export async function syncFromDecaidGateway(
         updatedAt: bestUpdatedAt,
         totalGrams,
         remainingGrams,
+        singleDosePortions,
       });
 
       discoveredBeansMap.set(beanKey, beanEntry);
@@ -1388,6 +1407,15 @@ export async function syncFromDecaidGateway(
             }
             if (typeof shotBatch.qualityScore === "number") {
               matchedBean.scaScore = normalizeScaScore(shotBatch.qualityScore);
+            }
+            if (
+              (!matchedBean.batches || matchedBean.batches.length <= 1) &&
+              shotBatch.extras &&
+              typeof shotBatch.extras === "object" &&
+              !Array.isArray(shotBatch.extras) &&
+              "singleDosePortions" in shotBatch.extras
+            ) {
+              matchedBean.singleDosePortions = normalizeSingleDosePortions(shotBatch.extras.singleDosePortions);
             }
             if (shotBatch.updatedAt) {
               const currentTs = Date.parse(matchedBean.updatedAt || "") || 0;
@@ -1556,6 +1584,30 @@ function toIsoDateTime(dateStr?: string): string | undefined {
   return undefined;
 }
 
+function buildExtrasWithSingleDosePortions(
+  existingExtras: unknown,
+  singleDosePortions: number | undefined
+): { shouldSend: boolean; extras: Record<string, unknown> | null } {
+  const base: Record<string, unknown> =
+    existingExtras && typeof existingExtras === "object" && !Array.isArray(existingExtras)
+      ? { ...(existingExtras as Record<string, unknown>) }
+      : {};
+  if (singleDosePortions !== undefined) {
+    return {
+      shouldSend: true,
+      extras: { ...base, singleDosePortions },
+    };
+  }
+  if ("singleDosePortions" in base) {
+    delete base.singleDosePortions;
+    return {
+      shouldSend: true,
+      extras: Object.keys(base).length > 0 ? base : null,
+    };
+  }
+  return { shouldSend: false, extras: null };
+}
+
 function toDecaidRoastLevel(profile?: PantaBean["roastProfile"]): string | undefined {
   switch (profile) {
     case "Ultra-Light/Nordic":
@@ -1663,11 +1715,17 @@ export async function saveBeanToDecaid(
   const freezeDateIso = bean.isFrozen ? toIsoDateTime(bean.frozenDate) : undefined;
 
   const scaScore = normalizeScaScore(bean.scaScore);
+  const singleDosePortions = normalizeSingleDosePortions(bean.singleDosePortions);
+  const activeBatch =
+    bean.batches?.find((b) => b.id === bean.batchId) ||
+    bean.batches?.find((b) => !b.archived);
+  const extrasResult = buildExtrasWithSingleDosePortions(activeBatch?.extras, singleDosePortions);
 
   const batchUpdatePayload: Record<string, unknown> = {
     weight: totalWeight,
     weightRemaining: remainingWeight,
     qualityScore: scaScore !== undefined ? scaScore : null,
+    ...(extrasResult.shouldSend ? { extras: extrasResult.extras } : {}),
     ...(roastDateIso ? { roastDate: roastDateIso } : {}),
     ...(roastLevel ? { roastLevel } : {}),
     frozen: Boolean(bean.isFrozen),
@@ -1726,6 +1784,16 @@ export async function saveBeanToDecaid(
     const createBatchPayload: Record<string, unknown> = {
       weight: totalWeight,
       ...(scaScore !== undefined ? { qualityScore: scaScore } : {}),
+      ...(singleDosePortions !== undefined
+        ? {
+            extras: {
+              ...(activeBatch?.extras && typeof activeBatch.extras === "object" && !Array.isArray(activeBatch.extras)
+                ? activeBatch.extras
+                : {}),
+              singleDosePortions,
+            },
+          }
+        : {}),
       ...(roastDateIso ? { roastDate: roastDateIso } : {}),
       ...(roastLevel ? { roastLevel } : {}),
       frozen: Boolean(bean.isFrozen),
@@ -1771,6 +1839,7 @@ export interface ReconcilePostShotBeanWeightResult {
   beanId?: string;
   batchId?: string;
   remainingGrams: number;
+  singleDosePortions?: number;
   updatedRemotely: boolean;
 }
 
@@ -1791,6 +1860,12 @@ export async function reconcilePostShotBeanWeight(
       : bean.totalGrams || 250;
   const safeDose = Number.isFinite(doseGrams) && doseGrams > 0 ? doseGrams : 0;
   const expectedRemaining = Math.max(0, Math.round((safePreShot - safeDose) * 10) / 10);
+  const nextSingleDosePortions =
+    typeof bean.singleDosePortions === "number" && Number.isFinite(bean.singleDosePortions)
+      ? safeDose > 0
+        ? Math.max(0, Math.round(bean.singleDosePortions) - 1)
+        : Math.round(bean.singleDosePortions)
+      : undefined;
 
   const activeBatches = (bean.batches || []).filter((b) => !b.archived);
   if (activeBatches.length > 1) {
@@ -1801,6 +1876,7 @@ export async function reconcilePostShotBeanWeight(
       if (
         prevBatch &&
         (prevBatch.weightRemaining !== nextBatch.weightRemaining ||
+          prevBatch.singleDosePortions !== nextBatch.singleDosePortions ||
           Boolean(prevBatch.archived) !== Boolean(nextBatch.archived))
       ) {
         try {
@@ -1814,6 +1890,16 @@ export async function reconcilePostShotBeanWeight(
                   ? { weight: nextBatch.weight }
                   : {}),
                 weightRemaining: nextBatch.weightRemaining ?? 0,
+                ...(typeof nextBatch.singleDosePortions === "number"
+                  ? {
+                      extras: {
+                        ...(nextBatch.extras && typeof nextBatch.extras === "object" && !Array.isArray(nextBatch.extras)
+                          ? nextBatch.extras
+                          : {}),
+                        singleDosePortions: nextBatch.singleDosePortions,
+                      },
+                    }
+                  : {}),
                 ...(nextBatch.archived !== undefined ? { archived: Boolean(nextBatch.archived) } : {}),
               }),
               signal: createTimeoutSignal(4000),
@@ -1827,6 +1913,9 @@ export async function reconcilePostShotBeanWeight(
       beanId: bean.id,
       batchId: deducted.batchId,
       remainingGrams: deducted.remainingGrams,
+      ...(deducted.singleDosePortions !== undefined
+        ? { singleDosePortions: deducted.singleDosePortions }
+        : {}),
       updatedRemotely: anyOk,
     };
   }
@@ -1843,40 +1932,58 @@ export async function reconcilePostShotBeanWeight(
       );
       if (getRes.ok) {
         const remoteBatch = await getRes.json().catch(() => null);
-        if (
+        const remoteAlreadyDecremented =
           typeof remoteBatch?.weightRemaining === "number" &&
           Number.isFinite(remoteBatch.weightRemaining) &&
-          remoteBatch.weightRemaining < safePreShot - 0.05
-        ) {
-          return {
-            beanId: bean.id,
-            batchId: bean.batchId,
-            remainingGrams: Math.max(0, Math.round(remoteBatch.weightRemaining * 10) / 10),
-            updatedRemotely: true,
-          };
-        }
+          remoteBatch.weightRemaining < safePreShot - 0.05;
+        const resolvedRemaining = remoteAlreadyDecremented
+          ? Math.max(0, Math.round(remoteBatch.weightRemaining * 10) / 10)
+          : expectedRemaining;
 
         const activeBatchWeight =
           activeBatches.find((b) => b.id === bean.batchId)?.weight ||
           bean.totalGrams ||
           250;
-        const putRes = await fetch(
-          `${baseUrl}/api/v1/bean-batches/${encodeURIComponent(bean.batchId)}`,
-          {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              weight: activeBatchWeight,
-              weightRemaining: expectedRemaining,
-            }),
-            signal: createTimeoutSignal(4000),
-          }
-        );
-        if (putRes.ok) {
+        const putBody: Record<string, unknown> = {
+          ...(!remoteAlreadyDecremented
+            ? {
+                weight: activeBatchWeight,
+                weightRemaining: expectedRemaining,
+              }
+            : {}),
+          ...(typeof nextSingleDosePortions === "number"
+            ? {
+                extras: {
+                  ...(remoteBatch?.extras && typeof remoteBatch.extras === "object" && !Array.isArray(remoteBatch.extras)
+                    ? remoteBatch.extras
+                    : {}),
+                  singleDosePortions: nextSingleDosePortions,
+                },
+              }
+            : {}),
+        };
+
+        let putOk = remoteAlreadyDecremented;
+        if (Object.keys(putBody).length > 0) {
+          const putRes = await fetch(
+            `${baseUrl}/api/v1/bean-batches/${encodeURIComponent(bean.batchId)}`,
+            {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(putBody),
+              signal: createTimeoutSignal(4000),
+            }
+          );
+          putOk = remoteAlreadyDecremented || putRes.ok;
+        }
+        if (putOk) {
           return {
             beanId: bean.id,
             batchId: bean.batchId,
-            remainingGrams: expectedRemaining,
+            remainingGrams: resolvedRemaining,
+            ...(nextSingleDosePortions !== undefined
+              ? { singleDosePortions: nextSingleDosePortions }
+              : {}),
             updatedRemotely: true,
           };
         }
@@ -1889,11 +1996,13 @@ export async function reconcilePostShotBeanWeight(
   const saved = await saveBeanToDecaid(baseUrl, {
     ...bean,
     remainingGrams: expectedRemaining,
+    ...(nextSingleDosePortions !== undefined ? { singleDosePortions: nextSingleDosePortions } : {}),
   });
   return {
     beanId: saved?.beanId ?? bean.id,
     batchId: saved?.batchId,
     remainingGrams: expectedRemaining,
+    ...(nextSingleDosePortions !== undefined ? { singleDosePortions: nextSingleDosePortions } : {}),
     updatedRemotely: Boolean(saved?.batchId),
   };
 }
@@ -1913,6 +2022,7 @@ export async function addNewBagBatchToDecaid(
   newBag: {
     weight: number;
     remainingGrams?: number;
+    singleDosePortions?: number;
     roastDate?: string;
     roastProfile?: PantaBean["roastProfile"];
     scaScore?: number;
@@ -1956,6 +2066,7 @@ export async function addNewBagBatchToDecaid(
   const roastDateIso = toIsoDateTime(newBag.roastDate);
   const roastLevel = toDecaidRoastLevel(newBag.roastProfile ?? bean.roastProfile);
   const bagQualityScore = normalizeScaScore(newBag.scaScore ?? bean.scaScore);
+  const bagSingleDoses = normalizeSingleDosePortions(newBag.singleDosePortions);
   const freezeDateIso = newBag.isFrozen ? toIsoDateTime(newBag.frozenDate) : undefined;
 
   try {
@@ -1967,6 +2078,7 @@ export async function addNewBagBatchToDecaid(
         body: JSON.stringify({
           weight: safeWeight,
           ...(bagQualityScore !== undefined ? { qualityScore: bagQualityScore } : {}),
+          ...(bagSingleDoses !== undefined ? { extras: { singleDosePortions: bagSingleDoses } } : {}),
           ...(roastDateIso ? { roastDate: roastDateIso } : {}),
           ...(roastLevel ? { roastLevel } : {}),
           frozen: Boolean(newBag.isFrozen),

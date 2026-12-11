@@ -928,3 +928,112 @@ test("Migration: fetchDecaidBeanConsumption falls back to coffeeName when beanId
     globalThis.fetch = originalFetch;
   }
 });
+
+test("Migration: singleDosePortions syncs via BeanBatch.extras on hydrate, save, addBag, and post-shot reconcile", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; method: string; body?: any }> = [];
+
+  try {
+    // 1. Hydrate BeanBatch.extras.singleDosePortions while preserving unrelated extras
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
+      const method = init?.method || "GET";
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      calls.push({ url: urlStr, method, body });
+
+      if (urlStr.endsWith("/api/v1/profiles")) return { ok: true, json: async () => [] } as any;
+      if (urlStr.endsWith("/api/v1/beans")) {
+        return {
+          ok: true,
+          json: async () => [
+            {
+              id: "11111111-1111-4111-8111-111111111111",
+              name: "El Diviso",
+              roaster: "Peony",
+              country: "Colombia",
+              processing: "Washed",
+              archived: false,
+            },
+          ],
+        } as any;
+      }
+      if (urlStr.includes("/api/v1/bean-batches?includeArchived=true")) {
+        return {
+          ok: true,
+          json: async () => [
+            {
+              id: "batch-tube-1",
+              beanId: "11111111-1111-4111-8111-111111111111",
+              weight: 216,
+              weightRemaining: 180,
+              extras: { singleDosePortions: 10, tubeRack: "Top" },
+              frozen: false,
+              archived: false,
+            },
+          ],
+        } as any;
+      }
+      if (urlStr.includes("/api/v1/shots?")) return { ok: true, json: async () => [] } as any;
+      if (urlStr.endsWith("/api/v1/beans/11111111-1111-4111-8111-111111111111") && method === "PUT") {
+        return { ok: true, json: async () => ({ id: "11111111-1111-4111-8111-111111111111" }) } as any;
+      }
+      if (urlStr.endsWith("/api/v1/bean-batches/batch-tube-1") && method === "GET") {
+        return {
+          ok: true,
+          json: async () => ({
+            id: "batch-tube-1",
+            weight: 216,
+            weightRemaining: 162, // Already decremented by Decaid
+            extras: { singleDosePortions: 10, tubeRack: "Top" },
+          }),
+        } as any;
+      }
+      if (urlStr.endsWith("/api/v1/bean-batches/batch-tube-1") && method === "PUT") {
+        return { ok: true, json: async () => ({ id: "batch-tube-1" }) } as any;
+      }
+      if (urlStr.endsWith("/api/v1/beans/11111111-1111-4111-8111-111111111111/batches") && method === "POST") {
+        return { ok: true, json: async () => ({ id: "batch-tube-2", weight: 180, weightRemaining: 180 }) } as any;
+      }
+      return { ok: false, status: 404 } as any;
+    }) as any;
+
+    const synced = await syncFromDecaidGateway("http://mock:8080");
+    assert.equal(synced.beans.length, 1);
+    const hydrated = synced.beans[0];
+    assert.equal(hydrated.singleDosePortions, 10);
+    assert.deepEqual(hydrated.batches?.[0]?.extras, { singleDosePortions: 10, tubeRack: "Top" });
+
+    // 2. saveBeanToDecaid updates singleDosePortions without clobbering tubeRack
+    await saveBeanToDecaid("http://mock:8080", { ...hydrated, singleDosePortions: 8 });
+    const savePut = calls.find((c) => c.url.endsWith("/api/v1/bean-batches/batch-tube-1") && c.method === "PUT");
+    assert.deepEqual(savePut?.body?.extras, { singleDosePortions: 8, tubeRack: "Top" });
+
+    // 3. saveBeanToDecaid clears only singleDosePortions when reverting to bag mode
+    calls.length = 0;
+    await saveBeanToDecaid("http://mock:8080", { ...hydrated, singleDosePortions: undefined });
+    const clearPut = calls.find((c) => c.url.endsWith("/api/v1/bean-batches/batch-tube-1") && c.method === "PUT");
+    assert.deepEqual(clearPut?.body?.extras, { tubeRack: "Top" });
+
+    // 4. reconcilePostShotBeanWeight updates extras.singleDosePortions even when Decaid already decremented weightRemaining
+    calls.length = 0;
+    const rec = await reconcilePostShotBeanWeight("http://mock:8080", hydrated, 180, 18);
+    assert.equal(rec.remainingGrams, 162);
+    assert.equal(rec.singleDosePortions, 9);
+    const recPut = calls.find((c) => c.url.endsWith("/api/v1/bean-batches/batch-tube-1") && c.method === "PUT");
+    assert.equal(recPut?.body?.weightRemaining, undefined, "Does not resend weightRemaining when remote already decremented");
+    assert.deepEqual(recPut?.body?.extras, { singleDosePortions: 9, tubeRack: "Top" });
+
+    // 5. addNewBagBatchToDecaid sends extras.singleDosePortions
+    calls.length = 0;
+    await addNewBagBatchToDecaid("http://mock:8080", hydrated, {
+      weight: 180,
+      remainingGrams: 180,
+      singleDosePortions: 10,
+      roastDate: "2026-12-11",
+    });
+    const bagPost = calls.find((c) => c.url.endsWith("/batches") && c.method === "POST");
+    assert.deepEqual(bagPost?.body?.extras, { singleDosePortions: 10 });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

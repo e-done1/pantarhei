@@ -966,11 +966,38 @@ export function App() {
           if (isLive) {
             reconcilePostShotBeanWeight(decaid.getBaseUrl(), shotBean, preShotRemaining, usedDose)
               .then((reconciled) => {
+                const resolvedSingleDoses =
+                  reconciled.singleDosePortions !== undefined
+                    ? reconciled.singleDosePortions
+                    : deductedBean.singleDosePortions;
+                const targetBatchId = reconciled.batchId ?? deductedBean.batchId;
+                const syncedBatches =
+                  deductedBean.batches && resolvedSingleDoses !== undefined
+                    ? deductedBean.batches.map((b) =>
+                        targetBatchId && b.id === targetBatchId
+                          ? {
+                              ...b,
+                              extras: {
+                                ...(b.extras && typeof b.extras === "object" && !Array.isArray(b.extras)
+                                  ? b.extras
+                                  : {}),
+                                ...(typeof b.singleDosePortions === "number"
+                                  ? { singleDosePortions: b.singleDosePortions }
+                                  : { singleDosePortions: resolvedSingleDoses }),
+                              },
+                            }
+                          : b
+                      )
+                    : deductedBean.batches;
                 const syncedBean: PantaBean = {
                   ...deductedBean,
                   ...(reconciled.beanId ? { id: reconciled.beanId } : {}),
                   ...(reconciled.batchId ? { batchId: reconciled.batchId } : {}),
+                  ...(syncedBatches ? { batches: syncedBatches } : {}),
                   remainingGrams: reconciled.remainingGrams,
+                  ...(resolvedSingleDoses !== undefined
+                    ? { singleDosePortions: resolvedSingleDoses }
+                    : {}),
                 };
                 setBeans((prev) => {
                   const updated = upsertBeanInList(prev, syncedBean, shotBean.id, deductedBean.id);
@@ -1364,6 +1391,7 @@ export function App() {
         addNewBagBatchToDecaid(decaid.getBaseUrl(), targetBean, {
           weight: bagParams.weight,
           remainingGrams: bagParams.remainingGrams,
+          singleDosePortions: bagParams.singleDosePortions,
           roastDate: bagParams.roastDate,
           roastProfile: targetBean.roastProfile,
           scaScore: bagParams.scaScore,

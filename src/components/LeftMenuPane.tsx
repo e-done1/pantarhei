@@ -311,10 +311,16 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                   </div>
                 )}
                 <div className="mt-1.5 pt-1.5 border-t border-decent-border/40 flex items-center justify-between text-[10px] font-mono">
-                  <span className={(activeBean.remainingGrams || 0) > 0 ? "text-emerald-400 font-semibold" : "text-slate-400"}>
+                  <span className={(activeBean.remainingGrams || 0) > 0 || (typeof activeBean.singleDosePortions === "number" && activeBean.singleDosePortions > 0) ? "text-emerald-400 font-semibold" : "text-slate-400"}>
                     {(activeBean.remainingGrams || 0) > 0
                       ? `${Math.round((activeBean.remainingGrams || 0) * 10) / 10}g left`
                       : "0g · Finished"}
+                    {typeof activeBean.singleDosePortions === "number" && (
+                      <span className={activeBean.singleDosePortions > 0 ? " text-cyan-300" : " text-slate-500"}>
+                        {" "}· {activeBean.singleDosePortions}{" "}
+                        {activeBean.singleDosePortions === 1 ? "dose" : "doses"}
+                      </span>
+                    )}
                   </span>
                   {availableCoffeeSummary && (
                     <span className="text-amber-300/90 truncate ml-2">

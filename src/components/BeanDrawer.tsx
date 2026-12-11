@@ -1,15 +1,16 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import type { PantaBean } from "../types/bean.ts";
 import type { ShotRecord } from "../types/shot.ts";
 import {
   formatVarietals,
   calculateRestDays,
-  cloneBeanAsNewEntry,
   createNewBeanEntry,
   deductBeanDose,
   computeAvailableCoffeeSummary,
   computeBeanConsumptionStats,
   normalizeScaScore,
+  normalizeSingleDosePortions,
+  checkSingleDoseConsistency,
   getVarietalsList,
 } from "../types/bean.ts";
 import {
@@ -36,11 +37,13 @@ import {
   FileText,
   Zap,
   Thermometer,
+  AlertTriangle,
 } from "lucide-react";
 
 export interface NewBagFormPayload {
   weight: number;
   remainingGrams: number;
+  singleDosePortions?: number;
   roastDate: string;
   scaScore?: number;
   isFrozen: boolean;
@@ -96,10 +99,23 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
   const [selectedRoaster, setSelectedRoaster] = useState<string | undefined>(undefined);
   const [inStockOnly, setInStockOnly] = useState(false);
 
-  // Add / Edit / Add New Bag Form State
+  // Add / Edit / Clone / Add New Bag Form State
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingBeanId, setEditingBeanId] = useState<string | null>(null);
+  const [isCloningBean, setIsCloningBean] = useState(false);
   const [newBagTargetBean, setNewBagTargetBean] = useState<PantaBean | null>(null);
+
+  const weightSectionRef = useRef<HTMLDivElement | null>(null);
+  const singleDoseInputRef = useRef<HTMLInputElement | null>(null);
+  const remainingGramsInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [singleDoseWarning, setSingleDoseWarning] = useState<{
+    remainingGrams: number;
+    singleDosePortions: number;
+    desiredDoseGrams: number;
+    impliedDoseGrams: number | null;
+    reason?: string;
+  } | null>(null);
 
   // Form Fields
   const [formName, setFormName] = useState("");
@@ -116,6 +132,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
   const [formScaScore, setFormScaScore] = useState<string>("");
   const [formTotalGrams, setFormTotalGrams] = useState<number>(250);
   const [formRemainingGrams, setFormRemainingGrams] = useState<number>(250);
+  const [formSingleDosePortions, setFormSingleDosePortions] = useState<string>("");
   const [formTargetDose, setFormTargetDose] = useState<number>(18.0);
   const [formTargetYield, setFormTargetYield] = useState<number>(36.0);
   const [formTargetGrind, setFormTargetGrind] = useState("4.2");
@@ -198,6 +215,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
   const handleOpenAddForm = () => {
     setNewBagTargetBean(null);
     setEditingBeanId(null);
+    setIsCloningBean(false);
+    setSingleDoseWarning(null);
     setFormName("");
     setFormRoaster(uniqueRoasters[0] || "");
     setFormCountry("Ethiopia");
@@ -212,6 +231,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     setFormScaScore("");
     setFormTotalGrams(250);
     setFormRemainingGrams(250);
+    setFormSingleDosePortions("");
     setFormTargetDose(18.0);
     setFormTargetYield(36.0);
     setFormTargetGrind("4.0");
@@ -234,6 +254,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     e.stopPropagation();
     setNewBagTargetBean(null);
     setEditingBeanId(bean.id);
+    setIsCloningBean(false);
+    setSingleDoseWarning(null);
     setFormName(bean.name);
     setFormRoaster(bean.roaster);
     setFormCountry(bean.countryOfOrigin);
@@ -248,6 +270,9 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     setFormScaScore(typeof bean.scaScore === "number" && bean.scaScore > 0 ? String(bean.scaScore) : "");
     setFormTotalGrams(bean.totalGrams || 250);
     setFormRemainingGrams(bean.remainingGrams ?? bean.totalGrams ?? 250);
+    setFormSingleDosePortions(
+      typeof bean.singleDosePortions === "number" ? String(bean.singleDosePortions) : ""
+    );
     setFormTargetDose(bean.targetDose || 18.0);
     setFormTargetYield(bean.targetYield || 36.0);
     setFormTargetGrind(bean.targetGrind || "4.0");
@@ -272,10 +297,13 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     const todayStr = new Date().toISOString().split("T")[0];
     setNewBagTargetBean(bean);
     setEditingBeanId(null);
+    setIsCloningBean(false);
+    setSingleDoseWarning(null);
     setFormName(bean.name);
     setFormRoaster(bean.roaster);
     setFormTotalGrams(250);
     setFormRemainingGrams(250);
+    setFormSingleDosePortions("");
     setFormRoastDate(todayStr);
     setFormScaScore(typeof bean.scaScore === "number" && bean.scaScore > 0 ? String(bean.scaScore) : "");
     setFormRestDays(bean.recommendedRestDays ?? 14);
@@ -287,15 +315,51 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     setIsFormOpen(true);
   };
 
-  // Clone action
+  // Open Form in Clone Mode so user can review/edit weight & single-dose portions before saving
   const handleClone = (e: React.MouseEvent, source: PantaBean) => {
     e.stopPropagation();
-    const cloned = cloneBeanAsNewEntry(source);
-    onSaveBean(cloned);
-    onSelectBean(cloned);
+    const todayStr = new Date().toISOString().split("T")[0];
+    const clonedTotal = source.totalGrams > 0 ? source.totalGrams : 250;
+    setNewBagTargetBean(null);
+    setEditingBeanId(null);
+    setIsCloningBean(true);
+    setSingleDoseWarning(null);
+    setFormName(source.name);
+    setFormRoaster(source.roaster);
+    setFormCountry(source.countryOfOrigin || "Ethiopia");
+    setFormRegion(source.region || "");
+    setFormFarm(source.farm || "");
+    setFormVarietal(formatVarietals(source.varietal));
+    setFormProcess(source.process || "Washed");
+    setFormAltitude(source.altitude || "");
+    setFormCropYear(source.cropYear || "");
+    setFormRoastDate(todayStr);
+    setFormRoastProfile(source.roastProfile || "Light");
+    setFormScaScore(typeof source.scaScore === "number" && source.scaScore > 0 ? String(source.scaScore) : "");
+    setFormTotalGrams(clonedTotal);
+    setFormRemainingGrams(clonedTotal);
+    setFormSingleDosePortions(
+      typeof source.singleDosePortions === "number" ? String(source.singleDosePortions) : ""
+    );
+    setFormTargetDose(source.targetDose || 18.0);
+    setFormTargetYield(source.targetYield || 36.0);
+    setFormTargetGrind(source.targetGrind || "4.0");
+    setFormPreferredBasket(source.preferredBasket || "CB");
+    setFormPreferredProfileId(source.preferredProfileId || "");
+    setFormBaristaNotes(source.baristaNotes || "");
+    const tags = source.tastingNotes && Array.isArray(source.tastingNotes) ? [...source.tastingNotes] : [];
+    setFormTags(tags);
+    setFormTastingNotes(tags.join(", "));
+    setFormRestDays(source.recommendedRestDays ?? 14);
+    setFormIsFrozen(false);
+    setFormFrozenDate(todayStr);
+    setFormFreezerId(freezersList[0]?.id || "freezer-std");
+    setFormFreezerName(freezersList[0]?.name || "Standard Freezer");
+    setFormFreezerTemp(freezersList[0]?.temperatureC ?? -18);
+    setIsFormOpen(true);
   };
 
-  // Quick Dose Decrement (-18g dose)
+  // Quick Dose Decrement (-18g dose & -1 single-dose portion if tracked)
   const handleQuickDeduct = (e: React.MouseEvent, bean: PantaBean) => {
     e.stopPropagation();
     const dose = bean.targetDose || 18.0;
@@ -303,22 +367,25 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     onSaveBean(updated);
   };
 
-  // Save Form (New Bag, Edit, or Brand New Coffee)
-  const handleSaveForm = (e: React.FormEvent) => {
-    e.preventDefault();
-
+  // Commit Save Form after passing or ignoring single-dose consistency checks
+  const commitSaveForm = () => {
     const parsedScaScore = normalizeScaScore(formScaScore);
+    const parsedSingleDoses = normalizeSingleDosePortions(formSingleDosePortions);
 
     if (newBagTargetBean) {
-      const bagWeight = Number(formTotalGrams) > 0 ? Number(formTotalGrams) : 250;
-      const bagRemaining = Math.min(
-        bagWeight,
-        Math.max(0, Number.isFinite(Number(formRemainingGrams)) ? Number(formRemainingGrams) : bagWeight)
+      const rawRemaining = Math.max(
+        0,
+        Number.isFinite(Number(formRemainingGrams)) ? Number(formRemainingGrams) : 250
+      );
+      const bagWeight = Math.max(
+        Number(formTotalGrams) > 0 ? Number(formTotalGrams) : 250,
+        rawRemaining
       );
       if (onAddNewBag) {
         onAddNewBag(newBagTargetBean, {
           weight: bagWeight,
-          remainingGrams: bagRemaining,
+          remainingGrams: rawRemaining,
+          singleDosePortions: parsedSingleDoses,
           roastDate: formRoastDate,
           scaScore: parsedScaScore,
           isFrozen: formIsFrozen,
@@ -329,6 +396,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
         });
       }
       setNewBagTargetBean(null);
+      setIsCloningBean(false);
+      setSingleDoseWarning(null);
       setIsFormOpen(false);
       return;
     }
@@ -345,8 +414,15 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     if (editingBeanId) {
       const existing = beans.find((b) => b.id === editingBeanId);
       if (existing) {
-        const nextTotal = Number(formTotalGrams) > 0 ? Number(formTotalGrams) : 250;
-        const nextRemaining = Math.min(nextTotal, Math.max(0, Number(formRemainingGrams) || 0));
+        const rawRemaining = Math.max(
+          0,
+          Number.isFinite(Number(formRemainingGrams)) ? Number(formRemainingGrams) : 0
+        );
+        const nextTotal = Math.max(
+          Number(formTotalGrams) > 0 ? Number(formTotalGrams) : 250,
+          rawRemaining
+        );
+        const nextRemaining = rawRemaining;
         const nowIso = new Date().toISOString();
         let nextBatches = existing.batches ? existing.batches.map((b) => ({ ...b })) : undefined;
         if (nextBatches && nextBatches.length > 0) {
@@ -363,6 +439,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
               const prevRem = activeBatch.weightRemaining ?? activeBatch.weight ?? 0;
               activeBatch.weightRemaining = Math.max(0, Math.round((prevRem + delta) * 10) / 10);
             }
+            activeBatch.singleDosePortions = parsedSingleDoses;
             activeBatch.roastDate = formRoastDate;
             activeBatch.qualityScore = parsedScaScore;
             activeBatch.frozen = formIsFrozen;
@@ -387,6 +464,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
           weightTracked: true,
           totalGrams: nextTotal,
           remainingGrams: nextRemaining,
+          singleDosePortions: parsedSingleDoses,
           targetDose: Number(formTargetDose) || 18.0,
           targetYield: Number(formTargetYield) || 36.0,
           targetGrind: formTargetGrind.trim() || "4.0",
@@ -408,11 +486,19 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
         }
       }
     } else {
-      const nextTotal = Number(formTotalGrams) > 0 ? Number(formTotalGrams) : 250;
-      const nextRemaining = Math.min(
-        nextTotal,
-        Math.max(0, Number.isFinite(Number(formRemainingGrams)) ? Number(formRemainingGrams) : nextTotal)
+      const rawRemaining = Math.max(
+        0,
+        Number.isFinite(Number(formRemainingGrams))
+          ? Number(formRemainingGrams)
+          : Number(formTotalGrams) > 0
+          ? Number(formTotalGrams)
+          : 250
       );
+      const nextTotal = Math.max(
+        Number(formTotalGrams) > 0 ? Number(formTotalGrams) : 250,
+        rawRemaining
+      );
+      const nextRemaining = rawRemaining;
       const newEntry = createNewBeanEntry({
         name: formName,
         roaster: formRoaster,
@@ -429,6 +515,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
         weightTracked: true,
         totalGrams: nextTotal,
         remainingGrams: nextRemaining,
+        singleDosePortions: parsedSingleDoses,
         targetDose: Number(formTargetDose) || 18.0,
         targetYield: Number(formTargetYield) || 36.0,
         targetGrind: formTargetGrind,
@@ -448,7 +535,45 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
       onSelectBean(newEntry);
     }
 
+    setIsCloningBean(false);
+    setSingleDoseWarning(null);
+    setNewBagTargetBean(null);
     setIsFormOpen(false);
+  };
+
+  // Validate single-dose portion consistency before saving
+  const handleSaveForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedSingleDoses = normalizeSingleDosePortions(formSingleDosePortions);
+    if (parsedSingleDoses !== undefined) {
+      const effectiveRemaining = Math.max(
+        0,
+        Number.isFinite(Number(formRemainingGrams))
+          ? Number(formRemainingGrams)
+          : newBagTargetBean
+          ? Number(formTotalGrams) > 0
+            ? Number(formTotalGrams)
+            : 250
+          : 0
+      );
+      const desiredDose = newBagTargetBean
+        ? newBagTargetBean.targetDose || 18.0
+        : Number(formTargetDose) > 0
+        ? Number(formTargetDose)
+        : 18.0;
+      const check = checkSingleDoseConsistency(effectiveRemaining, parsedSingleDoses, desiredDose);
+      if (!check.isConsistent) {
+        setSingleDoseWarning({
+          remainingGrams: effectiveRemaining,
+          singleDosePortions: parsedSingleDoses,
+          desiredDoseGrams: check.desiredDoseGrams,
+          impliedDoseGrams: check.impliedDoseGrams,
+          reason: check.reason,
+        });
+        return;
+      }
+    }
+    commitSaveForm();
   };
 
   if (!isOpen) return null;
@@ -511,6 +636,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                 type="button"
                 onClick={() => {
                   setNewBagTargetBean(null);
+                  setIsCloningBean(false);
+                  setSingleDoseWarning(null);
                   setIsFormOpen(false);
                 }}
                 className="flex items-center space-x-1 text-xs text-decent-muted hover:text-white transition-all cursor-pointer"
@@ -523,6 +650,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                   ? "Add New Bag"
                   : editingBeanId
                   ? "Edit Coffee Lot"
+                  : isCloningBean
+                  ? "Clone Coffee Lot"
                   : "Add Brand New Lot"}
               </span>
             </div>
@@ -747,18 +876,23 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
             </>
             )}
 
-            {/* TOTAL AVAILABLE WEIGHT & PACKAGE SIZES (200g, 250g, 1kg, etc.) */}
-            <div className="p-3 rounded-2xl bg-decent-dark/70 border border-decent-border/60 space-y-2">
+            {/* TOTAL AVAILABLE WEIGHT & SINGLE DOSE PORTIONS (Bag vs Canister/Tube Storage) */}
+            <div ref={weightSectionRef} className="p-3 rounded-2xl bg-decent-dark/70 border border-decent-border/60 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-white flex items-center space-x-1.5">
                   <Scale className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Package & Available Weight</span>
+                  <span>Package, Weight & Single Doses</span>
                 </span>
                 <span className="text-[11px] font-mono text-amber-400 font-bold">
                   {formTotalGrams >= 1000
                     ? `${(formTotalGrams / 1000).toFixed(2)} kg`
                     : `${formTotalGrams}g`}{" "}
                   package
+                  {normalizeSingleDosePortions(formSingleDosePortions) !== undefined
+                    ? ` · ${normalizeSingleDosePortions(formSingleDosePortions)} ${
+                        normalizeSingleDosePortions(formSingleDosePortions) === 1 ? "tube" : "tubes"
+                      }`
+                    : ""}
                 </span>
               </div>
 
@@ -785,11 +919,11 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                 ))}
               </div>
 
-              {/* Precise Grams Input */}
-              <div className="grid grid-cols-2 gap-3 pt-1">
+              {/* Precise Grams & Single-Dose Portions Inputs */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
                 <div>
                   <label className="block text-[10px] text-decent-muted uppercase tracking-wider mb-0.5">
-                    Total Bag Size (grams)
+                    Total Bag Size (g)
                   </label>
                   <input
                     type="number"
@@ -810,19 +944,98 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
 
                 <div>
                   <label className="block text-[10px] text-decent-muted uppercase tracking-wider mb-0.5">
-                    Currently Available (grams)
+                    Currently Available (g)
                   </label>
                   <input
+                    ref={remainingGramsInputRef}
                     type="number"
                     min="0"
-                    max={formTotalGrams}
+                    max="10000"
                     step="0.1"
                     value={formRemainingGrams}
-                    onChange={(e) => setFormRemainingGrams(Number(e.target.value) || 0)}
+                    onChange={(e) => {
+                      const val = Math.max(0, Number(e.target.value) || 0);
+                      setFormRemainingGrams(val);
+                      if (val > formTotalGrams) {
+                        setFormTotalGrams(val);
+                      }
+                    }}
                     className="w-full px-3 py-1.5 rounded-xl bg-decent-surface border border-decent-border font-mono text-xs text-emerald-400 font-bold focus:outline-none focus:border-emerald-400"
                   />
                 </div>
+
+                <div>
+                  <label className="block text-[10px] text-decent-muted uppercase tracking-wider mb-0.5">
+                    Single Doses (tubes)
+                  </label>
+                  <div className="relative flex items-center">
+                    <input
+                      ref={singleDoseInputRef}
+                      type="number"
+                      min="0"
+                      max="500"
+                      step="1"
+                      placeholder="Bag (optional)"
+                      value={formSingleDosePortions}
+                      onChange={(e) => setFormSingleDosePortions(e.target.value)}
+                      className="w-full px-3 py-1.5 pr-7 rounded-xl bg-decent-surface border border-decent-border font-mono text-xs text-cyan-300 font-bold placeholder-decent-muted/50 focus:outline-none focus:border-cyan-400"
+                    />
+                    {formSingleDosePortions !== "" && (
+                      <button
+                        type="button"
+                        onClick={() => setFormSingleDosePortions("")}
+                        title="Clear single doses (use bag storage)"
+                        className="absolute right-2 text-decent-muted hover:text-white text-xs font-bold cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
+
+              {/* Live Single-Dose Consistency Indicator */}
+              {(() => {
+                const parsedDoses = normalizeSingleDosePortions(formSingleDosePortions);
+                if (parsedDoses === undefined) return null;
+                const desiredDose = newBagTargetBean
+                  ? newBagTargetBean.targetDose || 18.0
+                  : Number(formTargetDose) > 0
+                  ? Number(formTargetDose)
+                  : 18.0;
+                const check = checkSingleDoseConsistency(
+                  Math.max(0, Number(formRemainingGrams) || 0),
+                  parsedDoses,
+                  desiredDose
+                );
+                return (
+                  <div
+                    className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-mono flex items-center justify-between gap-2 ${
+                      check.isConsistent
+                        ? "bg-cyan-950/30 border-cyan-500/40 text-cyan-300"
+                        : "bg-amber-950/40 border-amber-500/60 text-amber-300"
+                    }`}
+                  >
+                    <span className="flex items-center space-x-1.5 min-w-0">
+                      {!check.isConsistent && (
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {parsedDoses > 0 && check.impliedDoseGrams !== null
+                          ? `${Math.round((Number(formRemainingGrams) || 0) * 10) / 10}g ÷ ${parsedDoses} ${
+                              parsedDoses === 1 ? "dose" : "doses"
+                            } = ${check.impliedDoseGrams.toFixed(1)}g/dose (target: ${check.desiredDoseGrams.toFixed(
+                              1
+                            )}g)`
+                          : check.reason || `0 doses (${Math.round((Number(formRemainingGrams) || 0) * 10) / 10}g)`}
+                      </span>
+                    </span>
+                    <span className="text-[10px] uppercase tracking-wider font-bold shrink-0">
+                      {check.isConsistent ? "Match" : "Check #"}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Roast Date, Rest Days (& SCA Score in Add New Bag mode) */}
@@ -1266,6 +1479,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                 type="button"
                 onClick={() => {
                   setNewBagTargetBean(null);
+                  setIsCloningBean(false);
+                  setSingleDoseWarning(null);
                   setIsFormOpen(false);
                 }}
                 className="px-4 py-2 rounded-xl bg-decent-dark border border-decent-border text-xs font-semibold text-decent-muted hover:text-white transition-all cursor-pointer"
@@ -1280,6 +1495,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                   ? "Add Bag to Inventory"
                   : editingBeanId
                   ? "Save Changes"
+                  : isCloningBean
+                  ? "Clone & Save to Inventory"
                   : "Add to Inventory & Activate"}
               </button>
             </div>
@@ -1458,18 +1675,44 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                             )}
                           </span>
                           {remainingGrams > 0 ? (
-                            <span className="font-bold text-white">
-                              <span className={remainingGrams < 50 ? "text-red-400" : "text-emerald-400"}>
-                                {remainingGrams}g
-                              </span>{" "}
-                              / {totalLabel}{" "}
-                              <span className="text-[10px] text-decent-muted font-normal">
-                                ({pctRemaining}%)
+                            <span className="font-bold text-white flex items-center gap-1.5 flex-wrap justify-end">
+                              <span>
+                                <span className={remainingGrams < 50 ? "text-red-400" : "text-emerald-400"}>
+                                  {remainingGrams}g
+                                </span>{" "}
+                                / {totalLabel}{" "}
+                                <span className="text-[10px] text-decent-muted font-normal">
+                                  ({pctRemaining}%)
+                                </span>
                               </span>
+                              {typeof b.singleDosePortions === "number" && (
+                                <span
+                                  className={`text-[10px] px-1.5 py-0.2 rounded border font-bold ${
+                                    b.singleDosePortions > 0
+                                      ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/35"
+                                      : "bg-slate-800/80 text-slate-400 border-slate-700"
+                                  }`}
+                                >
+                                  {b.singleDosePortions}{" "}
+                                  {b.singleDosePortions === 1 ? "dose" : "doses"}
+                                </span>
+                              )}
                             </span>
                           ) : (
-                            <span className="font-semibold text-slate-400">
-                              0g · Finished
+                            <span className="font-semibold text-slate-400 flex items-center gap-1.5">
+                              <span>0g · Finished</span>
+                              {typeof b.singleDosePortions === "number" && (
+                                <span
+                                  className={`text-[10px] px-1.5 py-0.2 rounded border font-bold ${
+                                    b.singleDosePortions > 0
+                                      ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/35"
+                                      : "bg-slate-800/80 text-slate-400 border-slate-700"
+                                  }`}
+                                >
+                                  {b.singleDosePortions}{" "}
+                                  {b.singleDosePortions === 1 ? "dose" : "doses"}
+                                </span>
+                              )}
                             </span>
                           )}
                         </div>
@@ -1530,14 +1773,16 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
 
                       {/* Action Bar: Quick -18g dose, + Bag, Edit, Clone */}
                       <div className="mt-2.5 pt-2 border-t border-decent-border/40 flex items-center justify-between">
-                        {remainingGrams > 0 ? (
+                        {remainingGrams > 0 || (typeof b.singleDosePortions === "number" && b.singleDosePortions > 0) ? (
                           <button
                             type="button"
                             onClick={(e) => handleQuickDeduct(e, b)}
                             className="text-[10.5px] font-mono text-decent-muted hover:text-white px-2 py-0.5 rounded-md bg-decent-dark hover:bg-slate-800 border border-decent-border transition-all active:scale-95"
                             title="Deduct single shot dose from bag"
                           >
-                            -{(b.targetDose || 18.0).toFixed(0)}g shot
+                            {typeof b.singleDosePortions === "number" && b.singleDosePortions > 0
+                              ? `-1 dose (-${(b.targetDose || 18.0).toFixed(0)}g)`
+                              : `-${(b.targetDose || 18.0).toFixed(0)}g shot`}
                           </button>
                         ) : (
                           <span className="text-[10px] font-mono text-slate-500">Out of stock</span>
@@ -1586,6 +1831,70 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
               )}
             </div>
           </>
+        )}
+
+        {/* Single-Dose Weight Consistency Warning Modal */}
+        {singleDoseWarning && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+            <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-amber-500/70 shadow-2xl p-5 space-y-4">
+              <div className="flex items-start space-x-3">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/50 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5 text-amber-400" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold text-white">
+                    Single-Dose Weight Mismatch
+                  </h3>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    {singleDoseWarning.impliedDoseGrams !== null
+                      ? `${Math.round(singleDoseWarning.remainingGrams * 10) / 10}g ÷ ${
+                          singleDoseWarning.singleDosePortions
+                        } ${
+                          singleDoseWarning.singleDosePortions === 1 ? "dose" : "doses"
+                        } = ${singleDoseWarning.impliedDoseGrams.toFixed(
+                          1
+                        )}g/dose, which differs from the desired ${singleDoseWarning.desiredDoseGrams.toFixed(
+                          1
+                        )}g dose.`
+                      : singleDoseWarning.reason}
+                  </p>
+                  <p className="text-[11px] text-decent-muted font-mono">
+                    Suggested: {(singleDoseWarning.singleDosePortions * singleDoseWarning.desiredDoseGrams).toFixed(1)}g for{" "}
+                    {singleDoseWarning.singleDosePortions}{" "}
+                    {singleDoseWarning.singleDosePortions === 1 ? "dose" : "doses"}, or{" "}
+                    {Math.max(0, Math.round(singleDoseWarning.remainingGrams / singleDoseWarning.desiredDoseGrams))}{" "}
+                    doses for {Math.round(singleDoseWarning.remainingGrams * 10) / 10}g.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end space-x-2 pt-2 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSingleDoseWarning(null);
+                    setTimeout(() => {
+                      weightSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+                      singleDoseInputRef.current?.focus();
+                    }, 30);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-md transition-all cursor-pointer"
+                >
+                  Change #
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSingleDoseWarning(null);
+                    commitSaveForm();
+                  }}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-slate-200 hover:text-white transition-all cursor-pointer"
+                >
+                  Ignore
+                </button>
+              </div>
+            </div>
+          </div>
         )}
     </div>
   );

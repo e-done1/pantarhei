@@ -573,6 +573,34 @@ test("Deduplication: mergeBeans collapses accumulated clones so only real tracke
   assert.equal(summary.formattedText, "1 coffee, 70g", "Only tracked El Diviso 70g remains in available stock");
 });
 
+test("Deduplication: mergeBeans preserves singleDosePortions including 0", () => {
+  const newerEmptyTubes: PantaBean[] = [
+    {
+      ...SAMPLE_BEANS[0],
+      id: "tube-merge-1",
+      totalGrams: 180,
+      remainingGrams: 0,
+      singleDosePortions: 0,
+      weightTracked: true,
+      updatedAt: "2026-12-11T18:00:00Z",
+    },
+  ];
+  const olderTubes: PantaBean[] = [
+    {
+      ...SAMPLE_BEANS[0],
+      id: "tube-merge-1",
+      totalGrams: 180,
+      remainingGrams: 54,
+      singleDosePortions: 3,
+      weightTracked: true,
+      updatedAt: "2026-12-11T10:00:00Z",
+    },
+  ];
+  const merged = mergeBeans(newerEmptyTubes, olderTubes, "merge_deduplicate");
+  assert.equal(merged[0].singleDosePortions, 0, "0 single doses is preserved and not overwritten by older count");
+  assert.equal(merged[0].remainingGrams, 0);
+});
+
 test("Version Sync: APP_VERSION, backup envelopes, and skin manifests match package.json", () => {
   const root = process.cwd();
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf-8"));

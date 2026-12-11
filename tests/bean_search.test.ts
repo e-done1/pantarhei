@@ -16,6 +16,8 @@ import {
   upsertBeanInList,
   createNewBeanEntry,
   normalizeScaScore,
+  normalizeSingleDosePortions,
+  checkSingleDoseConsistency,
 } from "../src/types/bean.ts";
 import { BeanSearchIndex } from "../src/services/beanSearch.ts";
 
@@ -412,5 +414,90 @@ assert(bagWithSca.scaScore === 90.25 && bagWithSca.batches?.[bagWithSca.batches.
 const scaIndex = new BeanSearchIndex([scaBean]);
 assert(scaIndex.search("88.75").length === 1, "BeanSearchIndex matches exact SCA score");
 assert(scaIndex.search("sca").length === 1, "BeanSearchIndex matches 'sca' token for scored beans");
+
+// 12. Test Single-Dose Portions & Weight Consistency Checking
+assert(normalizeSingleDosePortions(undefined) === undefined, "normalizeSingleDosePortions keeps undefined");
+assert(normalizeSingleDosePortions("") === undefined, "normalizeSingleDosePortions keeps empty string as undefined");
+assert(normalizeSingleDosePortions("0") === 0, "normalizeSingleDosePortions preserves 0");
+assert(normalizeSingleDosePortions(12.4) === 12, "normalizeSingleDosePortions rounds to integer");
+assert(normalizeSingleDosePortions(-3) === undefined, "normalizeSingleDosePortions rejects negative counts");
+
+assert(checkSingleDoseConsistency(250, undefined, 18.0).isConsistent, "Unfilled single doses skip consistency warning");
+assert(checkSingleDoseConsistency(216, 12, 18.0).isConsistent, "216g / 12 = 18.0g matches desired 18.0g");
+assert(checkSingleDoseConsistency(220, 12, 18.0).isConsistent, "220g / 12 = 18.33g is within tolerance of 18.0g");
+assert(!checkSingleDoseConsistency(250, 10, 18.0).isConsistent, "250g / 10 = 25.0g triggers mismatch vs 18.0g");
+assert(!checkSingleDoseConsistency(100, 10, 18.0).isConsistent, "100g / 10 = 10.0g triggers mismatch vs 18.0g");
+assert(!checkSingleDoseConsistency(100, 0, 18.0).isConsistent, "100g with 0 single doses triggers mismatch");
+assert(checkSingleDoseConsistency(0, 0, 18.0).isConsistent, "0g with 0 single doses is consistent");
+
+const tubeBean = createNewBeanEntry({
+  name: "Worka Tubes",
+  roaster: "Sey",
+  totalGrams: 180,
+  remainingGrams: 180,
+  singleDosePortions: 10,
+  targetDose: 18.0,
+});
+assert(tubeBean.singleDosePortions === 10, "createNewBeanEntry stores singleDosePortions");
+
+const clonedTubes = cloneBeanAsNewEntry(tubeBean);
+assert(clonedTubes.singleDosePortions === 10, "cloneBeanAsNewEntry preserves singleDosePortions");
+const clonedBagOnly = cloneBeanAsNewEntry(tubeBean, { singleDosePortions: undefined });
+assert(clonedBagOnly.singleDosePortions === undefined, "cloneBeanAsNewEntry allows clearing singleDosePortions to bag mode");
+
+const afterTubeShot = deductBeanDose(tubeBean, 18.0, "2026-12-11T15:00:00Z");
+assert(
+  afterTubeShot.remainingGrams === 162 && afterTubeShot.singleDosePortions === 9,
+  "deductBeanDose decrements both weight and 1 single-dose portion"
+);
+
+const batchlessOneLeft: PantaBean = {
+  ...tubeBean,
+  batches: undefined,
+  remainingGrams: 18,
+  singleDosePortions: 1,
+};
+const afterLastTube = deductBeanDose(batchlessOneLeft, 18.0);
+assert(
+  afterLastTube.remainingGrams === 0 && afterLastTube.singleDosePortions === 0,
+  "deductBeanDose decrements last single-dose portion to 0 even when weight hits 0g"
+);
+const afterZeroTube = deductBeanDose(afterLastTube, 18.0);
+assert(
+  afterZeroTube.remainingGrams === 0 && afterZeroTube.singleDosePortions === 0,
+  "deductBeanDose clamps singleDosePortions at 0"
+);
+
+const bagModeAfterShot = deductBeanDose({ ...sampleBeans[0], totalGrams: 250, remainingGrams: 250, singleDosePortions: undefined }, 18.0);
+assert(
+  bagModeAfterShot.singleDosePortions === undefined && bagModeAfterShot.remainingGrams === 232,
+  "deductBeanDose leaves undefined singleDosePortions untouched in bag mode"
+);
+
+let multiTubeBean = addBagToBean(
+  {
+    ...tubeBean,
+    id: "multi-tube-bean",
+    batchId: "tube-bag-1",
+    batches: [
+      { id: "tube-bag-1", weight: 180, weightRemaining: 18, singleDosePortions: 1, archived: false },
+    ],
+    remainingGrams: 18,
+    singleDosePortions: 1,
+  },
+  { id: "tube-bag-2", weight: 216, remainingGrams: 216, singleDosePortions: 12, roastDate: "2026-12-11" }
+);
+assert(multiTubeBean.singleDosePortions === 13 && multiTubeBean.remainingGrams === 234, "addBagToBean sums active singleDosePortions");
+multiTubeBean = deductBeanDose(multiTubeBean, 18.0);
+assert(
+  multiTubeBean.singleDosePortions === 12 && multiTubeBean.remainingGrams === 216,
+  "deductBeanDose rolls over singleDosePortions across multi-batch bags"
+);
+
+const dedupedTubes = deduplicateBeans([
+  { ...tubeBean, remainingGrams: 162, singleDosePortions: 9, weightTracked: true, updatedAt: "2026-12-11T12:00:00Z" },
+  { ...tubeBean, remainingGrams: 250, singleDosePortions: undefined, weightTracked: false, updatedAt: "2026-12-10T12:00:00Z" },
+]);
+assert(dedupedTubes.length === 1 && dedupedTubes[0].singleDosePortions === 9, "deduplicateBeans preserves tracked singleDosePortions");
 
 console.log("\n🎉 ALL TESTS PASSED SUCCESSFULLY!");

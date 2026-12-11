@@ -34,6 +34,7 @@ export interface PantaBean {
   weightTracked?: boolean;            // False when imported from unweighted history without explicit bag weight
   totalGrams: number;                 // Starting/active bag weight (e.g. 250g; 0 if untracked/empty)
   remainingGrams: number;             // Decremented automatically per shot dose
+  singleDosePortions?: number;        // Optional count of pre-weighed single-dose canisters/tubes
   lifetimeShotCount?: number;         // Cached historical shot count from Decaid + local shots
   lifetimeConsumedGrams?: number;     // Cached historical coffee consumed in grams across bags
   isFrozen: boolean;                  // Freezer storage flag
@@ -59,10 +60,12 @@ export interface BeanBatchSummary {
   id: string;
   weight?: number;
   weightRemaining?: number;
+  singleDosePortions?: number;
   qualityScore?: number;
   roastDate?: string;
   frozen?: boolean;
   archived?: boolean;
+  extras?: Record<string, unknown>;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -151,6 +154,7 @@ export function createNewBeanEntry(params: {
   weightTracked?: boolean;
   totalGrams: number;
   remainingGrams?: number;
+  singleDosePortions?: number;
   lifetimeShotCount?: number;
   lifetimeConsumedGrams?: number;
   isFrozen?: boolean;
@@ -200,6 +204,7 @@ export function createNewBeanEntry(params: {
     recommendedRestDays: params.recommendedRestDays ?? 14,
     totalGrams: resolvedTotal,
     remainingGrams: resolvedRemaining,
+    singleDosePortions: normalizeSingleDosePortions(params.singleDosePortions),
     lifetimeShotCount: params.lifetimeShotCount,
     lifetimeConsumedGrams: params.lifetimeConsumedGrams,
     isFrozen: Boolean(params.isFrozen),
@@ -269,6 +274,10 @@ export function cloneBeanAsNewEntry(source: PantaBean, overrides?: Partial<Panta
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
     ...overrides,
+    singleDosePortions:
+      overrides && "singleDosePortions" in overrides
+        ? normalizeSingleDosePortions(overrides.singleDosePortions)
+        : normalizeSingleDosePortions(source.singleDosePortions),
     batchId: overrides?.batchId,
     batches: overrides?.batches,
     weightTracked: overrides?.weightTracked ?? true,
@@ -286,6 +295,93 @@ export function normalizeScaScore(score: unknown): number | undefined {
   const n = typeof score === "number" ? score : Number(score);
   if (!Number.isFinite(n) || n <= 0 || n > 100) return undefined;
   return Math.round(n * 100) / 100;
+}
+
+export function normalizeSingleDosePortions(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n) || n < 0) return undefined;
+  return Math.round(n);
+}
+
+export interface SingleDoseConsistencyResult {
+  isConsistent: boolean;
+  impliedDoseGrams: number | null;
+  desiredDoseGrams: number;
+  differenceGrams: number | null;
+  toleranceGrams: number;
+  reason?: string;
+}
+
+/**
+ * Verifies whether remainingGrams / singleDosePortions matches the desired shot dose within tolerance.
+ */
+export function checkSingleDoseConsistency(
+  remainingGrams: number,
+  singleDosePortions: number | undefined,
+  desiredDoseGrams: number,
+  options?: { toleranceRatio?: number; minToleranceGrams?: number }
+): SingleDoseConsistencyResult {
+  const safeDesired =
+    typeof desiredDoseGrams === "number" && Number.isFinite(desiredDoseGrams) && desiredDoseGrams > 0
+      ? desiredDoseGrams
+      : 18.0;
+  const toleranceRatio = options?.toleranceRatio ?? 0.08;
+  const minToleranceGrams = options?.minToleranceGrams ?? 1.0;
+  const toleranceGrams =
+    Math.round(Math.max(minToleranceGrams, safeDesired * toleranceRatio) * 100) / 100;
+
+  if (singleDosePortions === undefined) {
+    return {
+      isConsistent: true,
+      impliedDoseGrams: null,
+      desiredDoseGrams: safeDesired,
+      differenceGrams: null,
+      toleranceGrams,
+    };
+  }
+
+  const safeRemaining =
+    typeof remainingGrams === "number" && Number.isFinite(remainingGrams) && remainingGrams > 0
+      ? remainingGrams
+      : 0;
+
+  if (singleDosePortions === 0) {
+    if (safeRemaining <= 0.05) {
+      return {
+        isConsistent: true,
+        impliedDoseGrams: 0,
+        desiredDoseGrams: safeDesired,
+        differenceGrams: 0,
+        toleranceGrams,
+      };
+    }
+    return {
+      isConsistent: false,
+      impliedDoseGrams: null,
+      desiredDoseGrams: safeDesired,
+      differenceGrams: roundGrams(safeRemaining),
+      toleranceGrams,
+      reason: `Remaining weight is ${roundGrams(safeRemaining)}g, but 0 single doses are specified.`,
+    };
+  }
+
+  const impliedDoseGrams = Math.round((safeRemaining / singleDosePortions) * 100) / 100;
+  const differenceGrams = Math.round(Math.abs(impliedDoseGrams - safeDesired) * 100) / 100;
+  const isConsistent = differenceGrams <= toleranceGrams;
+
+  return {
+    isConsistent,
+    impliedDoseGrams,
+    desiredDoseGrams: safeDesired,
+    differenceGrams,
+    toleranceGrams,
+    ...(isConsistent
+      ? {}
+      : {
+          reason: `${roundGrams(safeRemaining)}g ÷ ${singleDosePortions} doses = ${impliedDoseGrams.toFixed(1)}g/dose, which differs from desired ${safeDesired.toFixed(1)}g dose by ${differenceGrams.toFixed(1)}g.`,
+        }),
+  };
 }
 
 /**
@@ -314,6 +410,7 @@ export function addBagToBean(
     id?: string;
     weight: number;
     remainingGrams?: number;
+    singleDosePortions?: number;
     roastDate?: string;
     scaScore?: number;
     isFrozen?: boolean;
@@ -343,6 +440,7 @@ export function addBagToBean(
             id: bean.batchId || `local-batch-${bean.id}`,
             weight: bean.totalGrams,
             weightRemaining: bean.remainingGrams,
+            ...(bean.singleDosePortions !== undefined ? { singleDosePortions: bean.singleDosePortions } : {}),
             roastDate: bean.roastDate,
             frozen: bean.isFrozen,
             archived: (bean.remainingGrams || 0) <= 0,
@@ -353,10 +451,12 @@ export function addBagToBean(
       : [];
 
   const newBatchScore = normalizeScaScore(bag.scaScore);
+  const normalizedBagPortions = normalizeSingleDosePortions(bag.singleDosePortions);
   const newBatch: BeanBatchSummary = {
     id: bag.id || generateUUID(),
     weight: safeWeight,
     weightRemaining: safeRemaining,
+    ...(normalizedBagPortions !== undefined ? { singleDosePortions: normalizedBagPortions } : {}),
     ...(newBatchScore !== undefined ? { qualityScore: newBatchScore } : {}),
     roastDate: bag.roastDate || todayStr,
     frozen: Boolean(bag.isFrozen),
@@ -375,6 +475,13 @@ export function addBagToBean(
   const activeRemaining = roundGrams(
     activeBatches.reduce((sum, b) => sum + (b.weightRemaining ?? b.weight ?? 0), 0)
   );
+  const activeSingleDoseBatches = activeBatches.filter(
+    (b) => typeof b.singleDosePortions === "number"
+  );
+  const activeSingleDoses =
+    activeSingleDoseBatches.length > 0
+      ? activeSingleDoseBatches.reduce((sum, b) => sum + (b.singleDosePortions ?? 0), 0)
+      : undefined;
   const primaryActive =
     activeBatches.find((b) => (b.weightRemaining ?? b.weight ?? 0) > 0) || newBatch;
 
@@ -386,6 +493,7 @@ export function addBagToBean(
     weightTracked: true,
     totalGrams: activeTotal,
     remainingGrams: activeRemaining,
+    singleDosePortions: activeSingleDoses,
     roastDate: !hadRemainingBefore ? bag.roastDate || bean.roastDate : bean.roastDate,
     isFrozen: !hadRemainingBefore ? Boolean(bag.isFrozen) : bean.isFrozen,
     frozenDate: !hadRemainingBefore
@@ -434,6 +542,24 @@ export function deductBeanDose(
       return a.idx - b.idx;
     });
 
+    if (safeDose > 0) {
+      const doseBatchIndices = nextBatches
+        .map((b, idx) => ({ b, idx }))
+        .filter(({ b }) => !b.archived && typeof b.singleDosePortions === "number" && b.singleDosePortions > 0);
+      doseBatchIndices.sort((a, b) => {
+        if (bean.batchId) {
+          if (a.b.id === bean.batchId && b.b.id !== bean.batchId) return -1;
+          if (b.b.id === bean.batchId && a.b.id !== bean.batchId) return 1;
+        }
+        return a.idx - b.idx;
+      });
+      if (doseBatchIndices.length > 0) {
+        const doseTarget = nextBatches[doseBatchIndices[0].idx];
+        doseTarget.singleDosePortions = Math.max(0, Math.round(doseTarget.singleDosePortions!) - 1);
+        doseTarget.updatedAt = nowIso;
+      }
+    }
+
     let remainingToDeduct = safeDose;
     for (let i = 0; i < activeIndices.length && remainingToDeduct > 0; i++) {
       const target = nextBatches[activeIndices[i].idx];
@@ -455,6 +581,17 @@ export function deductBeanDose(
     const activeTotal = roundGrams(
       activeBatches.reduce((sum, b) => sum + (b.weight ?? 0), 0)
     );
+    const activeSingleDoseBatches = activeBatches.filter(
+      (b) => typeof b.singleDosePortions === "number"
+    );
+    const nextSingleDosePortions =
+      activeSingleDoseBatches.length > 0
+        ? activeSingleDoseBatches.reduce((sum, b) => sum + (b.singleDosePortions ?? 0), 0)
+        : typeof bean.singleDosePortions === "number" && Number.isFinite(bean.singleDosePortions)
+        ? safeDose > 0
+          ? Math.max(0, Math.round(bean.singleDosePortions) - 1)
+          : Math.round(bean.singleDosePortions)
+        : undefined;
     const nextPrimary =
       activeBatches.find((b) => (b.weightRemaining ?? b.weight ?? 0) > 0) || activeBatches[0];
 
@@ -464,6 +601,7 @@ export function deductBeanDose(
       batches: nextBatches,
       totalGrams: activeTotal > 0 ? activeTotal : bean.totalGrams,
       remainingGrams: totalRemaining,
+      singleDosePortions: nextSingleDosePortions,
       updatedAt: nowIso,
       ...statsPatch,
     };
@@ -473,10 +611,17 @@ export function deductBeanDose(
     typeof bean.remainingGrams === "number" && Number.isFinite(bean.remainingGrams)
       ? bean.remainingGrams
       : bean.totalGrams || 250;
+  const nextSingleDosePortions =
+    typeof bean.singleDosePortions === "number" && Number.isFinite(bean.singleDosePortions)
+      ? safeDose > 0
+        ? Math.max(0, Math.round(bean.singleDosePortions) - 1)
+        : Math.round(bean.singleDosePortions)
+      : undefined;
 
   return {
     ...bean,
     remainingGrams: Math.max(0, roundGrams(currentRemaining - safeDose)),
+    ...(nextSingleDosePortions !== undefined ? { singleDosePortions: nextSingleDosePortions } : {}),
     updatedAt: nowIso,
     ...statsPatch,
   };
@@ -776,6 +921,10 @@ function mergeDuplicatePair(a: PantaBean, b: PantaBean): PantaBean {
     batchId: primary.batchId ?? secondary.batchId,
     ...(mergedBatches ? { batches: mergedBatches } : {}),
     scaScore: primary.scaScore ?? secondary.scaScore,
+    singleDosePortions:
+      primary.singleDosePortions !== undefined
+        ? primary.singleDosePortions
+        : secondary.singleDosePortions,
     weightTracked: primary.weightTracked !== undefined ? primary.weightTracked : secondary.weightTracked,
     tastingNotes: Array.from(new Set([...(primary.tastingNotes || []), ...(secondary.tastingNotes || [])])),
     ...(mergedShotCount !== undefined ? { lifetimeShotCount: mergedShotCount } : {}),
