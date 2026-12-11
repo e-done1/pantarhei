@@ -1891,7 +1891,12 @@ export function App() {
       )}
 
       {/* Fixed Bottom-Right Quick Action Buttons (Right-to-Left: Exit, Settings, Sleep) */}
-      {!isExtracting && (
+      {!isExtracting &&
+        mainPaneView === "graph" &&
+        !isSettingsOpen &&
+        !showSummaryModal &&
+        editingPresetSlot === null &&
+        !isConnectModalOpen && (
         <div
           className="fixed bottom-3 right-4 z-30 flex items-center gap-2.5"
           aria-label="Quick System Controls"
