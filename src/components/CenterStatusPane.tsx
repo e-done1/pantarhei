@@ -5,6 +5,13 @@ import { buildShotCardShareUrl } from "../services/shotCardShare.ts";
 import type { PantaBean } from "../types/bean.ts";
 import QRCode from "qrcode";
 import {
+  extractStepMarkers,
+  calculateStepLayout,
+  drawStepTransitionLines,
+  drawStepBadges,
+  type StepMarker,
+} from "../utils/stepMarkers.ts";
+import {
   Thermometer,
   Gauge,
   Sparkles,
@@ -62,33 +69,6 @@ export interface DerivativePoint {
   flowAcc: number;
   pressureDrop: number;
 }
-
-interface StepMarker {
-  timeSeconds: number;
-  name: string;
-  frameIndex?: number;
-}
-
-const drawRoundRect = (
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
-) => {
-  if (typeof ctx.roundRect === "function") {
-    ctx.roundRect(x, y, w, h, r);
-  } else {
-    const radius = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
-    ctx.moveTo(x + radius, y);
-    ctx.arcTo(x + w, y, x + w, y + h, radius);
-    ctx.arcTo(x + w, y + h, x, y + h, radius);
-    ctx.arcTo(x, y + h, x, y, radius);
-    ctx.arcTo(x, y, x + w, y, radius);
-    ctx.closePath();
-  }
-};
 
 export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   machine,
@@ -315,54 +295,10 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   }, [lastShotSummary, lastShotBean, gatewayLocalIp]);
 
   // Extract Step Transitions from Shot Telemetry (preferring real DE1 profile step names & frame indices)
-  const stepMarkers: StepMarker[] = React.useMemo(() => {
-    if (lastShotHistory.length === 0) return [];
-    const markers: StepMarker[] = [];
-    let prevName = "";
-    let prevFrame: number | undefined = undefined;
-
-    lastShotHistory.forEach((pt) => {
-      const frame = typeof pt.profileFrame === "number" ? pt.profileFrame : undefined;
-      const profileStepName =
-        frame !== undefined && Array.isArray(lastShotProfileSteps)
-          ? lastShotProfileSteps[frame]?.name?.trim()
-          : undefined;
-      const explicitStepName = pt.stepName?.trim();
-      let displayName: string;
-      if (explicitStepName) {
-        displayName = explicitStepName;
-      } else if (profileStepName) {
-        displayName = profileStepName;
-      } else {
-        const rawPhase: string = pt.phase || "extraction";
-        displayName =
-          rawPhase === "preinfusion"
-            ? "Pre-infusion"
-            : rawPhase === "soak"
-            ? "Soak"
-            : rawPhase === "extraction"
-            ? "Extraction"
-            : rawPhase === "decline"
-            ? "Decline"
-            : rawPhase.charAt(0).toUpperCase() + rawPhase.slice(1);
-      }
-
-      const frameChanged = frame !== undefined && frame !== prevFrame;
-      const nameChanged = frame === undefined && displayName !== prevName;
-
-      if (markers.length === 0 || frameChanged || nameChanged) {
-        prevName = displayName;
-        prevFrame = frame;
-        markers.push({
-          timeSeconds: pt.timeSeconds,
-          name: displayName,
-          frameIndex: frame,
-        });
-      }
-    });
-
-    return markers;
-  }, [lastShotHistory, lastShotProfileSteps]);
+  const stepMarkers: StepMarker[] = React.useMemo(
+    () => extractStepMarkers(lastShotHistory, lastShotProfileSteps),
+    [lastShotHistory, lastShotProfileSteps]
+  );
 
   // High-Resolution Large Telemetry Graph Rendering with Full Axis Reference Numbers & Step Transitions
   useEffect(() => {
@@ -462,121 +398,19 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     }
 
     // 3. Profile Step Indications (First Step name between left axis and first step, plus staggered vertical lines with glued text)
-    const badgeH = 17;
-    const tierStepH = 22;
-    let transitionItems: Array<{
-      index: number;
-      name: string;
-      timeSeconds: number;
-      lineX: number;
-      badgeX: number;
-      label: string;
-      width: number;
-      tier: number;
-    }> = [];
-    let firstStepData: {
-      name: string;
-      endTime: number;
-      endX: number;
-      label: string;
-      badgeW: number;
-      badgeX: number;
-      tier: number;
-    } | null = null;
-
-    if (stepMarkers.length > 0) {
-      ctx.font = "bold 9px ui-monospace, monospace";
-
-      // A. First step details (between start point on left of graph and first transition line)
-      const firstStepName = stepMarkers[0].name;
-      const firstStepEndTime = stepMarkers.length > 1 ? stepMarkers[1].timeSeconds : finalTime;
-      const firstStepEndX = getX(firstStepEndTime);
-      const firstStepWidthAvail = firstStepEndX - padLeft;
-      const firstStepLabel =
-        firstStepWidthAvail > 90
-          ? `${firstStepName} (0-${firstStepEndTime.toFixed(1)}s)`
-          : firstStepName;
-      const firstBadgeW = Math.max(54, ctx.measureText(firstStepLabel).width + 14);
-      const firstBadgeX = Math.max(
-        padLeft + firstBadgeW / 2 + 2,
-        Math.min(padLeft + plotW - firstBadgeW / 2 - 2, (padLeft + firstStepEndX) / 2)
-      );
-
-      firstStepData = {
-        name: firstStepName,
-        endTime: firstStepEndTime,
-        endX: firstStepEndX,
-        label: firstStepLabel,
-        badgeW: firstBadgeW,
-        badgeX: firstBadgeX,
-        tier: 0,
-      };
-
-      // B. Transition items (step 1..N-1)
-      transitionItems = stepMarkers.slice(1).map((marker, idx) => {
-        const lineX = getX(marker.timeSeconds);
-        const label = `${marker.name} (${marker.timeSeconds.toFixed(1)}s)`;
-        const width = Math.max(60, ctx.measureText(label).width + 14);
-        const badgeX = Math.max(padLeft + width / 2 + 2, Math.min(padLeft + plotW - width / 2 - 2, lineX));
-        return {
-          index: idx + 1,
-          name: marker.name,
-          timeSeconds: marker.timeSeconds,
-          lineX,
-          badgeX,
-          label,
-          width,
-          tier: 0,
-        };
-      }).filter((item) => item.lineX > padLeft && item.lineX < padLeft + plotW - 6);
-
-      // C. Collision detection & Tier allocation
-      const allLayoutItems = [
-        { isFirstStep: true, badgeX: firstBadgeX, width: firstBadgeW, tier: 0 },
-        ...transitionItems.map((t) => ({ isFirstStep: false, badgeX: t.badgeX, width: t.width, tier: 0, original: t }))
-      ];
-
-      allLayoutItems.forEach((item, i) => {
-        if (i === 0) {
-          item.tier = 0;
-          return;
-        }
-        const conflictingTiers = new Set<number>();
-        for (let j = 0; j < i; j++) {
-          const prev = allLayoutItems[j];
-          const dist = Math.abs(item.badgeX - prev.badgeX);
-          const minClearance = (item.width + prev.width) / 2 + 8;
-          if (dist < minClearance) {
-            conflictingTiers.add(prev.tier);
-          }
-        }
-        let tier = 0;
-        while (conflictingTiers.has(tier)) {
-          tier++;
-        }
-        item.tier = tier;
-        if (!item.isFirstStep) {
-          (item as any).original.tier = tier;
-        }
-      });
-
-      // D. Draw vertical dashed step lines from staggered heights down to bottom of plot
-      transitionItems.forEach((item) => {
-        const badgeY = padTop + 4 + item.tier * tierStepH;
-        const lineStartY = badgeY + badgeH;
-        const lineEndY = padTop + plotH;
-
-        ctx.save();
-        ctx.setLineDash([4, 3]);
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.32)";
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(item.lineX, lineStartY);
-        ctx.lineTo(item.lineX, lineEndY);
-        ctx.stroke();
-        ctx.restore();
-      });
-    }
+    ctx.font = "bold 9px ui-monospace, monospace";
+    const stepLayout = calculateStepLayout({
+      stepMarkers,
+      padLeft,
+      plotW,
+      padTop,
+      plotH,
+      finalTime,
+      maxSeconds,
+      measureTextWidth: (text) => ctx.measureText(text).width,
+      isLive: false,
+    });
+    drawStepTransitionLines(ctx, stepLayout);
 
     // Border around plot area
     ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
@@ -688,94 +522,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     }
 
     // 4.5 Glued Step Badges and First Step Label (Rendered on top of curves for maximum clarity)
-    if (firstStepData) {
-      const firstTier = firstStepData.tier;
-      const firstBadgeY = padTop + 4 + firstTier * tierStepH;
-      const firstBoxX = firstStepData.badgeX - firstStepData.badgeW / 2;
-      const firstBoxY = firstBadgeY;
-
-      // Subtle horizontal guide line spanning between left axis (padLeft) and first transition line
-      if (firstStepData.endX > padLeft) {
-        const x0 = padLeft;
-        const x1 = firstStepData.endX;
-        const midY = firstBoxY + badgeH / 2;
-
-        ctx.save();
-        ctx.setLineDash([2, 3]);
-        ctx.strokeStyle = "rgba(251, 191, 36, 0.4)";
-        ctx.lineWidth = 1;
-
-        if (firstBoxX - (x0 + 4) > 6) {
-          ctx.beginPath();
-          ctx.moveTo(x0 + 2, midY);
-          ctx.lineTo(firstBoxX - 4, midY);
-          ctx.stroke();
-        }
-        if ((x1 - 4) - (firstBoxX + firstStepData.badgeW) > 6) {
-          ctx.beginPath();
-          ctx.moveTo(firstBoxX + firstStepData.badgeW + 4, midY);
-          ctx.lineTo(x1 - 4, midY);
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-
-      // First step badge glued nicely in the interval
-      ctx.fillStyle = "rgba(15, 20, 28, 0.94)";
-      ctx.strokeStyle = "rgba(251, 191, 36, 0.55)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      drawRoundRect(ctx, firstBoxX, firstBoxY, firstStepData.badgeW, badgeH, 4);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = "#fde68a";
-      ctx.font = "bold 9px ui-monospace, monospace";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(firstStepData.label, firstStepData.badgeX, firstBoxY + badgeH / 2);
-    }
-
-    // Subsequent transition step badges glued directly on top of their vertical indication lines
-    transitionItems.forEach((item) => {
-      const badgeY = padTop + 4 + item.tier * tierStepH;
-      const lineStartY = badgeY + badgeH;
-      const boxX = item.badgeX - item.width / 2;
-      const boxY = badgeY;
-
-      // Metallic anchor dot connecting line to badge
-      ctx.fillStyle = "#fbbf24";
-      ctx.beginPath();
-      ctx.arc(item.lineX, lineStartY, 2, 0, Math.PI * 2);
-      ctx.fill();
-
-      // If line is offset due to plot-edge clamping, draw connecting bridge
-      if (Math.abs(item.lineX - item.badgeX) > 1) {
-        ctx.save();
-        ctx.strokeStyle = "rgba(251, 191, 36, 0.5)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(item.lineX, lineStartY);
-        ctx.lineTo(item.badgeX, badgeY + badgeH);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Pill badge glued right on top of the vertical line
-      ctx.fillStyle = "rgba(15, 20, 28, 0.94)";
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.30)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      drawRoundRect(ctx, boxX, boxY, item.width, badgeH, 4);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = "#fbbf24";
-      ctx.font = "bold 9px ui-monospace, monospace";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(item.label, item.badgeX, boxY + badgeH / 2);
-    });
+    drawStepBadges(ctx, stepLayout, padLeft);
 
     // 4.6 Channeling Suspect Flags & Starting Point Warning Signs (Crimson Red #ef4444)
     if (visibility.channelFlags && channelingEvents.length > 0) {

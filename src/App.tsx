@@ -1580,6 +1580,7 @@ export function App() {
           onStopShot={handleStopShot}
           bean={activeBean}
           profileTitle={activeProfileTitle}
+          profileSteps={activeProfile?.steps}
         />
       ) : (
         /* 3. Mode A: Ready / Idle Cockpit */

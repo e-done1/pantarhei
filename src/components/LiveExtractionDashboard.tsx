@@ -5,6 +5,12 @@ import { RaceGoButton } from "./RaceGoButton.tsx";
 import { NeedleGauge } from "./NeedleGauge.tsx";
 import type { GoButtonViewModel } from "../types/cockpitTabs.ts";
 import { AlertTriangle, Coffee, Sparkles } from "lucide-react";
+import {
+  extractStepMarkers,
+  calculateStepLayout,
+  drawStepTransitionLines,
+  drawStepBadges,
+} from "../utils/stepMarkers.ts";
 
 interface LiveExtractionDashboardProps {
   currentPoint: TelemetryPoint;
@@ -17,6 +23,7 @@ interface LiveExtractionDashboardProps {
   onStopShot: () => void;
   bean?: PantaBean;
   profileTitle?: string;
+  profileSteps?: Array<{ name?: string }>;
 }
 
 export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = ({
@@ -29,6 +36,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
   onStopShot,
   bean,
   profileTitle,
+  profileSteps,
 }) => {
   const chartCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -67,6 +75,12 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
     autoTareBeforeStart: false,
   };
 
+  // Extract real-time step transitions from live telemetry
+  const stepMarkers = React.useMemo(
+    () => extractStepMarkers(history, profileSteps),
+    [history, profileSteps]
+  );
+
   // High-performance 60fps telemetry graph rendering with full numeric indications
   useEffect(() => {
     const canvas = chartCanvasRef.current;
@@ -87,7 +101,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
     // Padding for axes labels & numeric indicators (matches middle pane)
     const padLeft = 48;   // Left Y-axis (Pressure & Flow reference numbers)
     const padRight = 44;  // Right Y-axis (Weight reference numbers)
-    const padTop = 18;
+    const padTop = 24;    // Space for height-aware step transition badges
     const padBottom = 26; // Bottom X-axis (Time reference numbers)
 
     const plotW = Math.max(10, width - padLeft - padRight);
@@ -170,92 +184,110 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
       ctx.fillText(`${sec}s`, x, padTop + plotH + 7);
     }
 
+    // 2.5. Real-time Profile Step Indications (height-aware non-overlapping layout)
+    ctx.font = "bold 9px ui-monospace, monospace";
+    const stepLayout = calculateStepLayout({
+      stepMarkers,
+      padLeft,
+      plotW,
+      padTop,
+      plotH,
+      finalTime: Math.max(safeTime, validHistTime),
+      maxSeconds,
+      measureTextWidth: (text) => ctx.measureText(text).width,
+      isLive: true,
+    });
+    drawStepTransitionLines(ctx, stepLayout);
+
     // Border around plot area
     ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
     ctx.strokeRect(padLeft, padTop, plotW, plotH);
 
-    if (history.length < 2) return;
-
-    // 3. Draw Target Pressure Curve (dashed)
-    ctx.save();
-    ctx.setLineDash([4, 4]);
-    ctx.strokeStyle = "rgba(253, 186, 116, 0.4)";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    history.forEach((pt, idx) => {
-      const x = getX(pt.timeSeconds);
-      const y = getYPressure(pt.targetPressure);
-      if (idx === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-    ctx.restore();
-
-    // 4. Draw Scale Weight Accumulation (purple #a855f7)
-    ctx.strokeStyle = "#a855f7";
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    history.forEach((pt, idx) => {
-      const x = getX(pt.timeSeconds);
-      const y = getYWeight(pt.weight);
-      if (idx === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-
-    // 5. Draw Gravimetric Weight Flow Curve (dark espresso brown #78350f)
-    ctx.strokeStyle = "#78350f";
-    ctx.lineWidth = 3.0;
-    ctx.beginPath();
-    history.forEach((pt, idx) => {
-      const x = getX(pt.timeSeconds);
-      const y = getYFlow(pt.weightFlow);
-      if (idx === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-
-    // 6. Draw Water Flow Curve (sky blue #38bdf8)
-    ctx.strokeStyle = "#38bdf8";
-    ctx.lineWidth = 2.8;
-    ctx.beginPath();
-    history.forEach((pt, idx) => {
-      const x = getX(pt.timeSeconds);
-      const y = getYFlow(pt.flow);
-      if (idx === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-
-    // 7. Draw Live Pressure Curve (green #10b981)
-    ctx.strokeStyle = "#10b981";
-    ctx.lineWidth = 3.4;
-    ctx.shadowColor = "rgba(16, 185, 129, 0.5)";
-    ctx.shadowBlur = 8;
-    ctx.beginPath();
-    history.forEach((pt, idx) => {
-      const x = getX(pt.timeSeconds);
-      const y = getYPressure(pt.pressure);
-      if (idx === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-    ctx.shadowBlur = 0;
-
-    // 8. Moving live cursor line at current head
-    const currentX = getX(safeTime);
-    if (currentX >= padLeft && currentX <= padLeft + plotW) {
+    if (history.length >= 2) {
+      // 3. Draw Target Pressure Curve (dashed)
       ctx.save();
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = "rgba(253, 186, 116, 0.4)";
       ctx.lineWidth = 1.5;
-      ctx.setLineDash([2, 3]);
       ctx.beginPath();
-      ctx.moveTo(currentX, padTop);
-      ctx.lineTo(currentX, padTop + plotH);
+      history.forEach((pt, idx) => {
+        const x = getX(pt.timeSeconds);
+        const y = getYPressure(pt.targetPressure);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
       ctx.stroke();
       ctx.restore();
+
+      // 4. Draw Scale Weight Accumulation (purple #a855f7)
+      ctx.strokeStyle = "#a855f7";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      history.forEach((pt, idx) => {
+        const x = getX(pt.timeSeconds);
+        const y = getYWeight(pt.weight);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // 5. Draw Gravimetric Weight Flow Curve (dark espresso brown #78350f)
+      ctx.strokeStyle = "#78350f";
+      ctx.lineWidth = 3.0;
+      ctx.beginPath();
+      history.forEach((pt, idx) => {
+        const x = getX(pt.timeSeconds);
+        const y = getYFlow(pt.weightFlow);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // 6. Draw Water Flow Curve (sky blue #38bdf8)
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      history.forEach((pt, idx) => {
+        const x = getX(pt.timeSeconds);
+        const y = getYFlow(pt.flow);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // 7. Draw Live Pressure Curve (green #10b981)
+      ctx.strokeStyle = "#10b981";
+      ctx.lineWidth = 3.4;
+      ctx.shadowColor = "rgba(16, 185, 129, 0.5)";
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      history.forEach((pt, idx) => {
+        const x = getX(pt.timeSeconds);
+        const y = getYPressure(pt.pressure);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // 8. Moving live cursor line at current head
+      const currentX = getX(safeTime);
+      if (currentX >= padLeft && currentX <= padLeft + plotW) {
+        ctx.save();
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(currentX, padTop);
+        ctx.lineTo(currentX, padTop + plotH);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
-  }, [history, currentPoint, targetYield, safeTime, safePressure, safeFlow, safeWeightFlow, safeWeight, safeTargetYield]);
+
+    // 9. Draw height-aware step badges on top of curves and cursor line
+    drawStepBadges(ctx, stepLayout, padLeft);
+  }, [history, currentPoint, targetYield, safeTime, safePressure, safeFlow, safeWeightFlow, safeWeight, safeTargetYield, stepMarkers]);
 
   return (
     <div className="w-full h-full flex flex-col justify-between p-6 select-none bg-decent-dark/95">

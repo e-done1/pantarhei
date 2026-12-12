@@ -210,6 +210,7 @@ class TelemetrySimulatorEngine {
     let targetP = 0;
     let targetF = 0;
     let stepName = "Extraction";
+    let activeFrameIndex = 0;
 
     // Dynamic profile step simulation if an activeProfile with steps is configured
     if (this.activeProfile && this.activeProfile.steps && this.activeProfile.steps.length > 0) {
@@ -221,6 +222,7 @@ class TelemetrySimulatorEngine {
         accumTime += stepDuration;
         if (t <= accumTime || i === this.activeProfile.steps.length - 1) {
           activeStep = step;
+          activeFrameIndex = i;
           stepName = step.name || `Step ${i + 1}`;
           break;
         }
@@ -257,6 +259,7 @@ class TelemetrySimulatorEngine {
       // Default fallback (e.g. Strega lever profile)
       if (t < 5.0) {
         phase = "preinfusion";
+        activeFrameIndex = 0;
         stepName = "Pre-infusion";
         targetP = 2.8;
         targetF = 4.0;
@@ -265,6 +268,7 @@ class TelemetrySimulatorEngine {
         this.currentWeightFlow = 0;
       } else if (t < 8.0) {
         phase = "soak";
+        activeFrameIndex = 1;
         stepName = "Soak";
         targetP = 8.8;
         targetF = 2.2;
@@ -274,7 +278,9 @@ class TelemetrySimulatorEngine {
         this.currentWeightFlow = Math.max(0, progress * 0.8);
       } else {
         phase = "extraction";
-        stepName = t < 18.0 ? "Extraction" : "Decline";
+        const isDecline = t >= 18.0;
+        activeFrameIndex = isDecline ? 3 : 2;
+        stepName = isDecline ? "Decline" : "Extraction";
         const extractTime = t - 8.0;
         targetP = Math.max(5.5, 8.8 - extractTime * 0.18);
         targetF = 1.8 + Math.sin(extractTime / 4) * 0.15;
@@ -299,6 +305,7 @@ class TelemetrySimulatorEngine {
     this.scale.weightFlow = Math.round(this.currentWeightFlow * 10) / 10;
     this.machine.pressure = Math.round(this.currentPressure * 10) / 10;
     this.machine.flow = Math.round(this.currentFlow * 10) / 10;
+    this.machine.profileFrame = activeFrameIndex;
 
     // Live Puck Resistance: R = P / F
     const resistance = this.currentFlow > 0.1 ? this.currentPressure / this.currentFlow : 0;
@@ -320,6 +327,7 @@ class TelemetrySimulatorEngine {
       steamTemperature: 150.0,
       puckResistance: Math.round(resistance * 100) / 100,
       phase,
+      profileFrame: activeFrameIndex,
       stepName,
       channelDetected,
     };
