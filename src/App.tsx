@@ -2014,7 +2014,7 @@ export function App() {
         editingPresetSlot === null &&
         !isConnectModalOpen && (
         <div
-          className="fixed bottom-3 right-4 z-30 flex items-center gap-2.5"
+          className="fixed bottom-4 right-5 z-30 flex items-center gap-3.5"
           aria-label="Quick System Controls"
         >
           <button
@@ -2023,9 +2023,9 @@ export function App() {
             disabled={isMachineActive}
             aria-label="Sleep (Screensaver)"
             title="Trigger Screensaver (Sleep)"
-            className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-slate-900/90 hover:bg-indigo-950/90 border border-indigo-400/50 text-indigo-300 hover:text-indigo-200 flex items-center justify-center shadow-lg backdrop-blur-md active:scale-95 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            className="w-[88px] h-[88px] sm:w-24 sm:h-24 rounded-full bg-slate-900/90 hover:bg-indigo-950/90 border-2 border-indigo-400/75 text-indigo-300 hover:text-indigo-200 flex items-center justify-center shadow-xl backdrop-blur-md active:scale-95 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            <Moon className="w-5 h-5" />
+            <Moon className="w-10 h-10" />
           </button>
 
           <button
@@ -2033,9 +2033,9 @@ export function App() {
             onClick={() => setIsSettingsOpen(true)}
             aria-label="Open Settings"
             title="Settings"
-            className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-slate-900/90 hover:bg-slate-800 border border-sky-400/50 text-sky-300 hover:text-white flex items-center justify-center shadow-lg backdrop-blur-md active:scale-95 transition-all cursor-pointer"
+            className="w-[88px] h-[88px] sm:w-24 sm:h-24 rounded-full bg-slate-900/90 hover:bg-slate-800 border-2 border-sky-400/75 text-sky-300 hover:text-white flex items-center justify-center shadow-xl backdrop-blur-md active:scale-95 transition-all cursor-pointer"
           >
-            <Settings className="w-5 h-5" />
+            <Settings className="w-10 h-10" />
           </button>
 
           <button
@@ -2043,9 +2043,9 @@ export function App() {
             onClick={() => exitDecaidSkin()}
             aria-label="Exit PantaRhei"
             title="Exit PantaRhei to Decaid"
-            className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-slate-900/90 hover:bg-rose-950/90 border border-rose-500/50 text-rose-300 hover:text-rose-200 flex items-center justify-center shadow-lg backdrop-blur-md active:scale-95 transition-all cursor-pointer"
+            className="w-[88px] h-[88px] sm:w-24 sm:h-24 rounded-full bg-slate-900/90 hover:bg-rose-950/90 border-2 border-rose-500/75 text-rose-300 hover:text-rose-200 flex items-center justify-center shadow-xl backdrop-blur-md active:scale-95 transition-all cursor-pointer"
           >
-            <LogOut className="w-5 h-5" />
+            <LogOut className="w-10 h-10" />
           </button>
         </div>
       )}
