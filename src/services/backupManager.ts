@@ -17,6 +17,7 @@ import {
   mergeProfiles,
   mergeBeans,
   mergeShots,
+  sanitizeBackupSettings,
 } from "../types/backup.ts";
 import type { ProfileItem } from "../types/profile.ts";
 import type { PantaBean } from "../types/bean.ts";
@@ -64,7 +65,7 @@ export function buildBackupEnvelope(params: {
     createdAt: now.toISOString(),
     appVersion: APP_VERSION,
     sourceMachine: params.sourceMachine,
-    settings: params.settings,
+    settings: sanitizeBackupSettings(params.settings),
   };
 
   if (params.type === "full") {
@@ -94,7 +95,7 @@ export function downloadBackupFile(envelope: PantaRheiBackupEnvelope): void {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /**
@@ -142,16 +143,31 @@ export function saveAutoBackup(envelope: PantaRheiBackupEnvelope): void {
 
   try {
     const existing = getAutoBackups();
+    // Strip heavy shot telemetry curves so rolling auto-backups fit cleanly inside localStorage quota
+    const compactEnvelope: PantaRheiBackupEnvelope = {
+      ...envelope,
+      settings: sanitizeBackupSettings(envelope.settings),
+      ...(envelope.data
+        ? {
+            data: {
+              ...envelope.data,
+              shots: Array.isArray(envelope.data.shots)
+                ? envelope.data.shots.map((s) => ({ ...s, telemetry: [] }))
+                : [],
+            },
+          }
+        : {}),
+    };
     const entry: AutoBackupEntry = {
-      id: envelope.id,
-      createdAt: envelope.createdAt,
-      type: envelope.type,
+      id: compactEnvelope.id,
+      createdAt: compactEnvelope.createdAt,
+      type: compactEnvelope.type,
       itemCounts: {
-        profiles: envelope.data?.profiles?.length || 0,
-        beans: envelope.data?.beans?.length || 0,
-        shots: envelope.data?.shots?.length || 0,
+        profiles: compactEnvelope.data?.profiles?.length || 0,
+        beans: compactEnvelope.data?.beans?.length || 0,
+        shots: compactEnvelope.data?.shots?.length || 0,
       },
-      envelope,
+      envelope: compactEnvelope,
     };
 
     const updated = [entry, ...existing.filter((e) => e.id !== entry.id)].slice(0, MAX_AUTO_BACKUPS);
@@ -200,13 +216,30 @@ export function executeBackupImport(
     };
   }
 
-  const incomingProfiles = envelope.data?.profiles || [];
-  const incomingBeans = envelope.data?.beans || [];
-  const incomingShots = envelope.data?.shots || [];
+  if (envelope.type === "settings" || !envelope.data) {
+    return {
+      success: true,
+      message: "Settings restored cleanly without modifying existing profiles, beans, or shots.",
+      importedProfiles: [...current.profiles],
+      importedBeans: [...current.beans],
+      importedShots: [...current.shots],
+      restoredSettings: envelope.settings,
+    };
+  }
 
-  const mergedProfiles = mergeProfiles(current.profiles, incomingProfiles, strategy);
-  const mergedBeans = mergeBeans(current.beans, incomingBeans, strategy);
-  const mergedShots = mergeShots(current.shots, incomingShots, strategy);
+  const hasProfiles = Array.isArray(envelope.data.profiles);
+  const hasBeans = Array.isArray(envelope.data.beans);
+  const hasShots = Array.isArray(envelope.data.shots);
+
+  const mergedProfiles = hasProfiles
+    ? mergeProfiles(current.profiles, envelope.data.profiles, strategy)
+    : [...current.profiles];
+  const mergedBeans = hasBeans
+    ? mergeBeans(current.beans, envelope.data.beans, strategy)
+    : [...current.beans];
+  const mergedShots = hasShots
+    ? mergeShots(current.shots, envelope.data.shots, strategy)
+    : [...current.shots];
 
   // Persist updated shot history to storage
   saveShotHistoryToStorage(mergedShots);

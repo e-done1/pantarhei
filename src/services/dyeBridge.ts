@@ -37,6 +37,7 @@ export interface DecaidShotUpdatePayload {
       targetYield?: number;
       coffeeName?: string;
       coffeeRoaster?: string;
+      beanBatchId?: string;
       grinderModel?: string;
       grinderBurrs?: string;
       grinderSetting?: string;
@@ -214,6 +215,9 @@ export function buildDecaidShotPatch(shot: ShotRecord): DecaidShotUpdatePayload 
   const enjoyment = normalizeEnjoymentScore(shot.rating);
 
   const extras: Record<string, unknown> = {
+    ...(shot.extras && typeof shot.extras === "object" && !Array.isArray(shot.extras)
+      ? shot.extras
+      : {}),
     equipmentIds: eqExtras.equipmentIds,
     equipmentNames: eqExtras.equipmentNames,
     tags: Array.isArray(shot.tags) ? shot.tags : [],
@@ -238,6 +242,7 @@ export function buildDecaidShotPatch(shot: ShotRecord): DecaidShotUpdatePayload 
         targetYield: shot.targetYield,
         coffeeName: shot.beanName,
         coffeeRoaster: shot.roaster,
+        ...(shot.beanBatchId ? { beanBatchId: shot.beanBatchId } : {}),
         ...(shot.equipment?.grinder ? { grinderModel: shot.equipment.grinder } : {}),
         ...(shot.equipment?.burrs ? { grinderBurrs: shot.equipment.burrs } : {}),
         ...(shot.grindSetting ? { grinderSetting: shot.grindSetting } : {}),
@@ -265,7 +270,6 @@ export async function readDYE2Store<T = Record<string, unknown>>(
   try {
     const res = await fetch(`${baseUrl}/api/v1/store/${DYE2_PLUGIN_ID}/${encodeURIComponent(key)}`, {
       method: "GET",
-      headers: { "Content-Type": "application/json" },
       signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) return [];

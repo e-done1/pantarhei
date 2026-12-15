@@ -13,6 +13,7 @@ import {
 
 export interface BuildShotCardShareUrlParams {
   hostIp?: string | null;
+  protocol?: string | null;
   webPort?: string | number | null;
   gatewayPort?: number | null;
   shotId?: string | null;
@@ -43,7 +44,14 @@ export interface CoffeeDetailsSnapshot {
 function isLoopbackHost(host?: string | null): boolean {
   if (!host) return true;
   const normalized = host.trim().toLowerCase();
-  return !normalized || normalized === "localhost" || normalized === "127.0.0.1" || normalized === "0.0.0.0";
+  return (
+    !normalized ||
+    normalized === "localhost" ||
+    normalized === "127.0.0.1" ||
+    normalized === "0.0.0.0" ||
+    normalized === "::1" ||
+    normalized === "[::1]"
+  );
 }
 
 export function normalizeStringList(val: unknown): string[] {
@@ -232,11 +240,17 @@ export function buildShotCardShareUrl(params: BuildShotCardShareUrlParams): stri
     : params.fallbackHostname && params.fallbackHostname.trim()
     ? params.fallbackHostname.trim()
     : "localhost";
+  const formattedHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  const rawProto = String(params.protocol || "").trim().toLowerCase();
+  const proto = rawProto === "https:" || rawProto === "https" ? "https:" : "http:";
   const port = params.webPort != null && String(params.webPort).trim() !== ""
     ? String(params.webPort).trim()
     : "27828";
+  const isDefaultPort = (proto === "http:" && port === "80") || (proto === "https:" && port === "443");
 
-  const url = new URL(`http://${host}:${port}/`);
+  const url = isDefaultPort
+    ? new URL(`${proto}//${formattedHost}/`)
+    : new URL(`${proto}//${formattedHost}:${port}/`);
   url.searchParams.set("view", "shot-card");
 
   if (params.gatewayPort && Number.isFinite(params.gatewayPort) && params.gatewayPort !== 8080) {
@@ -285,7 +299,8 @@ export function resolveShotCardGatewayBaseUrl(
       ? parsedPort
       : 8080;
   const host = locationHostname && locationHostname.trim() ? locationHostname.trim() : "localhost";
-  return `http://${host}:${port}`;
+  const formattedHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  return `http://${formattedHost}:${port}`;
 }
 
 export function buildShotCardFilename(coffeeName: string, timestamp: number): string {

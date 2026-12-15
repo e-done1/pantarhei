@@ -265,7 +265,7 @@ export function calculateStepLayout(params: {
 
   const firstTier = allLayoutItems[0].tier;
   const firstBadgeY = padTop + 4 + firstTier * tierStepH;
-  const firstIsActive = isLive && transitionDrafts.length === 0;
+  const firstIsActive = isLive && stepMarkers.length === 1;
 
   const transitions: StepTransitionLayout[] = transitionDrafts.map((item, idx) => {
     const badgeY = padTop + 4 + item.tier * tierStepH;

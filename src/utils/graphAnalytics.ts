@@ -149,7 +149,15 @@ export function parseChannelSensitivityParam(raw: string | null | undefined): Ch
 }
 
 /**
- * First-order derivative of puck resistance (dR/dt) smoothed with a backward 3-point causal window.
+ * Computes puck resistance R = P / F^2 with a low-flow spike guard (flow >= 0.2 mL/s).
+ */
+export function computePuckResistance(pressure: number, flow: number): number {
+  if (!Number.isFinite(pressure) || !Number.isFinite(flow)) return 0;
+  return flow >= 0.2 && pressure > 0 ? Math.round((pressure / (flow * flow)) * 100) / 100 : 0;
+}
+
+/**
+ * First-order derivative of puck resistance (dR/dt) smoothed with a backward time-based causal window (~0.3s).
  */
 export function computeDRdtSeries(history: TelemetryPoint[]): DerivativePoint[] {
   if (!Array.isArray(history) || history.length < 3) return [];
@@ -170,35 +178,45 @@ export function computeDRdtSeries(history: TelemetryPoint[]): DerivativePoint[] 
       continue;
     }
 
-    const iPrev = Math.max(0, i - 3);
-    const dt = history[i].timeSeconds - history[iPrev].timeSeconds;
-
-    if (dt > 0.05) {
-      const rPrev = history[iPrev].puckResistance;
-      const rCurr = history[i].puckResistance;
-      const fPrev = history[iPrev].flow;
-      const fCurr = history[i].flow;
-      const pPrev = history[iPrev].pressure;
-      const pCurr = history[i].pressure;
-
-      const dRdt = (rCurr - rPrev) / dt;
-      const flowAcc = (fCurr - fPrev) / dt;
-      const pressureDrop = (pCurr - pPrev) / dt;
-
-      result.push({
-        timeSeconds: pt.timeSeconds,
-        dRdt: Math.round(dRdt * 100) / 100,
-        flowAcc: Math.round(flowAcc * 100) / 100,
-        pressureDrop: Math.round(pressureDrop * 100) / 100,
-      });
-    } else {
-      result.push({
-        timeSeconds: pt.timeSeconds,
-        dRdt: 0,
-        flowAcc: 0,
-        pressureDrop: 0,
-      });
+    // Time-based backward lookback (>= 0.25s) so 4Hz and 10Hz streams produce consistent rates
+    let iPrev = -1;
+    for (let j = i - 1; j >= 0; j--) {
+      if (pt.timeSeconds - history[j].timeSeconds >= 0.25) {
+        iPrev = j;
+        break;
+      }
     }
+
+    if (iPrev >= 0 && history[iPrev].flow >= 0.2) {
+      const dt = pt.timeSeconds - history[iPrev].timeSeconds;
+      if (dt > 0.05) {
+        const rPrev = history[iPrev].puckResistance;
+        const rCurr = pt.puckResistance;
+        const fPrev = history[iPrev].flow;
+        const fCurr = pt.flow;
+        const pPrev = history[iPrev].pressure;
+        const pCurr = pt.pressure;
+
+        const dRdt = (rCurr - rPrev) / dt;
+        const flowAcc = (fCurr - fPrev) / dt;
+        const pressureDrop = (pCurr - pPrev) / dt;
+
+        result.push({
+          timeSeconds: pt.timeSeconds,
+          dRdt: Math.round(dRdt * 100) / 100,
+          flowAcc: Math.round(flowAcc * 100) / 100,
+          pressureDrop: Math.round(pressureDrop * 100) / 100,
+        });
+        continue;
+      }
+    }
+
+    result.push({
+      timeSeconds: pt.timeSeconds,
+      dRdt: 0,
+      flowAcc: 0,
+      pressureDrop: 0,
+    });
   }
 
   return result;
@@ -215,9 +233,9 @@ export function detectChannelingEvents(
   if (!Array.isArray(history) || history.length < 5 || dRdtSeries.length === 0) return [];
 
   const thresholds = {
-    sensitive: { dRdt: -0.42, flowAcc: 0.12, pressureDrop: 0.20 },
-    moderate: { dRdt: -0.65, flowAcc: 0.20, pressureDrop: 0.15 },
-    low: { dRdt: -1.05, flowAcc: 0.40, pressureDrop: 0.10 },
+    sensitive: { dRdt: -0.42, flowAcc: 0.12, pressureDrop: 0.05 },
+    moderate: { dRdt: -0.65, flowAcc: 0.20, pressureDrop: 0.0 },
+    low: { dRdt: -1.05, flowAcc: 0.40, pressureDrop: -0.10 },
   }[sensitivity];
 
   const events: ChannelingEvent[] = [];

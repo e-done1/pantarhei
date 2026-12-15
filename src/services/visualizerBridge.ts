@@ -163,8 +163,13 @@ export async function uploadShotToVisualizer(
         shotId: shot.id,
         token: cfg.userToken,
         visibility: cfg.visibility,
-        grinder: cfg.defaultGrinder,
-        burrs: cfg.defaultBurrs,
+        grinder: shot.equipment?.grinder || cfg.defaultGrinder,
+        burrs: shot.equipment?.burrs || cfg.defaultBurrs,
+        ...(shot.equipment?.basket || shot.basket
+          ? { basket: shot.equipment?.basket || shot.basket }
+          : {}),
+        ...(shot.equipment?.scale ? { scale: shot.equipment.scale } : {}),
+        ...(cfg.uploadNotes && shot.baristaNotes ? { notes: shot.baristaNotes } : {}),
       }),
       signal: AbortSignal.timeout(5000),
     });

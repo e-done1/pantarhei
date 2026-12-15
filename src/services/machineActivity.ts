@@ -140,6 +140,19 @@ export function deriveMachineActivity(
   if (stateLower === "sleep" || stateLower === "sleeping") {
     return { kind: "sleeping" };
   }
+  if (stateLower === "fwupgrade") {
+    return { kind: "fwUpgrade" };
+  }
+  // Substate errors take precedence over active operational states so hardware faults never mask as pouring/steaming
+  if (substate === "errorNoAC") {
+    return { kind: "heaterOff" };
+  }
+  if (stateLower === "error") {
+    return { kind: "error", fault: substate || "errorGeneric" };
+  }
+  if (isErrorSubstate(substate)) {
+    return { kind: "error", fault: substate };
+  }
   if (stateLower === "booting") {
     return { kind: "booting" };
   }
@@ -160,12 +173,6 @@ export function deriveMachineActivity(
   }
   if (stateLower === "selftest") {
     return { kind: "selfTest" };
-  }
-  if (stateLower === "fwupgrade") {
-    return { kind: "fwUpgrade" };
-  }
-  if (stateLower === "error") {
-    return { kind: "error", fault: substate || "errorGeneric" };
   }
   if (
     stateLower === "espresso" ||
@@ -192,7 +199,7 @@ export function deriveMachineActivity(
     if (substate === "preparingForShot") {
       return { kind: "steam", phase: "heating" };
     }
-    if (substate === "pouring") {
+    if (substate === "pouring" || substate === "idle" || !substate) {
       return { kind: "steam", phase: "steaming" };
     }
     return { kind: "steam", phase: "purging" };
@@ -212,14 +219,8 @@ export function deriveMachineActivity(
     stateLower === "heating" ||
     stateLower === "preheating"
   ) {
-    if (substate === "errorNoAC") {
-      return { kind: "heaterOff" };
-    }
     if (substate === "preparingForShot") {
       return { kind: "warmingUp" };
-    }
-    if (isErrorSubstate(substate)) {
-      return { kind: "error", fault: substate };
     }
     if (stateLower === "heating" || stateLower === "preheating") {
       return { kind: "warmingUp" };

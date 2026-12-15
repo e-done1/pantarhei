@@ -29,6 +29,7 @@ export interface SimplicityMainPaneProps {
   onActivatePreset: (preset: SimplicityPreset) => void;
   onEditPreset: (slotIndex: PresetSlotIndex) => void;
   lastShotSummary?: {
+    id?: string;
     extractionTime: number;
     yieldGrams: number;
     peakPressure: number;
@@ -62,7 +63,14 @@ export const SimplicityMainPane: React.FC<SimplicityMainPaneProps> = ({
   activeTargetYield,
 }) => {
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
-  const gatewayLocalIp = decaid.getGatewayLocalIp();
+  const [gatewayLocalIp, setGatewayLocalIp] = useState<string>(() => decaid.getGatewayLocalIp());
+
+  useEffect(() => {
+    setGatewayLocalIp(decaid.getGatewayLocalIp());
+    return decaid.addDeviceListener(() => {
+      setGatewayLocalIp(decaid.getGatewayLocalIp());
+    });
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -71,9 +79,11 @@ export const SimplicityMainPane: React.FC<SimplicityMainPaneProps> = ({
         const port = window.location.port || (gatewayLocalIp ? String(decaid.getPort()) : "3000");
         const qrData = buildShotCardShareUrl({
           hostIp: gatewayLocalIp,
+          protocol: window.location.protocol,
           fallbackHostname: window.location.hostname,
           webPort: port,
           gatewayPort: decaid.getPort(),
+          shotId: lastShotSummary?.id || decaid.getLatestShotId(),
           visibility: loadGraphVisibility(),
           channelSensitivity: loadChannelSensitivity(),
         });

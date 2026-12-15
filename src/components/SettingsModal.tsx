@@ -461,19 +461,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [isScanningScales, setIsScanningScales] = useState(false);
   const [discoveredScales, setDiscoveredScales] = useState<DiscoveredScale[]>([]);
 
-  const [autoTareShot, setAutoTareShot] = useState(() => {
-    try {
-      return localStorage.getItem("pantarhei_scale_autotare_shot") !== "false";
-    } catch {}
-    return true;
-  });
-
-  const [autoTareCup, setAutoTareCup] = useState(() => {
-    try {
-      return localStorage.getItem("pantarhei_scale_autotare_cup") === "true";
-    } catch {}
-    return false;
-  });
+  useEffect(() => {
+    if (isOpen) {
+      setHostInput(decaid.getHost());
+      setPortInput(decaid.getPort());
+    }
+  }, [isOpen]);
 
   const [connectionMessage, setConnectionMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
@@ -817,16 +810,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       water: { temperature: 85, flowRate: 4.0, volumeMl: 150, autoStopOnScale: true },
       maintenance: { flushDurationSeconds: 3, flushVolumeMl: 40, preferredCleaningProfileId: "Clean Thorough Forward Flush", transportArmed: false },
     },
-    scaleConfig: { autoTareShot, autoTareCup },
+    scaleConfig: { autoTareShot: true, autoTareCup: false },
     deviceConfig: {
       host: hostInput,
       port: portInput,
       dontShowStartupModal: typeof window !== "undefined" && localStorage.getItem("pantarhei_dont_show_startup_connect") === "true",
     },
     pluginSettings: {
-      visualizer: visualizerConfig,
+      visualizer: { ...visualizerConfig, userToken: "" },
       dye2: dyeConfig,
     },
+    equipmentInventory: equipmentInv,
+    machineMaintenanceConfig: maintCfg,
   });
 
   const handleExportSettingsBackup = () => {
@@ -934,27 +929,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     );
 
     if (result.success) {
-      saveCustomProfilesToStorage(result.importedProfiles);
-      if (onBeansChange) onBeansChange(result.importedBeans);
-      saveBeansToStorage(result.importedBeans);
-      if (onShotsChange) onShotsChange(result.importedShots);
+      if (parsedImportEnvelope.type !== "settings") {
+        saveCustomProfilesToStorage(result.importedProfiles);
+        if (onBeansChange) onBeansChange(result.importedBeans);
+        saveBeansToStorage(result.importedBeans);
+        if (onShotsChange) onShotsChange(result.importedShots);
+        saveShotHistoryToStorage(result.importedShots);
+      }
 
       if (result.restoredSettings) {
         const s = result.restoredSettings;
         if (s.headerConfig) onHeaderConfigChange(s.headerConfig);
         if (s.clockPaletteId) onClockPaletteChange(s.clockPaletteId);
         if (typeof s.fluidEnabled === "boolean") onFluidEnabledChange(s.fluidEnabled);
-        if (s.screensaverConfig && onScreensaverConfigChange) onScreensaverConfigChange(s.screensaverConfig);
-        if (s.scaleConfig) {
-          setAutoTareShot(s.scaleConfig.autoTareShot);
-          setAutoTareCup(s.scaleConfig.autoTareCup);
+        if (s.screensaverConfig) {
+          setScreensaver(s.screensaverConfig);
+          saveScreensaverConfigToStorage(s.screensaverConfig);
+          onScreensaverConfigChange?.(s.screensaverConfig);
         }
         if (s.cockpitConfigs && onCockpitConfigsChange) {
           onCockpitConfigsChange(s.cockpitConfigs);
         }
+        if (s.equipmentInventory) {
+          setEquipmentInv(s.equipmentInventory);
+          saveEquipmentInventory(s.equipmentInventory);
+          onEquipmentInventoryChange?.(s.equipmentInventory);
+        }
+        if (s.machineMaintenanceConfig) {
+          setMaintCfg(s.machineMaintenanceConfig);
+          saveMaintenanceConfig(s.machineMaintenanceConfig);
+          onMaintenanceConfigChange?.(s.machineMaintenanceConfig);
+        }
         if (s.pluginSettings?.visualizer) {
-          setVisualizerConfig(s.pluginSettings.visualizer);
-          saveVisualizerSettings(s.pluginSettings.visualizer);
+          const restoredVis = {
+            ...s.pluginSettings.visualizer,
+            userToken: s.pluginSettings.visualizer.userToken || visualizerConfig.userToken || "",
+          };
+          setVisualizerConfig(restoredVis);
+          saveVisualizerSettings(restoredVis);
         }
         if (s.pluginSettings?.dye2) {
           setDyeConfig(s.pluginSettings.dye2);
@@ -1782,20 +1794,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* Machine Specs: Model, Serial, Firmware & Software Versions */}
+              {(() => {
+                const isMachineReachable = machineStatus === "connected" || machineStatus === "simulator";
+                return (
               <div className="grid grid-cols-4 gap-2.5 pt-1">
                 <div className="p-2.5 rounded-xl bg-decent-dark border border-decent-border/60">
                   <span className="text-[10px] text-decent-muted uppercase">Model</span>
-                  <div className="text-xs font-bold text-white font-mono mt-0.5">{machineInfo.model}</div>
+                  <div className="text-xs font-bold text-white font-mono mt-0.5">
+                    {isMachineReachable ? machineInfo.model || "Decent DE1" : "Not connected"}
+                  </div>
                 </div>
                 <div className="p-2.5 rounded-xl bg-decent-dark border border-decent-border/60">
                   <span className="text-[10px] text-decent-muted uppercase">Serial</span>
-                  <div className="text-xs font-bold text-amber-400 font-mono mt-0.5">{machineInfo.serialNumber}</div>
+                  <div className="text-xs font-bold text-amber-400 font-mono mt-0.5">
+                    {machineStatus === "connected" && machineInfo.serialNumber
+                      ? machineInfo.serialNumber
+                      : machineStatus === "simulator"
+                      ? "SIM-DE1"
+                      : "—"}
+                  </div>
                 </div>
                 <div className="p-2.5 rounded-xl bg-decent-dark border border-decent-border/60">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] text-decent-muted uppercase">DE1 Firmware</span>
                     <div className="flex items-center space-x-1.5">
-                      {renderChannelBadge(systemVersion.firmwareChannel)}
+                      {isMachineReachable && renderChannelBadge(systemVersion.firmwareChannel)}
                       {systemVersion.firmwareUpdateAvailable && (
                         <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-bold">
                           v{systemVersion.latestFirmwareVersion}
@@ -1804,14 +1827,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   </div>
                   <div className="text-xs font-bold text-white font-mono mt-0.5">
-                    v{machineInfo.firmwareVersion} <span className="text-[10px] text-decent-muted font-normal">(BLE {machineInfo.bleVersion})</span>
+                    {isMachineReachable && machineInfo.firmwareVersion ? (
+                      <>
+                        v{machineInfo.firmwareVersion}{" "}
+                        {machineInfo.bleVersion && (
+                          <span className="text-[10px] text-decent-muted font-normal">(BLE {machineInfo.bleVersion})</span>
+                        )}
+                      </>
+                    ) : (
+                      "—"
+                    )}
                   </div>
                 </div>
                 <div className="p-2.5 rounded-xl bg-decent-dark border border-decent-border/60">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] text-decent-muted uppercase">Decaid Software</span>
                     <div className="flex items-center space-x-1.5">
-                      {renderChannelBadge(systemVersion.softwareChannel)}
+                      {isMachineReachable && renderChannelBadge(systemVersion.softwareChannel)}
                       {systemVersion.softwareUpdateAvailable && (
                         <span className="text-[9px] px-1.5 py-0.2 rounded bg-sky-500/20 text-sky-300 font-bold">
                           v{systemVersion.latestSoftwareVersion}
@@ -1820,10 +1852,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   </div>
                   <div className="text-xs font-bold text-cyan-300 font-mono mt-0.5">
-                    v{systemVersion.softwareVersion}
+                    {isMachineReachable || decaid.isGatewayReachable()
+                      ? `v${systemVersion.softwareVersion || machineInfo.softwareVersion || "—"}`
+                      : "—"}
                   </div>
                 </div>
               </div>
+                );
+              })()}
 
               {/* DEDICATED FIRMWARE & SOFTWARE UPDATE PANEL */}
               <div className="p-3.5 rounded-2xl bg-decent-dark/70 border border-decent-border/70 space-y-3">
@@ -1845,32 +1881,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   </div>
                   <div className="flex items-center space-x-2">
-                    {/* Release Channel Selector Segmented Toggle */}
-                    <div className="flex items-center bg-slate-900/90 p-0.5 rounded-xl border border-decent-border/60">
-                      {(["stable", "beta", "nightly"] as ReleaseChannel[]).map((ch) => {
-                        const isActive = (systemVersion.targetChannel || "stable") === ch;
-                        return (
-                          <button
-                            key={ch}
-                            type="button"
-                            onClick={() => handleChannelChange(ch)}
-                            disabled={isCheckingUpdates || isUpdatingFirmware || isUpdatingSoftware}
-                            className={`px-2 py-1 rounded-lg text-[9.5px] font-bold uppercase tracking-wider transition-all cursor-pointer ${
-                              isActive
-                                ? ch === "stable"
-                                  ? "bg-emerald-500/25 text-emerald-300 border border-emerald-500/50 shadow-sm"
-                                  : ch === "beta"
-                                  ? "bg-amber-500/25 text-amber-300 border border-amber-500/50 shadow-sm"
-                                  : "bg-purple-500/25 text-purple-300 border border-purple-500/50 shadow-sm"
-                                : "text-decent-muted hover:text-white"
-                            }`}
-                            title={`Switch update channel to ${ch.toUpperCase()}`}
-                          >
-                            {ch}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    {/* Release Channel Selector (Simulator Demo Only — Decaid owns live update channel) */}
+                    {machineStatus === "simulator" && (
+                      <div className="flex items-center bg-slate-900/90 p-0.5 rounded-xl border border-decent-border/60">
+                        {(["stable", "beta", "nightly"] as ReleaseChannel[]).map((ch) => {
+                          const isActive = (systemVersion.targetChannel || "stable") === ch;
+                          return (
+                            <button
+                              key={ch}
+                              type="button"
+                              onClick={() => handleChannelChange(ch)}
+                              disabled={isCheckingUpdates || isUpdatingFirmware || isUpdatingSoftware}
+                              className={`px-2 py-1 rounded-lg text-[9.5px] font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                                isActive
+                                  ? ch === "stable"
+                                    ? "bg-emerald-500/25 text-emerald-300 border border-emerald-500/50 shadow-sm"
+                                    : ch === "beta"
+                                    ? "bg-amber-500/25 text-amber-300 border border-amber-500/50 shadow-sm"
+                                    : "bg-purple-500/25 text-purple-300 border border-purple-500/50 shadow-sm"
+                                  : "text-decent-muted hover:text-white"
+                              }`}
+                              title={`Switch simulator update channel to ${ch.toUpperCase()}`}
+                            >
+                              {ch}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
 
                     <button
                       type="button"
@@ -2045,7 +2083,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             const [h, p] = m.address.split(":");
                             await decaid.connectLiveMachine(h, p ? parseInt(p, 10) : 8080);
                           } else {
-                            await decaid.connectLiveMachine();
+                            await decaid.connectMachineDevice(m.id);
                           }
                         }}
                         className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-bold cursor-pointer"
@@ -2377,43 +2415,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               )}
 
-              {/* Auto-Tare Options */}
-              <div className="space-y-2 pt-2 border-t border-decent-border/40">
-                <label className="flex items-center justify-between cursor-pointer py-1">
-                  <div>
-                    <div className="text-xs font-semibold text-white">Auto-tare when shot starts</div>
-                    <div className="text-[11px] text-decent-muted">Automatically zeroes scale weight upon pre-infusion.</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={autoTareShot}
-                    onChange={(e) => {
-                      setAutoTareShot(e.target.checked);
-                      try {
-                        localStorage.setItem("pantarhei_scale_autotare_shot", e.target.checked.toString());
-                      } catch {}
-                    }}
-                    className="rounded bg-decent-dark border-decent-border text-amber-500"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between cursor-pointer py-1">
-                  <div>
-                    <div className="text-xs font-semibold text-white">Auto-tare on cup placed</div>
-                    <div className="text-[11px] text-decent-muted">Tares automatically when cup weight stabilizes on the tray.</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={autoTareCup}
-                    onChange={(e) => {
-                      setAutoTareCup(e.target.checked);
-                      try {
-                        localStorage.setItem("pantarhei_scale_autotare_cup", e.target.checked.toString());
-                      } catch {}
-                    }}
-                    className="rounded bg-decent-dark border-decent-border text-amber-500"
-                  />
-                </label>
+              {/* Decaid-Managed Shot Sequencing */}
+              <div className="pt-2 border-t border-decent-border/40">
+                <div className="text-[11px] text-decent-muted leading-snug">
+                  Pre-shot auto-tare and Stop-at-Weight are managed natively by Decaid&apos;s ShotSequencer during extraction.
+                </div>
               </div>
 
               {/* Supported Bluetooth Scale Models */}

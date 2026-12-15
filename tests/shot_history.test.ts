@@ -222,12 +222,19 @@ test("Shot History Sorting: Supports newest, rating, and extraction time sorts",
   assert.equal(byRating[0].rating, 9.5); // El Paraiso Lychee
   assert.equal(byRating[byRating.length - 1].rating, 6.5); // Channeled shot
 
-  // Sort by extraction time (descending)
+  // Sort by extraction time (descending — Longest Extraction)
   const byTime = searchShotHistory(MOCK_TEST_SHOTS, "", {
     sortBy: "time",
   });
   assert.equal(byTime[0].durationSeconds, 34.0); // Longest extraction 34.0s
   assert.equal(byTime[byTime.length - 1].durationSeconds, 21.5); // Fastest extraction 21.5s
+
+  // Sort by fastest extraction (ascending — Fastest Extraction)
+  const byFastest = searchShotHistory(MOCK_TEST_SHOTS, "", {
+    sortBy: "fastest",
+  });
+  assert.equal(byFastest[0].durationSeconds, 21.5);
+  assert.equal(byFastest[byFastest.length - 1].durationSeconds, 34.0);
 });
 
 test("Shot Factory: createShotRecord computes correct ratios, metrics, and channeling flags", () => {

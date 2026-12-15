@@ -49,6 +49,8 @@ export class BeanSearchIndex {
   private tokenizeText(text?: string): string[] {
     if (!text) return [];
     return text
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase()
       .replace(/[/\\(),._\-+]/g, " ")
       .split(/\s+/)
@@ -75,6 +77,12 @@ export class BeanSearchIndex {
     addTokens(bean.farm);
     addTokens(bean.process);
     addTokens(bean.cropYear);
+    addTokens(bean.roastProfile);
+    addTokens(bean.baristaNotes);
+    if (bean.isFrozen) {
+      tokens.add("frozen");
+      addTokens(bean.freezerName);
+    }
     if (typeof bean.scaScore === "number" && bean.scaScore > 0) {
       tokens.add("sca");
       tokens.add(String(bean.scaScore));
@@ -86,11 +94,11 @@ export class BeanSearchIndex {
       addTokens(v);
     }
 
-    // Altitude tokens: e.g. "1900-2200m" -> "1900", "2200", "1900m", "2200m", "1900-2200m"
-    // Also indexes 50m increments in range (e.g. 2050, 2100, 2150) so queries for 2100 match 1900-2200m
+    // Altitude tokens: e.g. "1,900-2,200m" -> "1900", "2200", "1900m", "2200m"
     if (bean.altitude) {
-      addTokens(bean.altitude);
-      const cleanAlt = bean.altitude.toLowerCase().replace(/m/g, "");
+      const normalizedAlt = bean.altitude.replace(/(?<=\d),(?=\d{3}(?!\d))/g, "");
+      addTokens(normalizedAlt);
+      const cleanAlt = normalizedAlt.toLowerCase().replace(/m/g, "");
       addTokens(cleanAlt);
       const numMatches = cleanAlt.match(/\d+/g);
       if (numMatches) {
@@ -138,9 +146,13 @@ export class BeanSearchIndex {
             indexedToken === qToken ||
             indexedToken.startsWith(qToken) ||
             indexedToken.includes(qToken) ||
-            qToken.startsWith(indexedToken) ||
-            (qToken.endsWith("s") && indexedToken.startsWith(qToken.slice(0, -1))) ||
-            (indexedToken.endsWith("s") && qToken.startsWith(indexedToken.slice(0, -1)));
+            (indexedToken.length >= 3 && qToken.startsWith(indexedToken)) ||
+            (qToken.length > 2 &&
+              qToken.endsWith("s") &&
+              indexedToken.startsWith(qToken.slice(0, -1))) ||
+            (indexedToken.length > 2 &&
+              indexedToken.endsWith("s") &&
+              qToken.startsWith(indexedToken.slice(0, -1)));
 
           if (isMatch) {
             for (const id of idSet) {
@@ -187,13 +199,16 @@ export class BeanSearchIndex {
   private matchesFilters(bean: PantaBean, options?: BeanQueryOptions): boolean {
     if (!options) return true;
 
-    if (options.roaster && bean.roaster.toLowerCase() !== options.roaster.toLowerCase()) {
+    if (
+      options.roaster &&
+      (bean.roaster || "").toLowerCase() !== options.roaster.toLowerCase()
+    ) {
       return false;
     }
 
     if (
       options.countryOfOrigin &&
-      bean.countryOfOrigin.toLowerCase() !== options.countryOfOrigin.toLowerCase()
+      (bean.countryOfOrigin || "").toLowerCase() !== options.countryOfOrigin.toLowerCase()
     ) {
       return false;
     }
@@ -205,7 +220,10 @@ export class BeanSearchIndex {
       if (!hasMatch) return false;
     }
 
-    if (options.process && bean.process.toLowerCase() !== options.process.toLowerCase()) {
+    if (
+      options.process &&
+      (bean.process || "").toLowerCase() !== options.process.toLowerCase()
+    ) {
       return false;
     }
 
@@ -230,11 +248,14 @@ export class BeanSearchIndex {
    * Retrieves unique roaster list for quick-filter chips
    */
   public getUniqueRoasters(): string[] {
-    const roasters = new Set<string>();
+    const byLower = new Map<string, string>();
     for (const b of this.beans) {
-      if (b.roaster) roasters.add(b.roaster);
+      const clean = (b.roaster || "").trim();
+      if (clean && !byLower.has(clean.toLowerCase())) {
+        byLower.set(clean.toLowerCase(), clean);
+      }
     }
-    return Array.from(roasters).sort();
+    return Array.from(byLower.values()).sort((a, b) => a.localeCompare(b));
   }
 
   /**

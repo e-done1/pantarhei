@@ -12,6 +12,14 @@ interface PostShotSummaryModalProps {
   history: TelemetryPoint[];
   bean?: PantaBean;
   dose: number;
+  profileTitle?: string;
+  profileSteps?: Array<{ name?: string }>;
+  shotTimestamp?: number;
+  grinderSummary?: string;
+  shotId?: string;
+  initialTds?: number;
+  initialRating?: number;
+  initialTags?: string[];
   onClose: () => void;
   onUpdateShot?: (updated: { tds: number; ey: number; rating: number; tags: string[] }) => void;
 }
@@ -20,18 +28,54 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   history,
   bean,
   dose,
+  profileTitle,
+  profileSteps,
+  shotTimestamp,
+  grinderSummary,
+  shotId,
+  initialTds,
+  initialRating,
+  initialTags,
   onClose,
   onUpdateShot,
 }) => {
-  const [tds, setTds] = useState(9.4);
-  const [rating, setRating] = useState(8.5);
-  const [selectedTags, setSelectedTags] = useState<string[]>(["Sweet", "Balanced"]);
+  const [tds, setTds] = useState<number>(() =>
+    typeof initialTds === "number" && Number.isFinite(initialTds) && initialTds > 0 ? initialTds : 0
+  );
+  const [rating, setRating] = useState<number>(() =>
+    typeof initialRating === "number" && Number.isFinite(initialRating) && initialRating > 0
+      ? initialRating
+      : 0
+  );
+  const [selectedTags, setSelectedTags] = useState<string[]>(() =>
+    Array.isArray(initialTags) ? [...initialTags] : []
+  );
+  const [isDirty, setIsDirty] = useState(false);
+  const [gatewayLocalIp, setGatewayLocalIp] = useState<string>(() => decaid.getGatewayLocalIp());
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [downloadUrl, setDownloadUrl] = useState<string>("");
   const [copied, setCopied] = useState(false);
   const [cardDataUrl, setCardDataUrl] = useState<string>("");
   const [isGenerating, setIsGenerating] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    setGatewayLocalIp(decaid.getGatewayLocalIp());
+    return decaid.addDeviceListener(() => {
+      setGatewayLocalIp(decaid.getGatewayLocalIp());
+    });
+  }, []);
+
+  useEffect(() => {
+    setTds(typeof initialTds === "number" && Number.isFinite(initialTds) && initialTds > 0 ? initialTds : 0);
+    setRating(
+      typeof initialRating === "number" && Number.isFinite(initialRating) && initialRating > 0
+        ? initialRating
+        : 0
+    );
+    setSelectedTags(Array.isArray(initialTags) ? [...initialTags] : []);
+    setIsDirty(false);
+  }, [shotId, shotTimestamp]);
 
   const finalPoint = history.length > 0 ? history[history.length - 1] : null;
   const extractionTime = finalPoint ? finalPoint.timeSeconds : 0;
@@ -44,10 +88,10 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
       : 0;
 
   // Instant EY% Calculator: EY% = (Yield * TDS) / Dose
-  const calculatedEy = dose > 0 ? ((finalYield * tds) / dose).toFixed(2) : "0.00";
+  const calculatedEy = dose > 0 && tds > 0 ? ((finalYield * tds) / dose).toFixed(2) : "—";
 
   const handleClose = () => {
-    if (onUpdateShot) {
+    if (onUpdateShot && isDirty) {
       onUpdateShot({
         tds,
         ey: parseFloat(calculatedEy) || 0,
@@ -59,6 +103,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   };
 
   const toggleTag = (tag: string) => {
+    setIsDirty(true);
     if (selectedTags.includes(tag)) {
       setSelectedTags(selectedTags.filter((t) => t !== tag));
     } else {
@@ -75,9 +120,15 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
 
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
-    canvas.width = width * window.devicePixelRatio;
-    canvas.height = height * window.devicePixelRatio;
-    ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+    if (width <= 0 || height <= 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     ctx.clearRect(0, 0, width, height);
 
@@ -175,7 +226,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
       setIsGenerating(true);
       try {
         // 1. Resolve network host IP from Decaid /api/v1/info -> mobile shot card PNG view
-        const gwIp = decaid.getGatewayLocalIp();
+        const gwIp = gatewayLocalIp;
         const port = window.location.port || (gwIp ? String(decaid.getPort()) : "3000");
 
         const visibility = loadGraphVisibility();
@@ -183,10 +234,11 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
 
         const directPngUrl = buildShotCardShareUrl({
           hostIp: gwIp,
+          protocol: window.location.protocol,
           fallbackHostname: window.location.hostname,
           webPort: port,
           gatewayPort: decaid.getPort(),
-          shotId: decaid.getLatestShotId(),
+          shotId: shotId || decaid.getLatestShotId(),
           visibility,
           channelSensitivity,
         });
@@ -206,6 +258,10 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
           eyPercentage: calculatedEy,
           rating,
           tags: selectedTags,
+          profileTitle,
+          profileSteps,
+          shotTimestamp,
+          grinderSummary,
           visibility,
           channelSensitivity,
         });
@@ -235,12 +291,33 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
       }
     }
 
-    initCardAndQr();
+    const debounceTimer = setTimeout(() => {
+      void initCardAndQr();
+    }, 220);
 
     return () => {
       isCancelled = true;
+      clearTimeout(debounceTimer);
     };
-  }, [bean, history, dose, finalYield, extractionTime, peakPressure, avgFlow, tds, calculatedEy, rating, selectedTags]);
+  }, [
+    bean,
+    history,
+    dose,
+    finalYield,
+    extractionTime,
+    peakPressure,
+    avgFlow,
+    tds,
+    calculatedEy,
+    rating,
+    selectedTags,
+    gatewayLocalIp,
+    profileTitle,
+    profileSteps,
+    shotTimestamp,
+    grinderSummary,
+    shotId,
+  ]);
 
   const handleDownloadDirectly = () => {
     if (!cardDataUrl) return;
@@ -342,7 +419,9 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
                 <span className="text-xs font-semibold text-cyan-400 uppercase">
                   Extraction Yield (EY%)
                 </span>
-                <span className="font-mono font-bold text-base text-white">{calculatedEy}%</span>
+                <span className="font-mono font-bold text-base text-white">
+                  {calculatedEy === "—" ? "—" : `${calculatedEy}%`}
+                </span>
               </div>
               <p className="text-[10px] text-decent-muted mt-0.5">
                 Calculated as (Yield × TDS%) / Dose ({dose}g)
@@ -353,15 +432,18 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
               <span className="text-xs font-mono text-decent-muted">TDS:</span>
               <input
                 type="range"
-                min="7.0"
-                max="13.0"
+                min="0"
+                max="15.0"
                 step="0.1"
                 value={tds}
-                onChange={(e) => setTds(parseFloat(e.target.value))}
+                onChange={(e) => {
+                  setTds(parseFloat(e.target.value));
+                  setIsDirty(true);
+                }}
                 className="flex-1 accent-cyan-400 h-1.5 rounded bg-decent-dark cursor-pointer"
               />
               <span className="text-xs font-mono font-bold text-white w-12 text-right">
-                {tds.toFixed(1)}%
+                {tds > 0 ? `${tds.toFixed(1)}%` : "—"}
               </span>
             </div>
           </div>
@@ -375,7 +457,9 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
                 </span>
                 <div className="flex items-center space-x-1 text-amber-400">
                   <Star className="w-3.5 h-3.5 fill-amber-400" />
-                  <span className="font-mono font-bold text-sm text-white">{rating.toFixed(1)}</span>
+                  <span className="font-mono font-bold text-sm text-white">
+                    {rating > 0 ? rating.toFixed(1) : "—"}
+                  </span>
                 </div>
               </div>
               <input
@@ -384,7 +468,10 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
                 max="10.0"
                 step="0.5"
                 value={rating}
-                onChange={(e) => setRating(parseFloat(e.target.value))}
+                onChange={(e) => {
+                  setRating(parseFloat(e.target.value));
+                  setIsDirty(true);
+                }}
                 className="w-full accent-amber-400 h-1.5 rounded bg-decent-dark mt-1.5 cursor-pointer"
               />
             </div>

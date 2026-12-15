@@ -56,7 +56,7 @@ import { BeanDrawer, type NewBagFormPayload } from "./components/BeanDrawer.tsx"
 import { ProfileDrawer } from "./components/ProfileDrawer.tsx";
 import { ShotHistoryDrawer } from "./components/ShotHistoryDrawer.tsx";
 import { SettingsModal } from "./components/SettingsModal.tsx";
-import { ConnectMachineModal } from "./components/ConnectMachineModal.tsx";
+import { DeviceStatusPopover } from "./components/DeviceStatusPopover.tsx";
 import { ScreensaverOverlay } from "./components/ScreensaverOverlay.tsx";
 import { EquipmentSelectionModal } from "./components/EquipmentSelectionModal.tsx";
 import type { ScreensaverConfig } from "./types/screensaver.ts";
@@ -125,6 +125,8 @@ export function App() {
 
   // Persistent Shot History & Inventory Archive
   const [shots, setShots] = useState<ShotRecord[]>(() => loadShotHistoryFromStorage());
+  const shotsRef = useRef<ShotRecord[]>(shots);
+  shotsRef.current = shots;
   const [beans, setBeans] = useState<PantaBean[]>(() => {
     let loadedBeans = loadBeansFromStorage([]);
     const initialShots = loadShotHistoryFromStorage();
@@ -154,7 +156,10 @@ export function App() {
   const hadLiveScaleRef = useRef<boolean>(false);
   const [shotStartTime, setShotStartTime] = useState<number>(0);
   const shotStartTimeRef = useRef<number>(0);
+  const shotSessionIdRef = useRef<number>(0);
+  const isEspressoActiveRef = useRef<boolean>(false);
   const [showSummaryModal, setShowSummaryModal] = useState(false);
+  const [summaryShot, setSummaryShot] = useState<ShotRecord | null>(null);
 
   const [lastShotBean, setLastShotBean] = useState<PantaBean | undefined>(() => {
     let loadedBeans = loadBeansFromStorage([]);
@@ -188,6 +193,7 @@ export function App() {
   });
 
   const [lastShotSummary, setLastShotSummary] = useState<{
+    id?: string;
     extractionTime: number;
     yieldGrams: number;
     peakPressure: number;
@@ -203,6 +209,7 @@ export function App() {
     if (initialShots.length > 0) {
       const s = initialShots[0];
       return {
+        id: s.id,
         extractionTime: s.durationSeconds,
         yieldGrams: s.actualYield,
         peakPressure: s.peakPressure,
@@ -287,14 +294,24 @@ export function App() {
       });
     }, 350);
   };
-  const [waterConfig, setWaterConfig] = useState<WaterTabConfig>({
-    temperature: 85,
-    flowRate: 4.0,
-    volumeMl: 150,
-    autoStopOnScale: true,
+  const [waterConfig, setWaterConfig] = useState<WaterTabConfig>(() => {
+    const def: WaterTabConfig = {
+      temperature: 85,
+      flowRate: 4.0,
+      volumeMl: 150,
+      autoStopOnScale: true,
+    };
+    try {
+      const saved = localStorage.getItem("pantarhei_water_config");
+      if (saved) return { ...def, ...JSON.parse(saved) };
+    } catch {}
+    return def;
   });
   const handleWaterConfigChange = (newConfig: WaterTabConfig) => {
     setWaterConfig(newConfig);
+    try {
+      localStorage.setItem("pantarhei_water_config", JSON.stringify(newConfig));
+    } catch {}
     if (waterDebounceRef.current) clearTimeout(waterDebounceRef.current);
     waterDebounceRef.current = setTimeout(() => {
       decaid.updateHotWaterSettings({
@@ -304,14 +321,24 @@ export function App() {
       });
     }, 350);
   };
-  const [maintenanceConfig, setMaintenanceConfig] = useState<MaintenanceTabConfig>({
-    flushDurationSeconds: 3,
-    flushVolumeMl: 40,
-    preferredCleaningProfileId: "Clean Thorough Forward Flush",
-    transportArmed: false,
+  const [maintenanceConfig, setMaintenanceConfig] = useState<MaintenanceTabConfig>(() => {
+    const def: MaintenanceTabConfig = {
+      flushDurationSeconds: 3,
+      flushVolumeMl: 40,
+      preferredCleaningProfileId: "Clean Thorough Forward Flush",
+      transportArmed: false,
+    };
+    try {
+      const saved = localStorage.getItem("pantarhei_cockpit_maintenance_config");
+      if (saved) return { ...def, ...JSON.parse(saved) };
+    } catch {}
+    return def;
   });
   const handleCockpitMaintenanceConfigChange = (newConfig: MaintenanceTabConfig) => {
     setMaintenanceConfig(newConfig);
+    try {
+      localStorage.setItem("pantarhei_cockpit_maintenance_config", JSON.stringify(newConfig));
+    } catch {}
     if (rinseDebounceRef.current) clearTimeout(rinseDebounceRef.current);
     rinseDebounceRef.current = setTimeout(() => {
       decaid.updateRinseSettings({
@@ -370,19 +397,59 @@ export function App() {
     undefined
   );
 
-  // Home Cafe Header & Theming
-  const [headerConfig, setHeaderConfig] = useState<CafeHeaderConfig>({
-    enabled: true,
-    text: "Caffè Panta Rhei",
-    fontFamily: "system-ui, -apple-system, sans-serif",
-    fontSize: 28,
-    color: "#ffffff",
-    letterSpacing: 2,
-    subtitleText: "Specialty Espresso Bar",
-    subtitleColor: "#94a3b8",
+  // Home Cafe Header & Theming (persisted cleanly across reloads)
+  const [headerConfig, setHeaderConfig] = useState<CafeHeaderConfig>(() => {
+    const def: CafeHeaderConfig = {
+      enabled: true,
+      text: "Caffè Panta Rhei",
+      fontFamily: "system-ui, -apple-system, sans-serif",
+      fontSize: 28,
+      color: "#ffffff",
+      letterSpacing: 2,
+      subtitleText: "Specialty Espresso Bar",
+      subtitleColor: "#94a3b8",
+    };
+    try {
+      const saved = localStorage.getItem("pantarhei_header_config");
+      if (saved) return { ...def, ...JSON.parse(saved) };
+    } catch {}
+    return def;
   });
-  const [clockPaletteId, setClockPaletteId] = useState("cyberpunk");
-  const [fluidEnabled, setFluidEnabled] = useState(true);
+  const handleHeaderConfigChange = useCallback((nextCfg: CafeHeaderConfig) => {
+    setHeaderConfig(nextCfg);
+    try {
+      localStorage.setItem("pantarhei_header_config", JSON.stringify(nextCfg));
+    } catch {}
+  }, []);
+
+  const [clockPaletteId, setClockPaletteId] = useState<string>(() => {
+    try {
+      return localStorage.getItem("pantarhei_clock_palette") || "cyberpunk";
+    } catch {
+      return "cyberpunk";
+    }
+  });
+  const handleClockPaletteChange = useCallback((id: string) => {
+    setClockPaletteId(id);
+    try {
+      localStorage.setItem("pantarhei_clock_palette", id);
+    } catch {}
+  }, []);
+
+  const [fluidEnabled, setFluidEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem("pantarhei_fluid_enabled");
+      return saved === null ? true : saved !== "false";
+    } catch {
+      return true;
+    }
+  });
+  const handleFluidEnabledChange = useCallback((enabled: boolean) => {
+    setFluidEnabled(enabled);
+    try {
+      localStorage.setItem("pantarhei_fluid_enabled", String(enabled));
+    } catch {}
+  }, []);
 
   // Drawers & Main Pane Embedded Views
   type MainPaneView = "graph" | "beans" | "profiles" | "equipment" | "history";
@@ -396,14 +463,7 @@ export function App() {
   const [editingPresetSlot, setEditingPresetSlot] = useState<PresetSlotIndex | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [manualScreensaverCount, setManualScreensaverCount] = useState(0);
-  const [isConnectModalOpen, setIsConnectModalOpen] = useState(() => {
-    try {
-      const optOut = localStorage.getItem("pantarhei_dont_show_startup_connect") === "true";
-      return !optOut && !decaid.isLiveConnected();
-    } catch {
-      return false;
-    }
-  });
+  const [isDevicePopoverOpen, setIsDevicePopoverOpen] = useState(false);
 
   // Machine & Scale Connection Status (reactive from Decaid Gateway)
   const [machineStatus, setMachineStatus] = useState<MachineConnectionStatus>(() => decaid.getMachineStatus());
@@ -619,14 +679,13 @@ export function App() {
     });
   }, [activeProfile, steamConfig]);
 
-  // Initial Profile Resolution & Safe Live-Connect Sync (only syncs when idle, never wakes sleeping)
+  // Initial Profile Resolution & Safe Live-Connect Sync (includes curated library profiles)
   const bootSyncedRef = useRef(false);
   useEffect(() => {
-    const profs = loadCustomProfilesFromStorage();
-    const matched = profs.find(
+    const matched = allAvailableProfiles.find(
       (p: ProfileItem) => p.title.toLowerCase() === activeProfileTitle.toLowerCase() || p.id === activeProfileTitle
     );
-    const profToUse = matched || activeProfile || profs[0] || null;
+    const profToUse = matched || activeProfile || allAvailableProfiles[0] || null;
     if (profToUse && !activeProfile) {
       setActiveProfile(profToUse);
     }
@@ -815,7 +874,10 @@ export function App() {
     prevExternalSleepingRef.current = isSleeping;
   }, [machineActivity.kind, screensaverConfig.dimmingLevel]);
 
-  const isExtracting = machine.state === "espresso";
+  const isExtracting =
+    machine.state === "espresso" ||
+    (isEspressoActiveRef.current && machine.state === "skipStep");
+  isEspressoActiveRef.current = isExtracting;
   const isWarmingUp = useMemo(() => {
     if (!machine) return false;
     // Explicitly false when sleeping, heaterOff, error, needsWater, fwUpgrade, or offline
@@ -885,6 +947,7 @@ export function App() {
   useEffect(() => {
     if (!wasExtractingRef.current && isExtracting) {
       // Shot just started (via software Go button OR physical Group Head Controller on DE1!)
+      shotSessionIdRef.current += 1;
       telemetryHistoryRef.current = [];
       setTelemetryHistory([]);
       hadLiveScaleRef.current = decaid.getScaleStatus() === "connected";
@@ -899,6 +962,7 @@ export function App() {
     } else if (wasExtractingRef.current && !isExtracting) {
       const snapCtx = latestShotContextRef.current;
       const isLive = decaid.isLiveConnected();
+      const completedSessionId = shotSessionIdRef.current;
 
       const finalizeShot = async () => {
         // NEVER fall back to simulator telemetry when connected to a real DE1
@@ -915,6 +979,7 @@ export function App() {
         const resolvedShotId = isLive
           ? (await decaid.resolveCompletedShotId(shotStartTimeRef.current)) || undefined
           : undefined;
+        if (completedSessionId !== shotSessionIdRef.current) return;
 
         const finalPt = points[points.length - 1];
         const isScalelessLiveShot = isLive && (!hadLiveScaleRef.current || finalPt.weight < 0);
@@ -934,12 +999,6 @@ export function App() {
         if (snapCtx.activeProfileTitle) {
           setRecentProfileUsage(recordRecentProfileUsage(snapCtx.activeProfileTitle));
         }
-        setLastShotSummary({
-          extractionTime: finalPt.timeSeconds,
-          yieldGrams: safeFinalYield,
-          peakPressure: peakP,
-          eyPercentage: ey !== undefined ? Math.round(ey * 10) / 10 : undefined,
-        });
 
         const baseRecord = createShotRecord({
           telemetry: points,
@@ -958,12 +1017,26 @@ export function App() {
           ...(isScalelessLiveShot ? { actualYield: 0, ey: 0, ratio: 0 } : {}),
         };
 
-        let updatedShots: ShotRecord[] = [];
-        setShots((prev) => {
-          updatedShots = [newRecord, ...prev];
-          saveShotHistoryToStorage(updatedShots);
-          return updatedShots;
-        });
+        const summaryObj = {
+          id: newRecord.id,
+          extractionTime: finalPt.timeSeconds,
+          yieldGrams: safeFinalYield,
+          peakPressure: peakP,
+          eyPercentage: ey !== undefined ? Math.round(ey * 10) / 10 : undefined,
+          dose: newRecord.actualDose,
+          avgFlow: newRecord.avgFlow,
+        };
+        setLastShotSummary(summaryObj);
+        try {
+          localStorage.setItem("pantarhei_last_shot_history", JSON.stringify(points));
+          localStorage.setItem("pantarhei_last_shot_summary", JSON.stringify(summaryObj));
+        } catch {}
+
+        const updatedShots = [newRecord, ...shotsRef.current];
+        shotsRef.current = updatedShots;
+        setShots(updatedShots);
+        saveShotHistoryToStorage(updatedShots);
+        setSummaryShot(newRecord);
 
         // Persist ShotAnnotations to Decaid ONLY when Decaid returned a matching live shot ID
         if (isLive && resolvedShotId) {
@@ -1055,7 +1128,7 @@ export function App() {
         }
 
         const visCfg = loadVisualizerSettings();
-        if (visCfg.autoUpload && visCfg.userToken) {
+        if (visCfg.autoUpload && visCfg.userToken.trim()) {
           uploadShotToVisualizer(decaid.getBaseUrl(), newRecord, visCfg).catch(() => {});
         }
 
@@ -1142,32 +1215,32 @@ export function App() {
   };
 
   const handleUpdateShot = (updatedShot: ShotRecord) => {
-    let newShotsList: ShotRecord[] = [];
-    setShots((prev) => {
-      newShotsList = prev.map((s) => (s.id === updatedShot.id ? updatedShot : s));
-      saveShotHistoryToStorage(newShotsList);
-      return newShotsList;
-    });
+    const newShotsList = shotsRef.current.map((s) => (s.id === updatedShot.id ? updatedShot : s));
+    shotsRef.current = newShotsList;
+    setShots(newShotsList);
+    saveShotHistoryToStorage(newShotsList);
+    setSummaryShot((prev) => (prev && prev.id === updatedShot.id ? updatedShot : prev));
 
     // Write updated shot to Decaid system-defined history location (triggers DYE2 via events.shots natively)
     decaid.saveShot(updatedShot).catch((e) => console.warn("[PantaRhei] Error updating shot in Decaid system folder:", e));
 
     // If Visualizer auto-upload is configured, also update
     const visCfg = loadVisualizerSettings();
-    if (visCfg.autoUpload && visCfg.userToken) {
+    if (visCfg.autoUpload && visCfg.userToken.trim()) {
       uploadShotToVisualizer(decaid.getBaseUrl(), updatedShot, visCfg).catch(() => {});
     }
 
-    // Update lastShotSummary if it corresponds to the current bean
-    if (lastShotSummary) {
-      setLastShotSummary((prev) =>
-        prev
-          ? {
-              ...prev,
-              eyPercentage: updatedShot.ey,
-            }
-          : prev
-      );
+    // Update lastShotSummary if it corresponds to the updated shot
+    if (lastShotSummary && (!lastShotSummary.id || lastShotSummary.id === updatedShot.id)) {
+      const nextSummary = {
+        ...lastShotSummary,
+        id: updatedShot.id,
+        eyPercentage: updatedShot.ey,
+      };
+      setLastShotSummary(nextSummary);
+      try {
+        localStorage.setItem("pantarhei_last_shot_summary", JSON.stringify(nextSummary));
+      } catch {}
     }
 
     // Trigger rolling auto-backup
@@ -1229,13 +1302,12 @@ export function App() {
       saveCustomProfilesToStorage(mergedProfs);
     }
 
-    let mergedShotsList: ShotRecord[] = shots;
+    let mergedShotsList: ShotRecord[] = shotsRef.current;
     if (data.shots && data.shots.length > 0) {
-      setShots((prev) => {
-        mergedShotsList = mergeShots(prev, data.shots, "merge_deduplicate");
-        saveShotHistoryToStorage(mergedShotsList);
-        return mergedShotsList;
-      });
+      mergedShotsList = mergeShots(shotsRef.current, data.shots, "merge_deduplicate");
+      shotsRef.current = mergedShotsList;
+      setShots(mergedShotsList);
+      saveShotHistoryToStorage(mergedShotsList);
     }
 
     const shotRecentEntries: RecentProfileEntry[] = (data.shots || [])
@@ -1301,6 +1373,7 @@ export function App() {
 
       // 2. Post-shot summary pill
       const summary = {
+        id: latest.id,
         extractionTime: latest.durationSeconds,
         yieldGrams: latest.actualYield,
         peakPressure: latest.peakPressure,
@@ -1442,7 +1515,11 @@ export function App() {
 
   const handleAddNewBag = useCallback(
     (targetBean: PantaBean, bagParams: NewBagFormPayload) => {
-      const updated = addBagToBean(targetBean, bagParams);
+      const baseUpdated = addBagToBean(targetBean, bagParams);
+      const updated =
+        bagParams.recommendedRestDays != null
+          ? { ...baseUpdated, recommendedRestDays: bagParams.recommendedRestDays }
+          : baseUpdated;
       const addedLocalBatchId = updated.batches?.[updated.batches.length - 1]?.id;
 
       setBeans((prev) => {
@@ -1558,14 +1635,6 @@ export function App() {
     };
   }, []);
 
-  const handleCloseConnectModal = () => {
-    try {
-      localStorage.setItem("pantarhei_dont_show_startup_connect", "true");
-      localStorage.setItem("pantarhei_onboarding_completed", "true");
-    } catch {}
-    setIsConnectModalOpen(false);
-  };
-
   return (
     <div className="relative w-screen h-screen overflow-hidden flex flex-col bg-decent-dark text-decent-text">
       {/* 1. Ambient Blue Fluid Canvas Background (Confined to Middle & Right Panes) */}
@@ -1600,7 +1669,7 @@ export function App() {
             onNavigateToMaintenance={handleNavigateToMaintenanceContext}
             isMachineConnected={machineStatus === "connected"}
             isSimulatorMode={machineStatus === "simulator"}
-            onOpenPairing={() => setIsConnectModalOpen(true)}
+            onOpenPairing={() => setIsDevicePopoverOpen((o) => !o)}
             onStartAction={handleStartAction}
             isExtracting={isExtracting}
             groupTemperature={machine.groupTemperature}
@@ -1610,6 +1679,40 @@ export function App() {
             isSimplicityMode={isSimplicityMode}
             onToggleSimplicityMode={handleToggleSimplicityMode}
           />
+
+          {/* Non-blocking Decaid Gateway / DE1 connection banner when disconnected */}
+          {machineStatus === "disconnected" && (
+            <div className="mx-3 mt-1 px-3 py-1 rounded-xl bg-slate-900/90 border border-slate-700/80 text-slate-200 text-xs flex items-center justify-between gap-2 shrink-0">
+              <span className="truncate">
+                {decaid.isGatewayReachable()
+                  ? `Decaid Gateway online (${decaid.getHost()}:${decaid.getPort()}) — waiting for DE1 connection`
+                  : `Decaid Gateway unreachable (${decaid.getHost()}:${decaid.getPort()}) — machine telemetry offline`}
+              </span>
+              <div className="flex items-center space-x-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void decaid.connectLiveMachine()}
+                  className="px-2.5 py-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-semibold text-[11px] cursor-pointer"
+                >
+                  Reconnect
+                </button>
+                <button
+                  type="button"
+                  onClick={() => decaid.enableSimulatorMode()}
+                  className="px-2.5 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-semibold text-[11px] cursor-pointer"
+                >
+                  Demo Mode
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenSettingsWithTab("pairing")}
+                  className="px-2.5 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sky-300 font-semibold text-[11px] cursor-pointer"
+                >
+                  Settings
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Floating Active Operation or Machine Fault Banner */}
           {(machineActivity.kind === "heaterOff" ||
@@ -1899,8 +2002,15 @@ export function App() {
                     } catch {}
                     setMainPaneView("graph");
                   }}
-                  onSaveProfile={(p) => {
-                    decaid.saveProfile(p).catch((e) => console.warn("[PantaRhei] Error saving profile to Decaid:", e));
+                    onSaveProfile={(p) => {
+                    decaid
+                      .saveProfile(p)
+                      .then((res) => {
+                        if (!res.ok && res.error) {
+                          setUlNotice(res.error);
+                        }
+                      })
+                      .catch((e) => console.warn("[PantaRhei] Error saving profile to Decaid:", e));
                   }}
                 />
               )}
@@ -1995,11 +2105,29 @@ export function App() {
                     setMainPaneView("graph");
                   }}
                   onDeleteShot={(shotId) => {
-                    setShots((prev) => {
-                      const updated = prev.filter((s) => s.id !== shotId);
-                      saveShotHistoryToStorage(updated);
-                      return updated;
-                    });
+                    const updated = shotsRef.current.filter((s) => s.id !== shotId);
+                    shotsRef.current = updated;
+                    setShots(updated);
+                    saveShotHistoryToStorage(updated);
+                    if (lastShotSummary?.id === shotId) {
+                      const fallback = updated[0];
+                      if (fallback) {
+                        const nextSummary = {
+                          id: fallback.id,
+                          extractionTime: fallback.durationSeconds,
+                          yieldGrams: fallback.actualYield,
+                          peakPressure: fallback.peakPressure,
+                          eyPercentage: fallback.ey,
+                          dose: fallback.actualDose,
+                          avgFlow: fallback.avgFlow,
+                        };
+                        setLastShotSummary(nextSummary);
+                        setCompletedShotHistory(fallback.telemetry || []);
+                      } else {
+                        setLastShotSummary(undefined);
+                        setCompletedShotHistory([]);
+                      }
+                    }
                     decaid.deleteShot(shotId).catch(() => {});
                   }}
                   onUpdateShot={handleUpdateShot}
@@ -2016,7 +2144,7 @@ export function App() {
         !isSettingsOpen &&
         !showSummaryModal &&
         editingPresetSlot === null &&
-        !isConnectModalOpen && (
+        !isDevicePopoverOpen && (
         <div
           className="fixed bottom-4 right-5 z-30 flex items-center gap-3.5"
           aria-label="Quick System Controls"
@@ -2055,40 +2183,69 @@ export function App() {
       )}
 
       {/* Post-Shot Summary Modal */}
-      {showSummaryModal && (
-        <PostShotSummaryModal
-          history={completedShotHistory.length > 0 ? completedShotHistory : telemetryHistory}
-          bean={activeBean}
-          dose={coffeeConfig.dose}
-          onClose={() => setShowSummaryModal(false)}
-          onUpdateShot={(updatedSensory) => {
-            if (shots.length > 0) {
-              const latest = shots[0];
-              const updatedShot: ShotRecord = {
-                ...latest,
-                tds: updatedSensory.tds,
-                ey: updatedSensory.ey,
-                rating: updatedSensory.rating,
-                tags: updatedSensory.tags,
-              };
-              handleUpdateShot(updatedShot);
+      {showSummaryModal && (() => {
+        const modalShot = summaryShot ?? shots[0];
+        const modalBean =
+          (modalShot && beans.find((b) => b.id === modalShot.beanId || b.name === modalShot.beanName)) ||
+          lastShotBean ||
+          activeBean;
+        const modalGrinderParts = [
+          modalShot?.equipment?.grinder || activeEquipment?.grinder,
+          modalShot?.equipment?.burrs || activeEquipment?.burrs,
+          (modalShot?.grindSetting || modalBean?.targetGrind)
+            ? `@ ${modalShot?.grindSetting || modalBean?.targetGrind}`
+            : "",
+        ].filter(Boolean);
+        return (
+          <PostShotSummaryModal
+            history={
+              completedShotHistory.length > 0
+                ? completedShotHistory
+                : modalShot?.telemetry && modalShot.telemetry.length > 0
+                ? modalShot.telemetry
+                : telemetryHistory
             }
-          }}
-        />
-      )}
-
-
+            bean={modalBean}
+            dose={modalShot?.actualDose || coffeeConfig.dose}
+            shotId={modalShot?.id}
+            profileTitle={modalShot?.profileTitle || lastShotProfileTitle || activeProfileTitle}
+            profileSteps={lastShotProfileSteps || activeProfile?.steps}
+            shotTimestamp={modalShot?.timestamp}
+            grinderSummary={modalGrinderParts.join(" · ") || undefined}
+            initialTds={modalShot?.tds}
+            initialRating={modalShot?.rating}
+            initialTags={modalShot?.tags}
+            onClose={() => {
+              setSummaryShot(null);
+              setShowSummaryModal(false);
+            }}
+            onUpdateShot={(updatedSensory) => {
+              const target = summaryShot ?? shotsRef.current[0];
+              if (target) {
+                const updatedShot: ShotRecord = {
+                  ...target,
+                  tds: updatedSensory.tds,
+                  ey: updatedSensory.ey,
+                  rating: updatedSensory.rating,
+                  tags: updatedSensory.tags,
+                };
+                handleUpdateShot(updatedShot);
+              }
+            }}
+          />
+        );
+      })()}
 
       {/* Settings Modal */}
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
         headerConfig={headerConfig}
-        onHeaderConfigChange={setHeaderConfig}
+        onHeaderConfigChange={handleHeaderConfigChange}
         clockPaletteId={clockPaletteId}
-        onClockPaletteChange={setClockPaletteId}
+        onClockPaletteChange={handleClockPaletteChange}
         fluidEnabled={fluidEnabled}
-        onFluidEnabledChange={setFluidEnabled}
+        onFluidEnabledChange={handleFluidEnabledChange}
         screensaverConfig={screensaverConfig}
         onScreensaverConfigChange={setScreensaverConfig}
         beans={beans}
@@ -2097,7 +2254,10 @@ export function App() {
           saveBeansToStorage(newBeans);
         }}
         shots={shots}
-        onShotsChange={setShots}
+        onShotsChange={(nextShots) => {
+          shotsRef.current = nextShots;
+          setShots(nextShots);
+        }}
         cockpitConfigs={{
           coffee: coffeeConfig,
           steam: steamConfig,
@@ -2105,10 +2265,10 @@ export function App() {
           maintenance: maintenanceConfig,
         }}
         onCockpitConfigsChange={(cfgs) => {
-          if (cfgs.coffee) setCoffeeConfig(cfgs.coffee);
-          if (cfgs.steam) setSteamConfig(cfgs.steam);
-          if (cfgs.water) setWaterConfig(cfgs.water);
-          if (cfgs.maintenance) setMaintenanceConfig(cfgs.maintenance);
+          if (cfgs.coffee) handleCoffeeConfigChange(cfgs.coffee);
+          if (cfgs.steam) handleSteamConfigChange(cfgs.steam);
+          if (cfgs.water) handleWaterConfigChange(cfgs.water);
+          if (cfgs.maintenance) handleCockpitMaintenanceConfigChange(cfgs.maintenance);
         }}
         equipmentInventory={equipmentInventory}
         onEquipmentInventoryChange={handleEquipmentInventoryChange}
@@ -2118,8 +2278,6 @@ export function App() {
         initialTab={settingsInitialTab}
         onImportData={handleImportMigratedData}
       />
-
-
 
       {/* Ambient Screensaver Overlay */}
       <ScreensaverOverlay
@@ -2131,16 +2289,12 @@ export function App() {
         onScreensaverWake={handleScreensaverWake}
       />
 
-      {/* Disconnected DE1 Startup Modal */}
-      {isConnectModalOpen && (
-        <ConnectMachineModal
-          isOpen={isConnectModalOpen}
-          onClose={handleCloseConnectModal}
-          onContinueSimulator={handleCloseConnectModal}
-          onImportData={handleImportMigratedData}
-          existingShots={shots}
-        />
-      )}
+      {/* Non-blocking Decaid Hardware Status Popover */}
+      <DeviceStatusPopover
+        isOpen={isDevicePopoverOpen}
+        onClose={() => setIsDevicePopoverOpen(false)}
+        onOpenConnectionSettings={() => handleOpenSettingsWithTab("pairing")}
+      />
 
       {/* Simplicity Mode Quick-Shot Preset Editor */}
       {editingPresetSlot !== null && (

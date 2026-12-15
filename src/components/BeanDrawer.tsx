@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from "react";
+import React, { useState, useMemo, useRef, useEffect } from "react";
 import type { PantaBean } from "../types/bean.ts";
 import type { ShotRecord } from "../types/shot.ts";
 import {
@@ -8,6 +8,8 @@ import {
   deductBeanDose,
   computeAvailableCoffeeSummary,
   computeBeanConsumptionStats,
+  formatLocalDateYMD,
+  parseLocalDateMidnight,
   normalizeScaScore,
   normalizeSingleDosePortions,
   checkSingleDoseConsistency,
@@ -45,6 +47,7 @@ export interface NewBagFormPayload {
   remainingGrams: number;
   singleDosePortions?: number;
   roastDate: string;
+  recommendedRestDays?: number;
   scaScore?: number;
   isFrozen: boolean;
   frozenDate?: string;
@@ -103,7 +106,15 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingBeanId, setEditingBeanId] = useState<string | null>(null);
   const [isCloningBean, setIsCloningBean] = useState(false);
-  const [newBagTargetBean, setNewBagTargetBean] = useState<PantaBean | null>(null);
+  const [newBagTargetBeanId, setNewBagTargetBeanId] = useState<string | null>(null);
+  const [newBagFallbackBean, setNewBagFallbackBean] = useState<PantaBean | null>(null);
+  const newBagTargetBean = useMemo(
+    () =>
+      newBagTargetBeanId
+        ? beans.find((b) => b.id === newBagTargetBeanId) || newBagFallbackBean
+        : null,
+    [beans, newBagTargetBeanId, newBagFallbackBean]
+  );
 
   const weightSectionRef = useRef<HTMLDivElement | null>(null);
   const singleDoseInputRef = useRef<HTMLInputElement | null>(null);
@@ -117,7 +128,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     reason?: string;
   } | null>(null);
 
-  // Form Fields
+  // Form Fields (numeric inputs stored as strings so clearing/decimals never snap back mid-typing)
   const [formName, setFormName] = useState("");
   const [formRoaster, setFormRoaster] = useState("");
   const [formCountry, setFormCountry] = useState("Ethiopia");
@@ -127,31 +138,59 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
   const [formProcess, setFormProcess] = useState("Washed");
   const [formAltitude, setFormAltitude] = useState("");
   const [formCropYear, setFormCropYear] = useState("");
-  const [formRoastDate, setFormRoastDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [formRoastDate, setFormRoastDate] = useState(() => formatLocalDateYMD());
   const [formRoastProfile, setFormRoastProfile] = useState<"Ultra-Light/Nordic" | "Light" | "Medium-Light" | "Medium" | "Dark">("Light");
   const [formScaScore, setFormScaScore] = useState<string>("");
-  const [formTotalGrams, setFormTotalGrams] = useState<number>(250);
-  const [formRemainingGrams, setFormRemainingGrams] = useState<number>(250);
+  const [formTotalGrams, setFormTotalGrams] = useState<string>("250");
+  const [formRemainingGrams, setFormRemainingGrams] = useState<string>("250");
   const [formSingleDosePortions, setFormSingleDosePortions] = useState<string>("");
-  const [formTargetDose, setFormTargetDose] = useState<number>(18.0);
-  const [formTargetYield, setFormTargetYield] = useState<number>(36.0);
+  const [formTargetDose, setFormTargetDose] = useState<string>("18.0");
+  const [formTargetYield, setFormTargetYield] = useState<string>("36.0");
   const [formTargetGrind, setFormTargetGrind] = useState("4.2");
   const [formPreferredBasket, setFormPreferredBasket] = useState("CB");
   const [formPreferredProfileId, setFormPreferredProfileId] = useState("");
   const [formBaristaNotes, setFormBaristaNotes] = useState("");
-  const [formTastingNotes, setFormTastingNotes] = useState("Floral, Bergamot, Stone Fruit");
   const [formTags, setFormTags] = useState<string[]>(["Floral", "Bergamot", "Stone Fruit"]);
   const [newTagInput, setNewTagInput] = useState("");
   const [isAddingTag, setIsAddingTag] = useState(false);
-  const [formRestDays, setFormRestDays] = useState(14);
+  const [formRestDays, setFormRestDays] = useState<string>("14");
   const [formIsFrozen, setFormIsFrozen] = useState(false);
-  const [formFrozenDate, setFormFrozenDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [formFrozenDate, setFormFrozenDate] = useState(() => formatLocalDateYMD());
   const [formFreezerId, setFormFreezerId] = useState<string>("freezer-std");
   const [formFreezerName, setFormFreezerName] = useState<string>("Standard Freezer");
-  const [formFreezerTemp, setFormFreezerTemp] = useState<number>(-18);
+  const [formFreezerTemp, setFormFreezerTemp] = useState<string>("-18");
+
+  const parsedNumericTemp = Number.parseFloat(formFreezerTemp);
+  const safeFreezerTempNum = Number.isFinite(parsedNumericTemp) ? parsedNumericTemp : -18;
+  const parsedNumericTotalGrams = Number.parseFloat(formTotalGrams);
+  const parsedNumericRemainingGrams = Number.parseFloat(formRemainingGrams);
+  const parsedNumericTargetDose = Number.parseFloat(formTargetDose);
+  const parsedNumericTargetYield = Number.parseFloat(formTargetYield);
+  const parsedNumericRestDays = Number.parseInt(formRestDays, 10);
 
   const equipmentInv = useMemo(() => loadEquipmentInventory(), [isOpen]);
   const freezersList: FreezerEquipmentItem[] = equipmentInv.freezers;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      if (singleDoseWarning) {
+        setSingleDoseWarning(null);
+      } else if (isFormOpen) {
+        setNewBagTargetBeanId(null);
+        setNewBagFallbackBean(null);
+        setIsCloningBean(false);
+        setNewTagInput("");
+        setIsAddingTag(false);
+        setIsFormOpen(false);
+      } else {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, singleDoseWarning, isFormOpen, onClose]);
 
   const POPULAR_TASTING_TAGS = [
     "Floral",
@@ -171,19 +210,15 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
   const handleAddCoffeeTag = (tag: string) => {
     const trimmed = tag.trim();
     if (!trimmed) return;
-    if (!formTags.includes(trimmed)) {
-      const updated = [...formTags, trimmed];
-      setFormTags(updated);
-      setFormTastingNotes(updated.join(", "));
+    if (!formTags.some((t) => t.toLowerCase() === trimmed.toLowerCase())) {
+      setFormTags([...formTags, trimmed]);
     }
     setNewTagInput("");
     setIsAddingTag(false);
   };
 
   const handleRemoveCoffeeTag = (tagToRemove: string) => {
-    const updated = formTags.filter((t) => t !== tagToRemove);
-    setFormTags(updated);
-    setFormTastingNotes(updated.join(", "));
+    setFormTags(formTags.filter((t) => t !== tagToRemove));
   };
 
   // Available Coffee Summary across in-stock (>0g) beans
@@ -213,10 +248,14 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
 
   // Open Form to Add Brand New Coffee
   const handleOpenAddForm = () => {
-    setNewBagTargetBean(null);
+    const todayStr = formatLocalDateYMD();
+    setNewBagTargetBeanId(null);
+    setNewBagFallbackBean(null);
     setEditingBeanId(null);
     setIsCloningBean(false);
     setSingleDoseWarning(null);
+    setNewTagInput("");
+    setIsAddingTag(false);
     setFormName("");
     setFormRoaster(uniqueRoasters[0] || "");
     setFormCountry("Ethiopia");
@@ -226,36 +265,42 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     setFormProcess("Washed");
     setFormAltitude("");
     setFormCropYear(new Date().getFullYear().toString());
-    setFormRoastDate(new Date().toISOString().split("T")[0]);
+    setFormRoastDate(todayStr);
     setFormRoastProfile("Light");
     setFormScaScore("");
-    setFormTotalGrams(250);
-    setFormRemainingGrams(250);
+    setFormTotalGrams("250");
+    setFormRemainingGrams("250");
     setFormSingleDosePortions("");
-    setFormTargetDose(18.0);
-    setFormTargetYield(36.0);
+    setFormTargetDose("18.0");
+    setFormTargetYield("36.0");
     setFormTargetGrind("4.0");
     setFormPreferredBasket("CB");
     setFormPreferredProfileId("");
     setFormBaristaNotes("");
-    setFormTastingNotes("");
     setFormTags([]);
-    setFormRestDays(14);
+    setFormRestDays("14");
     setFormIsFrozen(false);
-    setFormFrozenDate(new Date().toISOString().split("T")[0]);
+    setFormFrozenDate(todayStr);
     setFormFreezerId(freezersList[0]?.id || "freezer-std");
     setFormFreezerName(freezersList[0]?.name || "Standard Freezer");
-    setFormFreezerTemp(freezersList[0]?.temperatureC ?? -18);
+    setFormFreezerTemp(String(freezersList[0]?.temperatureC ?? -18));
     setIsFormOpen(true);
   };
 
   // Open Form to Edit Existing Coffee (Allows fixing typos or adding missing details)
   const handleOpenEditForm = (e: React.MouseEvent, bean: PantaBean) => {
     e.stopPropagation();
-    setNewBagTargetBean(null);
+    const todayStr = formatLocalDateYMD();
+    const isUnweightedZero = bean.weightTracked === false && (bean.totalGrams ?? 0) <= 0;
+    const initTotal = isUnweightedZero ? 0 : (bean.totalGrams || 250);
+    const initRemaining = isUnweightedZero ? (bean.remainingGrams ?? 0) : (bean.remainingGrams ?? bean.totalGrams ?? 250);
+    setNewBagTargetBeanId(null);
+    setNewBagFallbackBean(null);
     setEditingBeanId(bean.id);
     setIsCloningBean(false);
     setSingleDoseWarning(null);
+    setNewTagInput("");
+    setIsAddingTag(false);
     setFormName(bean.name);
     setFormRoaster(bean.roaster);
     setFormCountry(bean.countryOfOrigin);
@@ -268,62 +313,67 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     setFormRoastDate(bean.roastDate);
     setFormRoastProfile(bean.roastProfile || "Light");
     setFormScaScore(typeof bean.scaScore === "number" && bean.scaScore > 0 ? String(bean.scaScore) : "");
-    setFormTotalGrams(bean.totalGrams || 250);
-    setFormRemainingGrams(bean.remainingGrams ?? bean.totalGrams ?? 250);
+    setFormTotalGrams(String(initTotal));
+    setFormRemainingGrams(String(initRemaining));
     setFormSingleDosePortions(
       typeof bean.singleDosePortions === "number" ? String(bean.singleDosePortions) : ""
     );
-    setFormTargetDose(bean.targetDose || 18.0);
-    setFormTargetYield(bean.targetYield || 36.0);
+    setFormTargetDose(String(bean.targetDose || 18.0));
+    setFormTargetYield(String(bean.targetYield || 36.0));
     setFormTargetGrind(bean.targetGrind || "4.0");
     setFormPreferredBasket(bean.preferredBasket || "CB");
     setFormPreferredProfileId(bean.preferredProfileId || "");
     setFormBaristaNotes(bean.baristaNotes || "");
     const tags = bean.tastingNotes && Array.isArray(bean.tastingNotes) ? [...bean.tastingNotes] : [];
     setFormTags(tags);
-    setFormTastingNotes(tags.join(", "));
-    setFormRestDays(bean.recommendedRestDays ?? 14);
+    setFormRestDays(String(bean.recommendedRestDays ?? 14));
     setFormIsFrozen(Boolean(bean.isFrozen));
-    setFormFrozenDate(bean.frozenDate || (bean.roastDate || new Date().toISOString().split("T")[0]));
+    setFormFrozenDate(bean.frozenDate || bean.roastDate || todayStr);
     setFormFreezerId(bean.freezerId || freezersList[0]?.id || "freezer-std");
     setFormFreezerName(bean.freezerName || freezersList[0]?.name || "Standard Freezer");
-    setFormFreezerTemp(typeof bean.freezerTempC === "number" ? bean.freezerTempC : (freezersList[0]?.temperatureC ?? -18));
+    setFormFreezerTemp(String(typeof bean.freezerTempC === "number" ? bean.freezerTempC : (freezersList[0]?.temperatureC ?? -18)));
     setIsFormOpen(true);
   };
 
   // Open Form to Add a New Bag (Batch) for an existing coffee
   const handleOpenNewBagForm = (e: React.MouseEvent, bean: PantaBean) => {
     e.stopPropagation();
-    const todayStr = new Date().toISOString().split("T")[0];
-    setNewBagTargetBean(bean);
+    const todayStr = formatLocalDateYMD();
+    setNewBagTargetBeanId(bean.id);
+    setNewBagFallbackBean(bean);
     setEditingBeanId(null);
     setIsCloningBean(false);
     setSingleDoseWarning(null);
+    setNewTagInput("");
+    setIsAddingTag(false);
     setFormName(bean.name);
     setFormRoaster(bean.roaster);
-    setFormTotalGrams(250);
-    setFormRemainingGrams(250);
+    setFormTotalGrams("250");
+    setFormRemainingGrams("250");
     setFormSingleDosePortions("");
     setFormRoastDate(todayStr);
     setFormScaScore(typeof bean.scaScore === "number" && bean.scaScore > 0 ? String(bean.scaScore) : "");
-    setFormRestDays(bean.recommendedRestDays ?? 14);
+    setFormRestDays(String(bean.recommendedRestDays ?? 14));
     setFormIsFrozen(false);
     setFormFrozenDate(todayStr);
     setFormFreezerId(freezersList[0]?.id || "freezer-std");
     setFormFreezerName(freezersList[0]?.name || "Standard Freezer");
-    setFormFreezerTemp(freezersList[0]?.temperatureC ?? -18);
+    setFormFreezerTemp(String(freezersList[0]?.temperatureC ?? -18));
     setIsFormOpen(true);
   };
 
   // Open Form in Clone Mode so user can review/edit weight & single-dose portions before saving
   const handleClone = (e: React.MouseEvent, source: PantaBean) => {
     e.stopPropagation();
-    const todayStr = new Date().toISOString().split("T")[0];
+    const todayStr = formatLocalDateYMD();
     const clonedTotal = source.totalGrams > 0 ? source.totalGrams : 250;
-    setNewBagTargetBean(null);
+    setNewBagTargetBeanId(null);
+    setNewBagFallbackBean(null);
     setEditingBeanId(null);
     setIsCloningBean(true);
     setSingleDoseWarning(null);
+    setNewTagInput("");
+    setIsAddingTag(false);
     setFormName(source.name);
     setFormRoaster(source.roaster);
     setFormCountry(source.countryOfOrigin || "Ethiopia");
@@ -336,26 +386,25 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     setFormRoastDate(todayStr);
     setFormRoastProfile(source.roastProfile || "Light");
     setFormScaScore(typeof source.scaScore === "number" && source.scaScore > 0 ? String(source.scaScore) : "");
-    setFormTotalGrams(clonedTotal);
-    setFormRemainingGrams(clonedTotal);
+    setFormTotalGrams(String(clonedTotal));
+    setFormRemainingGrams(String(clonedTotal));
     setFormSingleDosePortions(
       typeof source.singleDosePortions === "number" ? String(source.singleDosePortions) : ""
     );
-    setFormTargetDose(source.targetDose || 18.0);
-    setFormTargetYield(source.targetYield || 36.0);
+    setFormTargetDose(String(source.targetDose || 18.0));
+    setFormTargetYield(String(source.targetYield || 36.0));
     setFormTargetGrind(source.targetGrind || "4.0");
     setFormPreferredBasket(source.preferredBasket || "CB");
     setFormPreferredProfileId(source.preferredProfileId || "");
     setFormBaristaNotes(source.baristaNotes || "");
     const tags = source.tastingNotes && Array.isArray(source.tastingNotes) ? [...source.tastingNotes] : [];
     setFormTags(tags);
-    setFormTastingNotes(tags.join(", "));
-    setFormRestDays(source.recommendedRestDays ?? 14);
+    setFormRestDays(String(source.recommendedRestDays ?? 14));
     setFormIsFrozen(false);
     setFormFrozenDate(todayStr);
     setFormFreezerId(freezersList[0]?.id || "freezer-std");
     setFormFreezerName(freezersList[0]?.name || "Standard Freezer");
-    setFormFreezerTemp(freezersList[0]?.temperatureC ?? -18);
+    setFormFreezerTemp(String(freezersList[0]?.temperatureC ?? -18));
     setIsFormOpen(true);
   };
 
@@ -368,17 +417,32 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
   };
 
   // Commit Save Form after passing or ignoring single-dose consistency checks
-  const commitSaveForm = () => {
+  const commitSaveForm = (flushedTagsOverride?: string[]) => {
     const parsedScaScore = normalizeScaScore(formScaScore);
     const parsedSingleDoses = normalizeSingleDosePortions(formSingleDosePortions);
+    const safeRestDays =
+      Number.isFinite(parsedNumericRestDays) && parsedNumericRestDays >= 0
+        ? parsedNumericRestDays
+        : 14;
+    const safeTargetDose =
+      Number.isFinite(parsedNumericTargetDose) && parsedNumericTargetDose > 0
+        ? parsedNumericTargetDose
+        : 18.0;
+    const safeTargetYield =
+      Number.isFinite(parsedNumericTargetYield) && parsedNumericTargetYield > 0
+        ? parsedNumericTargetYield
+        : 36.0;
+    const todayStr = formatLocalDateYMD();
 
     if (newBagTargetBean) {
       const rawRemaining = Math.max(
         0,
-        Number.isFinite(Number(formRemainingGrams)) ? Number(formRemainingGrams) : 250
+        Number.isFinite(parsedNumericRemainingGrams) ? parsedNumericRemainingGrams : 250
       );
       const bagWeight = Math.max(
-        Number(formTotalGrams) > 0 ? Number(formTotalGrams) : 250,
+        Number.isFinite(parsedNumericTotalGrams) && parsedNumericTotalGrams > 0
+          ? parsedNumericTotalGrams
+          : 250,
         rawRemaining
       );
       if (onAddNewBag) {
@@ -387,65 +451,163 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
           remainingGrams: rawRemaining,
           singleDosePortions: parsedSingleDoses,
           roastDate: formRoastDate,
+          recommendedRestDays: safeRestDays,
           scaScore: parsedScaScore,
           isFrozen: formIsFrozen,
-          frozenDate: formIsFrozen ? (formFrozenDate || new Date().toISOString().split("T")[0]) : undefined,
+          frozenDate: formIsFrozen ? (formFrozenDate || todayStr) : undefined,
           freezerId: formIsFrozen ? formFreezerId : undefined,
           freezerName: formIsFrozen ? formFreezerName : undefined,
-          freezerTempC: formIsFrozen ? Number(formFreezerTemp) || -18 : undefined,
+          freezerTempC: formIsFrozen ? safeFreezerTempNum : undefined,
         });
       }
-      setNewBagTargetBean(null);
+      setNewBagTargetBeanId(null);
+      setNewBagFallbackBean(null);
       setIsCloningBean(false);
       setSingleDoseWarning(null);
+      setNewTagInput("");
+      setIsAddingTag(false);
       setIsFormOpen(false);
       return;
     }
 
     const varietalsArray = getVarietalsList(formVarietal);
-    const notesArray =
-      formTags.length > 0
-        ? formTags
-        : formTastingNotes
-            .split(/[,/]/)
-            .map((s) => s.trim())
-            .filter((s) => s.length > 0);
+    const notesArray = flushedTagsOverride ?? formTags;
 
     if (editingBeanId) {
       const existing = beans.find((b) => b.id === editingBeanId);
       if (existing) {
+        const keepUnweightedZero =
+          existing.weightTracked === false &&
+          (existing.totalGrams ?? 0) <= 0 &&
+          (!Number.isFinite(parsedNumericTotalGrams) || parsedNumericTotalGrams <= 0) &&
+          (!Number.isFinite(parsedNumericRemainingGrams) || parsedNumericRemainingGrams <= 0);
         const rawRemaining = Math.max(
           0,
-          Number.isFinite(Number(formRemainingGrams)) ? Number(formRemainingGrams) : 0
+          Number.isFinite(parsedNumericRemainingGrams) ? parsedNumericRemainingGrams : 0
         );
-        const nextTotal = Math.max(
-          Number(formTotalGrams) > 0 ? Number(formTotalGrams) : 250,
-          rawRemaining
-        );
-        const nextRemaining = rawRemaining;
+        const nextTotal = keepUnweightedZero
+          ? 0
+          : Math.max(
+              Number.isFinite(parsedNumericTotalGrams) && parsedNumericTotalGrams > 0
+                ? parsedNumericTotalGrams
+                : 250,
+              rawRemaining
+            );
+        const nextRemaining = keepUnweightedZero ? 0 : rawRemaining;
         const nowIso = new Date().toISOString();
-        let nextBatches = existing.batches ? existing.batches.map((b) => ({ ...b })) : undefined;
+        const unfreezingNow = Boolean(existing.isFrozen && !formIsFrozen);
+        const resolvedFrozenDate = formIsFrozen ? (formFrozenDate || todayStr) : existing.frozenDate;
+        const resolvedThawedDate = formIsFrozen
+          ? undefined
+          : unfreezingNow
+          ? todayStr
+          : existing.thawedDate;
+
+        let resolvedTotalGrams = nextTotal;
+        let resolvedRemainingGrams = nextRemaining;
+        let nextBatches = existing.batches
+          ? existing.batches.map((b) => ({
+              ...b,
+              ...(b.extras ? { extras: { ...b.extras } } : {}),
+            }))
+          : undefined;
         if (nextBatches && nextBatches.length > 0) {
           const activeBatch =
             nextBatches.find((b) => b.id === existing.batchId) ||
             nextBatches.find((b) => !b.archived) ||
             nextBatches[0];
-          if (activeBatch) {
-            if (nextBatches.filter((b) => !b.archived).length <= 1) {
-              activeBatch.weight = nextTotal;
-              activeBatch.weightRemaining = nextRemaining;
-            } else {
-              const delta = nextRemaining - (existing.remainingGrams ?? 0);
-              const prevRem = activeBatch.weightRemaining ?? activeBatch.weight ?? 0;
-              activeBatch.weightRemaining = Math.max(0, Math.round((prevRem + delta) * 10) / 10);
+          const unarchivedBatches = nextBatches.filter((b) => !b.archived);
+
+          if (unarchivedBatches.length <= 1 && activeBatch) {
+            activeBatch.weight = nextTotal;
+            activeBatch.weightRemaining = nextRemaining;
+            if (nextRemaining > 0) {
+              activeBatch.archived = false;
             }
             activeBatch.singleDosePortions = parsedSingleDoses;
+            if (activeBatch.extras || parsedSingleDoses !== undefined) {
+              const nextExtras = { ...(activeBatch.extras || {}) };
+              if (parsedSingleDoses !== undefined) nextExtras.singleDosePortions = parsedSingleDoses;
+              else delete nextExtras.singleDosePortions;
+              activeBatch.extras = Object.keys(nextExtras).length > 0 ? nextExtras : undefined;
+            }
+          } else if (activeBatch) {
+            // Distribute weight delta across active bags FIFO rather than dumping onto Bag 1
+            let weightDelta = Math.round((nextRemaining - (existing.remainingGrams ?? 0)) * 10) / 10;
+            if (weightDelta < 0) {
+              let toDeduct = Math.abs(weightDelta);
+              for (const b of unarchivedBatches) {
+                if (toDeduct <= 0) break;
+                const avail = b.weightRemaining ?? b.weight ?? 0;
+                const sub = Math.min(avail, toDeduct);
+                b.weightRemaining = Math.max(0, Math.round((avail - sub) * 10) / 10);
+                if (b.weightRemaining <= 0) b.archived = true;
+                b.updatedAt = nowIso;
+                toDeduct = Math.round((toDeduct - sub) * 10) / 10;
+              }
+            } else if (weightDelta > 0) {
+              const prevRem = activeBatch.weightRemaining ?? activeBatch.weight ?? 0;
+              const updatedRem = Math.round((prevRem + weightDelta) * 10) / 10;
+              activeBatch.weightRemaining = updatedRem;
+              if (typeof activeBatch.weight === "number" && updatedRem > activeBatch.weight) {
+                activeBatch.weight = updatedRem;
+              }
+              activeBatch.archived = false;
+            }
+
+            // Distribute single-dose portion delta across active bags rather than duplicating total onto Bag 1
+            if (parsedSingleDoses === undefined) {
+              for (const b of unarchivedBatches) {
+                b.singleDosePortions = undefined;
+                if (b.extras && "singleDosePortions" in b.extras) {
+                  const nextExtras = { ...b.extras };
+                  delete nextExtras.singleDosePortions;
+                  b.extras = Object.keys(nextExtras).length > 0 ? nextExtras : undefined;
+                }
+              }
+            } else {
+              const prevTotalDoses = unarchivedBatches.reduce(
+                (s, b) => s + (typeof b.singleDosePortions === "number" ? b.singleDosePortions : 0),
+                0
+              );
+              let doseDelta = parsedSingleDoses - prevTotalDoses;
+              if (doseDelta < 0) {
+                let toTake = Math.abs(doseDelta);
+                for (const b of unarchivedBatches) {
+                  if (toTake <= 0) break;
+                  const have = typeof b.singleDosePortions === "number" ? b.singleDosePortions : 0;
+                  if (have <= 0) continue;
+                  const sub = Math.min(have, toTake);
+                  b.singleDosePortions = have - sub;
+                  b.extras = { ...(b.extras || {}), singleDosePortions: b.singleDosePortions };
+                  toTake -= sub;
+                }
+              } else if (doseDelta > 0) {
+                const prevActive = typeof activeBatch.singleDosePortions === "number" ? activeBatch.singleDosePortions : 0;
+                activeBatch.singleDosePortions = prevActive + doseDelta;
+                activeBatch.extras = { ...(activeBatch.extras || {}), singleDosePortions: activeBatch.singleDosePortions };
+              }
+            }
+
+            const remainingActive = nextBatches.filter((b) => !b.archived);
+            resolvedTotalGrams = Math.round(
+              remainingActive.reduce((s, b) => s + (b.weight ?? b.weightRemaining ?? 0), 0) * 10
+            ) / 10;
+            resolvedRemainingGrams = Math.round(
+              remainingActive.reduce((s, b) => s + (b.weightRemaining ?? b.weight ?? 0), 0) * 10
+            ) / 10;
+          }
+
+          if (activeBatch) {
             activeBatch.roastDate = formRoastDate;
             activeBatch.qualityScore = parsedScaScore;
             activeBatch.frozen = formIsFrozen;
+            activeBatch.frozenDate = formIsFrozen ? resolvedFrozenDate : undefined;
+            activeBatch.thawedDate = resolvedThawedDate;
             activeBatch.updatedAt = nowIso;
           }
         }
+
         const updated: PantaBean = {
           ...existing,
           name: formName.trim() || "Untitled Lot",
@@ -461,23 +623,25 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
           roastProfile: formRoastProfile,
           scaScore: parsedScaScore,
           batches: nextBatches,
-          weightTracked: true,
-          totalGrams: nextTotal,
-          remainingGrams: nextRemaining,
+          weightTracked: keepUnweightedZero ? false : true,
+          archived: resolvedRemainingGrams > 0 ? false : existing.archived,
+          totalGrams: resolvedTotalGrams,
+          remainingGrams: resolvedRemainingGrams,
           singleDosePortions: parsedSingleDoses,
-          targetDose: Number(formTargetDose) || 18.0,
-          targetYield: Number(formTargetYield) || 36.0,
+          targetDose: safeTargetDose,
+          targetYield: safeTargetYield,
           targetGrind: formTargetGrind.trim() || "4.0",
           preferredBasket: formPreferredBasket.trim() || undefined,
           preferredProfileId: formPreferredProfileId.trim() || undefined,
           baristaNotes: formBaristaNotes.trim() || undefined,
           tastingNotes: notesArray,
-          recommendedRestDays: Number(formRestDays) || 14,
+          recommendedRestDays: safeRestDays,
           isFrozen: formIsFrozen,
-          frozenDate: formIsFrozen ? (formFrozenDate || new Date().toISOString().split("T")[0]) : undefined,
+          frozenDate: resolvedFrozenDate,
+          thawedDate: resolvedThawedDate,
           freezerId: formIsFrozen ? formFreezerId : undefined,
           freezerName: formIsFrozen ? formFreezerName : undefined,
-          freezerTempC: formIsFrozen ? Number(formFreezerTemp) || -18 : undefined,
+          freezerTempC: formIsFrozen ? safeFreezerTempNum : undefined,
           updatedAt: nowIso,
         };
         onSaveBean(updated);
@@ -488,14 +652,16 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     } else {
       const rawRemaining = Math.max(
         0,
-        Number.isFinite(Number(formRemainingGrams))
-          ? Number(formRemainingGrams)
-          : Number(formTotalGrams) > 0
-          ? Number(formTotalGrams)
+        Number.isFinite(parsedNumericRemainingGrams)
+          ? parsedNumericRemainingGrams
+          : Number.isFinite(parsedNumericTotalGrams) && parsedNumericTotalGrams > 0
+          ? parsedNumericTotalGrams
           : 250
       );
       const nextTotal = Math.max(
-        Number(formTotalGrams) > 0 ? Number(formTotalGrams) : 250,
+        Number.isFinite(parsedNumericTotalGrams) && parsedNumericTotalGrams > 0
+          ? parsedNumericTotalGrams
+          : 250,
         rawRemaining
       );
       const nextRemaining = rawRemaining;
@@ -516,19 +682,19 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
         totalGrams: nextTotal,
         remainingGrams: nextRemaining,
         singleDosePortions: parsedSingleDoses,
-        targetDose: Number(formTargetDose) || 18.0,
-        targetYield: Number(formTargetYield) || 36.0,
+        targetDose: safeTargetDose,
+        targetYield: safeTargetYield,
         targetGrind: formTargetGrind,
         preferredBasket: formPreferredBasket,
         preferredProfileId: formPreferredProfileId,
         baristaNotes: formBaristaNotes,
         tastingNotes: notesArray,
-        recommendedRestDays: Number(formRestDays) || 14,
+        recommendedRestDays: safeRestDays,
         isFrozen: formIsFrozen,
-        frozenDate: formIsFrozen ? (formFrozenDate || new Date().toISOString().split("T")[0]) : undefined,
+        frozenDate: formIsFrozen ? (formFrozenDate || todayStr) : undefined,
         freezerId: formIsFrozen ? formFreezerId : undefined,
         freezerName: formIsFrozen ? formFreezerName : undefined,
-        freezerTempC: formIsFrozen ? Number(formFreezerTemp) || -18 : undefined,
+        freezerTempC: formIsFrozen ? safeFreezerTempNum : undefined,
       });
 
       onSaveBean(newEntry);
@@ -537,29 +703,43 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
 
     setIsCloningBean(false);
     setSingleDoseWarning(null);
-    setNewBagTargetBean(null);
+    setNewBagTargetBeanId(null);
+    setNewBagFallbackBean(null);
+    setNewTagInput("");
+    setIsAddingTag(false);
     setIsFormOpen(false);
   };
 
   // Validate single-dose portion consistency before saving
   const handleSaveForm = (e: React.FormEvent) => {
     e.preventDefault();
+    let flushedTags = formTags;
+    const pendingTag = newTagInput.trim();
+    if (isAddingTag && pendingTag) {
+      if (!flushedTags.some((t) => t.toLowerCase() === pendingTag.toLowerCase())) {
+        flushedTags = [...flushedTags, pendingTag];
+        setFormTags(flushedTags);
+      }
+      setNewTagInput("");
+      setIsAddingTag(false);
+    }
+
     const parsedSingleDoses = normalizeSingleDosePortions(formSingleDosePortions);
     if (parsedSingleDoses !== undefined) {
       const effectiveRemaining = Math.max(
         0,
-        Number.isFinite(Number(formRemainingGrams))
-          ? Number(formRemainingGrams)
+        Number.isFinite(parsedNumericRemainingGrams)
+          ? parsedNumericRemainingGrams
           : newBagTargetBean
-          ? Number(formTotalGrams) > 0
-            ? Number(formTotalGrams)
+          ? Number.isFinite(parsedNumericTotalGrams) && parsedNumericTotalGrams > 0
+            ? parsedNumericTotalGrams
             : 250
           : 0
       );
       const desiredDose = newBagTargetBean
         ? newBagTargetBean.targetDose || 18.0
-        : Number(formTargetDose) > 0
-        ? Number(formTargetDose)
+        : Number.isFinite(parsedNumericTargetDose) && parsedNumericTargetDose > 0
+        ? parsedNumericTargetDose
         : 18.0;
       const check = checkSingleDoseConsistency(effectiveRemaining, parsedSingleDoses, desiredDose);
       if (!check.isConsistent) {
@@ -573,10 +753,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
         return;
       }
     }
-    commitSaveForm();
+    commitSaveForm(flushedTags);
   };
-
-  if (!isOpen) return null;
 
   const drawerContent = (
     <div
@@ -635,9 +813,12 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setNewBagTargetBean(null);
+                  setNewBagTargetBeanId(null);
+                  setNewBagFallbackBean(null);
                   setIsCloningBean(false);
                   setSingleDoseWarning(null);
+                  setNewTagInput("");
+                  setIsAddingTag(false);
                   setIsFormOpen(false);
                 }}
                 className="flex items-center space-x-1 text-xs text-decent-muted hover:text-white transition-all cursor-pointer"
@@ -884,9 +1065,14 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                   <span>Package, Weight & Single Doses</span>
                 </span>
                 <span className="text-[11px] font-mono text-amber-400 font-bold">
-                  {formTotalGrams >= 1000
-                    ? `${(formTotalGrams / 1000).toFixed(2)} kg`
-                    : `${formTotalGrams}g`}{" "}
+                  {(() => {
+                    const dispTotal = Number.isFinite(parsedNumericTotalGrams) && parsedNumericTotalGrams >= 0
+                      ? parsedNumericTotalGrams
+                      : 0;
+                    return dispTotal >= 1000
+                      ? `${(dispTotal / 1000).toFixed(2)} kg`
+                      : `${dispTotal}g`;
+                  })()}{" "}
                   package
                   {normalizeSingleDosePortions(formSingleDosePortions) !== undefined
                     ? ` · ${normalizeSingleDosePortions(formSingleDosePortions)} ${
@@ -903,13 +1089,14 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                     key={size.label}
                     type="button"
                     onClick={() => {
-                      setFormTotalGrams(size.grams);
-                      if (formRemainingGrams === formTotalGrams || !editingBeanId) {
-                        setFormRemainingGrams(size.grams);
+                      const prevTotalStr = formTotalGrams;
+                      setFormTotalGrams(String(size.grams));
+                      if (formRemainingGrams === prevTotalStr) {
+                        setFormRemainingGrams(String(size.grams));
                       }
                     }}
                     className={`px-2.5 py-1 rounded-xl text-xs font-mono font-bold border transition-all ${
-                      formTotalGrams === size.grams
+                      parsedNumericTotalGrams === size.grams
                         ? "bg-amber-500 text-slate-950 border-amber-400 shadow-md scale-105"
                         : "bg-decent-surface text-decent-muted border-decent-border hover:border-slate-400"
                     }`}
@@ -927,15 +1114,16 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                   </label>
                   <input
                     type="number"
-                    min="1"
+                    min="0"
                     max="10000"
                     step="0.1"
                     value={formTotalGrams}
                     onChange={(e) => {
-                      const val = Number(e.target.value) || 0;
-                      setFormTotalGrams(val);
-                      if (formRemainingGrams === formTotalGrams || !editingBeanId) {
-                        setFormRemainingGrams(val);
+                      const nextStr = e.target.value;
+                      const prevTotalStr = formTotalGrams;
+                      setFormTotalGrams(nextStr);
+                      if (formRemainingGrams === prevTotalStr) {
+                        setFormRemainingGrams(nextStr);
                       }
                     }}
                     className="w-full px-3 py-1.5 rounded-xl bg-decent-surface border border-decent-border font-mono text-xs text-white focus:outline-none focus:border-amber-400"
@@ -954,10 +1142,11 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                     step="0.1"
                     value={formRemainingGrams}
                     onChange={(e) => {
-                      const val = Math.max(0, Number(e.target.value) || 0);
-                      setFormRemainingGrams(val);
-                      if (val > formTotalGrams) {
-                        setFormTotalGrams(val);
+                      const nextStr = e.target.value;
+                      setFormRemainingGrams(nextStr);
+                      const val = Number.parseFloat(nextStr);
+                      if (Number.isFinite(val) && val > (Number.isFinite(parsedNumericTotalGrams) ? parsedNumericTotalGrams : 0)) {
+                        setFormTotalGrams(nextStr);
                       }
                     }}
                     className="w-full px-3 py-1.5 rounded-xl bg-decent-surface border border-decent-border font-mono text-xs text-emerald-400 font-bold focus:outline-none focus:border-emerald-400"
@@ -1000,11 +1189,12 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                 if (parsedDoses === undefined) return null;
                 const desiredDose = newBagTargetBean
                   ? newBagTargetBean.targetDose || 18.0
-                  : Number(formTargetDose) > 0
-                  ? Number(formTargetDose)
+                  : Number.isFinite(parsedNumericTargetDose) && parsedNumericTargetDose > 0
+                  ? parsedNumericTargetDose
                   : 18.0;
+                const remNum = Number.isFinite(parsedNumericRemainingGrams) ? Math.max(0, parsedNumericRemainingGrams) : 0;
                 const check = checkSingleDoseConsistency(
-                  Math.max(0, Number(formRemainingGrams) || 0),
+                  remNum,
                   parsedDoses,
                   desiredDose
                 );
@@ -1022,12 +1212,12 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                       )}
                       <span className="truncate">
                         {parsedDoses > 0 && check.impliedDoseGrams !== null
-                          ? `${Math.round((Number(formRemainingGrams) || 0) * 10) / 10}g ÷ ${parsedDoses} ${
+                          ? `${Math.round(remNum * 10) / 10}g ÷ ${parsedDoses} ${
                               parsedDoses === 1 ? "dose" : "doses"
                             } = ${check.impliedDoseGrams.toFixed(1)}g/dose (target: ${check.desiredDoseGrams.toFixed(
                               1
                             )}g)`
-                          : check.reason || `0 doses (${Math.round((Number(formRemainingGrams) || 0) * 10) / 10}g)`}
+                          : check.reason || `0 doses (${Math.round(remNum * 10) / 10}g)`}
                       </span>
                     </span>
                     <span className="text-[10px] uppercase tracking-wider font-bold shrink-0">
@@ -1061,7 +1251,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                   min="0"
                   max="90"
                   value={formRestDays}
-                  onChange={(e) => setFormRestDays(Number(e.target.value) || 14)}
+                  onChange={(e) => setFormRestDays(e.target.value)}
                   className="w-full px-3 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-xs text-white font-mono focus:outline-none focus:border-amber-500/80"
                 />
               </div>
@@ -1098,7 +1288,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                   type="number"
                   step="0.1"
                   value={formTargetDose}
-                  onChange={(e) => setFormTargetDose(Number(e.target.value) || 18.0)}
+                  onChange={(e) => setFormTargetDose(e.target.value)}
                   className="w-full px-2 py-1.5 rounded-xl bg-decent-dark border border-decent-border font-mono text-xs text-white focus:outline-none focus:border-amber-500/80"
                 />
               </div>
@@ -1111,7 +1301,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                   type="number"
                   step="0.1"
                   value={formTargetYield}
-                  onChange={(e) => setFormTargetYield(Number(e.target.value) || 36.0)}
+                  onChange={(e) => setFormTargetYield(e.target.value)}
                   className="w-full px-2 py-1.5 rounded-xl bg-decent-dark border border-decent-border font-mono text-xs text-white focus:outline-none focus:border-amber-500/80"
                 />
               </div>
@@ -1294,7 +1484,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                   onClick={() => {
                     setFormIsFrozen(true);
                     if (!formFrozenDate) {
-                      setFormFrozenDate(new Date().toISOString().split("T")[0]);
+                      setFormFrozenDate(formatLocalDateYMD());
                     }
                   }}
                   className={`p-2.5 rounded-xl border flex items-center justify-between transition-all cursor-pointer ${
@@ -1338,7 +1528,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                             onClick={() => {
                               setFormFreezerId(f.id);
                               setFormFreezerName(f.name);
-                              setFormFreezerTemp(f.temperatureC);
+                              setFormFreezerTemp(String(f.temperatureC));
                             }}
                             className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
                               isChosen
@@ -1366,11 +1556,11 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                       <div>
                         <div className="text-xs font-medium text-white flex items-center space-x-1.5">
                           <span>Cabin Temperature:</span>
-                          <span className="font-mono text-cyan-300 font-bold">{formFreezerTemp}°C</span>
+                          <span className="font-mono text-cyan-300 font-bold">{safeFreezerTempNum}°C</span>
                         </div>
                         <div className="text-[10px] text-cyan-200/80">
                           {(() => {
-                            const factor = getFreezerSlowdownFactor(formFreezerTemp);
+                            const factor = getFreezerSlowdownFactor(safeFreezerTempNum);
                             return `Slows aging by ${factor}× (${factor} days frozen = 1 day room temp)`;
                           })()}
                         </div>
@@ -1383,7 +1573,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                         max="0"
                         min="-100"
                         value={formFreezerTemp}
-                        onChange={(e) => setFormFreezerTemp(Number(e.target.value) || -18)}
+                        onChange={(e) => setFormFreezerTemp(e.target.value)}
                         className="w-16 px-2 py-1 rounded bg-black/60 border border-cyan-500/50 text-xs font-mono text-cyan-300 text-center focus:outline-none focus:border-cyan-400"
                       />
                       <span className="text-xs text-decent-muted">°C</span>
@@ -1400,9 +1590,11 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                       {formFrozenDate && (
                         <span className="text-[10.5px] font-mono text-cyan-400 font-semibold">
                           {(() => {
-                            const today = new Date().getTime();
-                            const fDate = new Date(formFrozenDate).getTime();
-                            const diff = Math.max(0, Math.floor((today - fDate) / (1000 * 60 * 60 * 24)));
+                            const todayMid = parseLocalDateMidnight(formatLocalDateYMD()) ?? Date.now();
+                            const fDate = parseLocalDateMidnight(formFrozenDate);
+                            const diff = fDate !== null
+                              ? Math.max(0, Math.round((todayMid - fDate) / (1000 * 60 * 60 * 24)))
+                              : 0;
                             return `${diff} ${diff === 1 ? "day" : "days"} in freezer`;
                           })()}
                         </span>
@@ -1413,14 +1605,14 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                         <input
                           type="date"
                           value={formFrozenDate}
-                          max={new Date().toISOString().split("T")[0]}
+                          max={formatLocalDateYMD()}
                           onChange={(e) => setFormFrozenDate(e.target.value)}
                           className="w-full px-3 py-1.5 rounded-lg bg-decent-dark border border-cyan-500/50 text-xs font-mono text-white focus:outline-none focus:border-cyan-400 transition-colors"
                         />
                       </div>
                       <button
                         type="button"
-                        onClick={() => setFormFrozenDate(new Date().toISOString().split("T")[0])}
+                        onClick={() => setFormFrozenDate(formatLocalDateYMD())}
                         className="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-xs font-semibold text-cyan-300 transition-all active:scale-95 cursor-pointer shrink-0"
                       >
                         Today
@@ -1430,13 +1622,16 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
 
                   {/* Live Physiological Actual Aging Preview */}
                   {(() => {
-                    const today = new Date().getTime();
-                    const roastTime = new Date(formRoastDate || new Date()).getTime();
-                    const frozenTime = new Date(formFrozenDate || new Date()).getTime();
-                    const totalDaysSinceRoast = Math.max(0, Math.floor((today - roastTime) / (1000 * 60 * 60 * 24)));
-                    const daysRoomRest = Math.max(0, Math.floor((Math.min(today, frozenTime) - roastTime) / (1000 * 60 * 60 * 24)));
-                    const daysFrozen = Math.max(0, Math.floor((today - Math.max(roastTime, frozenTime)) / (1000 * 60 * 60 * 24)));
-                    const factor = getFreezerSlowdownFactor(formFreezerTemp);
+                    const todayMid = parseLocalDateMidnight(formatLocalDateYMD()) ?? Date.now();
+                    const roastParsed = parseLocalDateMidnight(formRoastDate);
+                    const roastTime = roastParsed ?? todayMid;
+                    const frozenParsed = parseLocalDateMidnight(formFrozenDate);
+                    const frozenTime = frozenParsed ?? todayMid;
+                    const dayMs = 1000 * 60 * 60 * 24;
+                    const totalDaysSinceRoast = Math.max(0, Math.round((todayMid - roastTime) / dayMs));
+                    const daysRoomRest = Math.max(0, Math.round((Math.min(todayMid, frozenTime) - roastTime) / dayMs));
+                    const daysFrozen = Math.max(0, Math.round((todayMid - Math.max(roastTime, frozenTime)) / dayMs));
+                    const factor = getFreezerSlowdownFactor(safeFreezerTempNum);
                     const actualAge = Math.round((daysRoomRest + daysFrozen / factor) * 10) / 10;
 
                     return (
@@ -1447,7 +1642,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                           <span className="text-emerald-400/70 font-normal font-mono">(vs {totalDaysSinceRoast} calendar days)</span>
                         </div>
                         <div className="text-[10.5px] text-emerald-300/80 mt-1 font-mono">
-                          Room rest: {daysRoomRest}d · Frozen: {daysFrozen}d at {formFreezerTemp}°C ({factor}× slowdown)
+                          Room rest: {daysRoomRest}d · Frozen: {daysFrozen}d at {safeFreezerTempNum}°C ({factor}× slowdown)
                         </div>
                       </div>
                     );
@@ -1478,9 +1673,12 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setNewBagTargetBean(null);
+                  setNewBagTargetBeanId(null);
+                  setNewBagFallbackBean(null);
                   setIsCloningBean(false);
                   setSingleDoseWarning(null);
+                  setNewTagInput("");
+                  setIsAddingTag(false);
                   setIsFormOpen(false);
                 }}
                 className="px-4 py-2 rounded-xl bg-decent-dark border border-decent-border text-xs font-semibold text-decent-muted hover:text-white transition-all cursor-pointer"
@@ -1548,7 +1746,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
             {/* Beans List with Available Weight Indicators */}
             <div className={`flex-1 overflow-y-auto space-y-2.5 pr-1 min-h-0 ${embedded ? "grid grid-cols-1 md:grid-cols-2 gap-2.5 space-y-0" : ""}`}>
               {filteredBeans.length === 0 ? (
-                <div className="h-48 flex flex-col items-center justify-center text-center p-4 rounded-2xl bg-decent-dark/40 border border-decent-border/40">
+                <div className="md:col-span-2 col-span-full h-48 flex flex-col items-center justify-center text-center p-4 rounded-2xl bg-decent-dark/40 border border-decent-border/40">
                   <Coffee className="w-8 h-8 text-decent-muted mb-2 opacity-50" />
                   <span className="text-xs font-semibold text-white">No matching coffees found</span>
                   <p className="text-[11px] text-decent-muted mt-1 max-w-xs">
@@ -1573,9 +1771,18 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                   return (
                     <div
                       key={b.id}
+                      role="button"
+                      tabIndex={0}
                       onClick={() => {
                         onSelectBean(b);
                         onClose();
+                      }}
+                      onKeyDown={(ev) => {
+                        if (ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) {
+                          ev.preventDefault();
+                          onSelectBean(b);
+                          onClose();
+                        }
                       }}
                       className={`p-3.5 rounded-2xl border transition-all cursor-pointer ${
                         isSelected
@@ -1781,8 +1988,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                             title="Deduct single shot dose from bag"
                           >
                             {typeof b.singleDosePortions === "number" && b.singleDosePortions > 0
-                              ? `-1 dose (-${(b.targetDose || 18.0).toFixed(0)}g)`
-                              : `-${(b.targetDose || 18.0).toFixed(0)}g shot`}
+                              ? `-1 dose (-${Number((b.targetDose || 18.0).toFixed(1))}g)`
+                              : `-${Number((b.targetDose || 18.0).toFixed(1))}g shot`}
                           </button>
                         ) : (
                           <span className="text-[10px] font-mono text-slate-500">Out of stock</span>
@@ -1904,7 +2111,17 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-start bg-black/75 backdrop-blur-sm select-none animate-in fade-in duration-150">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Coffee Inventory & Dial-in Memory"
+      onClick={(ev) => {
+        if (ev.target === ev.currentTarget) {
+          onClose();
+        }
+      }}
+      className="fixed inset-0 z-50 flex justify-start bg-black/75 backdrop-blur-sm select-none animate-in fade-in duration-150"
+    >
       {drawerContent}
     </div>
   );

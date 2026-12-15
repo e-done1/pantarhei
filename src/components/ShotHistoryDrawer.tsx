@@ -47,9 +47,13 @@ const ShotMiniCurve: React.FC<{ telemetry: ShotRecord["telemetry"]; width?: numb
     if (!ctx) return;
 
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = width * dpr;
-    canvas.height = height * dpr;
-    ctx.scale(dpr, dpr);
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     ctx.clearRect(0, 0, width, height);
 
@@ -101,7 +105,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
   const [minRating, setMinRating] = useState<number | undefined>(undefined);
   const [channelFilter, setChannelFilter] = useState<"all" | "channeled" | "clean">("all");
   const [dateRange, setDateRange] = useState<"all" | "today" | "week" | "month">("all");
-  const [sortBy, setSortBy] = useState<"newest" | "oldest" | "rating" | "time" | "yield">("newest");
+  const [sortBy, setSortBy] = useState<"newest" | "oldest" | "rating" | "time" | "fastest" | "yield">("newest");
 
   // Custom Coffee and Profile Filter Tags persisted in localStorage
   const [customCoffeeTags, setCustomCoffeeTags] = useState<string[]>(() => {
@@ -371,9 +375,14 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
-    ctx.scale(dpr, dpr);
+    if (w <= 0 || h <= 0) return;
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     ctx.clearRect(0, 0, w, h);
 
@@ -809,7 +818,8 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
                     <option value="newest">Newest First</option>
                     <option value="oldest">Oldest First</option>
                     <option value="rating">Highest Rating</option>
-                    <option value="time">Fastest Extraction</option>
+                    <option value="fastest">Fastest Extraction</option>
+                    <option value="time">Longest Extraction</option>
                     <option value="yield">Yield Weight</option>
                   </select>
                 </div>

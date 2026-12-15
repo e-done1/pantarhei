@@ -1,12 +1,12 @@
 **PantaRhei** is a responsive, data-intensive **Decaid WebUI skin for Decent Espresso DE1 & Bengle machines**, built for baristas, roasters, and profile dial-in workflows.
 
-### Highlights in `v1.0.1`
-- **Simplicity & Advanced Cockpit Modes**: Toggle between the full dual-gauge telemetry cockpit and a clean Saab-inspired Simplicity Mode with 4 customizable `0.1g`-precision presets, plus a collapsible left drawer for full-screen shot graph inspection.
-- **60 FPS Live Telemetry & Channeling Physics**: Real-time pressure, flow, gravimetric flow, weight, temperature, and puck resistance ($R = P/F^2$) with $dR/dt$ channeling detection and continuous touch scrubbing.
-- **Offline QR Shot Card PNG Sharing**: Scan the QR code on local Wi-Fi (`?view=shot-card`) to generate and download a 1200×675 PNG summary card hydrated with real bean origin, varietal, process, farm, altitude, profile, grinder setup, and extraction curves from Decaid.
-- **Bean Cellar & Cold-Storage Aging Physics**: Multi-criteria terroir indexing, resting countdowns, freezer-temperature aging slowdown calculations ($-18^\circ\text{C}$ to $-40^\circ\text{C}$), and equipment/puck-prep tracking.
-- **Decaid Power, Scale & Workflow Integration**: Proper DE1 `sleeping` / wake transitions paired with scale `displayOff` sleep management, safe bounded BLE scale auto-reconnect, automatic `tracking` gateway mode for Stop-At-Weight & pre-pour auto-tare, bottom-right `Sleep / Settings / Exit` quick buttons, and DYE2 (`dye2.reaplugin`) + Visualizer.coffee synchronization.
-- **Dynamic Manifest Versioning**: Build-time and tag-driven manifest synchronization so Decaid displays the exact release version (`1.0.1`).
+### Highlights in `v1.0.2`
+- **Wide Fixes Round — Beans Cellar & Decaid Batch Sync**: Local-timezone date handling with DST/NaN-safe rest physics, multi-bag FIFO rollover and per-batch Decaid sync, diacritic & comma-altitude (`2,100m`) search indexing, explicit `null` field clearing, and unweighted `0g` bag preservation.
+- **Non-Blocking Onboarding & Decaid Connection Hardening**: Replaced the blocking startup modal with the non-blocking `DeviceStatusPopover`, added WebSocket lifecycle/identity guards and an 8s snapshot watchdog, `connectGeneration` mutex, passive `?connect=false` discovery, `usb-hds:any` scale reconnect guards, and honest profile-save and update error handling.
+- **Telemetry, Channeling Physics & Shot Lifecycle**: Unified `computePuckResistance` (`flow >= 0.2`), time-based backward `dR/dt` with non-rising pressure channeling thresholds, `skipStep` shot-timer continuity, error-state precedence in `machineActivity`, and reactive QR/PNG shot card generation.
+- **Backups, Settings & Bridges**: Scrubbed credentials (`userToken`/passwords/tokens) on export, protected bean and shot libraries during settings-only `replace_all` imports, updated Visualizer/DYE2 payloads, and added `"fastest"` shot history sorting.
+- **Adversarial Bug-Hunting Test Suite**: Added `tests/audit_bug_hunting.test.ts` and wired real `src/utils/graphAnalytics.ts` functions into `tests/channeling_and_derivative.test.ts`.
+- **Dynamic Manifest Versioning**: Build-time and tag-driven manifest synchronization so Decaid displays the exact release version (`1.0.2`).
 
 ---
 

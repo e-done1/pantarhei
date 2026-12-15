@@ -292,8 +292,15 @@ export async function generateShotCardBlob(
     options.history.length > 0
       ? options.history[options.history.length - 1].timeSeconds
       : options.extractionTime || 30;
+  const maxTelemetryWeight = options.history.reduce(
+    (max, pt) => Math.max(max, Number(pt.weight) || 0),
+    0
+  );
   const maxT = Math.max(25, Math.ceil(Math.max(finalTime, options.extractionTime) / 5) * 5);
-  const maxW = Math.max(40, Math.ceil((Math.max(options.finalYield, 36) * 1.15) / 10) * 10);
+  const maxW = Math.max(
+    40,
+    Math.ceil((Math.max(options.finalYield, maxTelemetryWeight, 36) * 1.15) / 10) * 10
+  );
 
   const getX = (t: number) => plotLeft + (t / maxT) * plotW;
   const getYPressure = (p: number) => plotTop + plotH - (p / maxP) * plotH;
@@ -372,8 +379,14 @@ export async function generateShotCardBlob(
   ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
   ctx.strokeRect(plotLeft, plotTop, plotW, plotH);
 
-  // Draw telemetry curves
+  // Draw telemetry curves inside clipped plot bounds
   if (options.history.length >= 2) {
+    ctx.save();
+    if (typeof ctx.rect === "function" && typeof ctx.clip === "function") {
+      ctx.beginPath();
+      ctx.rect(plotLeft, plotTop, plotW, plotH);
+      ctx.clip();
+    }
     // Weight Curve (Purple)
     if (vis.weight) {
       ctx.strokeStyle = "#a855f7";
@@ -463,6 +476,8 @@ export async function generateShotCardBlob(
       });
       ctx.stroke();
     }
+
+    ctx.restore();
 
     // Step badges rendered above curves
     drawStepBadges(ctx, stepLayout, plotLeft);
@@ -562,7 +577,27 @@ export async function generateShotCardBlob(
 
   const dataUrl = canvas.toDataURL("image/png");
   const blob = await new Promise<Blob>((resolve) => {
-    canvas.toBlob((b) => resolve(b || new Blob()), "image/png");
+    canvas.toBlob((b) => {
+      if (b && b.size > 0) {
+        resolve(b);
+        return;
+      }
+      try {
+        const parts = dataUrl.split(",");
+        if (parts.length === 2) {
+          const byteString = atob(parts[1]);
+          const mime = parts[0].match(/:(.*?);/)?.[1] || "image/png";
+          const ab = new ArrayBuffer(byteString.length);
+          const ia = new Uint8Array(ab);
+          for (let i = 0; i < byteString.length; i++) {
+            ia[i] = byteString.charCodeAt(i);
+          }
+          resolve(new Blob([ab], { type: mime }));
+          return;
+        }
+      } catch {}
+      resolve(new Blob([], { type: "image/png" }));
+    }, "image/png");
   });
 
   return { dataUrl, blob };

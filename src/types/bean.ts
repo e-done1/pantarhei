@@ -64,6 +64,8 @@ export interface BeanBatchSummary {
   qualityScore?: number;
   roastDate?: string;
   frozen?: boolean;
+  frozenDate?: string;
+  thawedDate?: string;
   archived?: boolean;
   extras?: Record<string, unknown>;
   createdAt?: string;
@@ -120,14 +122,53 @@ export function formatVarietals(varietalInput?: string | string[]): string {
   return list.join(", ");
 }
 
+export function formatLocalDateYMD(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function parseLocalDateMidnight(ymd?: string): number | null {
+  if (!ymd || typeof ymd !== "string") return null;
+  const datePart = ymd.trim().split("T")[0];
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(datePart);
+  if (!m) {
+    const parsed = Date.parse(ymd);
+    if (!Number.isFinite(parsed)) return null;
+    const d = new Date(parsed);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  }
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const dt = new Date(year, month - 1, day);
+  if (dt.getFullYear() !== year || dt.getMonth() !== month - 1 || dt.getDate() !== day) {
+    return null;
+  }
+  return dt.getTime();
+}
+
 /**
- * Generates a unique UUID with fallback for standard environments
+ * Generates a unique RFC 4122 v4 UUID with fallback for non-HTTPS LAN origins
  */
 export function generateUUID(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }
-  return "bean_" + Date.now().toString(36) + "_" + Math.random().toString(36).substring(2, 9);
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0"));
+  return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10, 16).join("")}`;
 }
 
 /**
@@ -159,6 +200,7 @@ export function createNewBeanEntry(params: {
   lifetimeConsumedGrams?: number;
   isFrozen?: boolean;
   frozenDate?: string;
+  thawedDate?: string;
   freezerId?: string;
   freezerName?: string;
   freezerTempC?: number;
@@ -173,7 +215,7 @@ export function createNewBeanEntry(params: {
   updatedAt?: string;
 }): PantaBean {
   const now = new Date();
-  const todayStr = now.toISOString().split("T")[0];
+  const todayStr = formatLocalDateYMD(now);
   const resolvedTotal =
     typeof params.totalGrams === "number" && Number.isFinite(params.totalGrams) && params.totalGrams >= 0
       ? params.totalGrams
@@ -208,7 +250,8 @@ export function createNewBeanEntry(params: {
     lifetimeShotCount: params.lifetimeShotCount,
     lifetimeConsumedGrams: params.lifetimeConsumedGrams,
     isFrozen: Boolean(params.isFrozen),
-    frozenDate: params.isFrozen ? (params.frozenDate || todayStr) : undefined,
+    frozenDate: params.isFrozen ? (params.frozenDate || todayStr) : params.frozenDate,
+    thawedDate: !params.isFrozen ? params.thawedDate : undefined,
     freezerId: params.isFrozen ? params.freezerId : undefined,
     freezerName: params.isFrozen ? params.freezerName : undefined,
     freezerTempC: params.isFrozen ? params.freezerTempC : undefined,
@@ -231,7 +274,7 @@ export function createNewBeanEntry(params: {
  */
 export function cloneBeanAsNewEntry(source: PantaBean, overrides?: Partial<PantaBean>): PantaBean {
   const now = new Date();
-  const todayStr = now.toISOString().split("T")[0];
+  const todayStr = formatLocalDateYMD(now);
   const newId = generateUUID();
 
   // Clone varietal cleanly whether array or string
@@ -240,6 +283,7 @@ export function cloneBeanAsNewEntry(source: PantaBean, overrides?: Partial<Panta
     : source.varietal;
 
   const clonedTotal = overrides?.totalGrams ?? (source.totalGrams > 0 ? source.totalGrams : 250);
+  const sourcePortions = normalizeSingleDosePortions(source.singleDosePortions);
   return {
     id: newId,
     name: source.name,
@@ -277,7 +321,9 @@ export function cloneBeanAsNewEntry(source: PantaBean, overrides?: Partial<Panta
     singleDosePortions:
       overrides && "singleDosePortions" in overrides
         ? normalizeSingleDosePortions(overrides.singleDosePortions)
-        : normalizeSingleDosePortions(source.singleDosePortions),
+        : sourcePortions !== undefined && sourcePortions > 0
+        ? sourcePortions
+        : undefined,
     batchId: overrides?.batchId,
     batches: overrides?.batches,
     weightTracked: overrides?.weightTracked ?? true,
@@ -421,7 +467,7 @@ export function addBagToBean(
   },
   nowIso = new Date().toISOString()
 ): PantaBean {
-  const todayStr = nowIso.split("T")[0];
+  const todayStr = formatLocalDateYMD(new Date(nowIso));
   const safeWeight = Number.isFinite(bag.weight) && bag.weight > 0 ? roundGrams(bag.weight) : 250;
   const safeRemaining =
     typeof bag.remainingGrams === "number" && Number.isFinite(bag.remainingGrams) && bag.remainingGrams >= 0
@@ -460,6 +506,7 @@ export function addBagToBean(
     ...(newBatchScore !== undefined ? { qualityScore: newBatchScore } : {}),
     roastDate: bag.roastDate || todayStr,
     frozen: Boolean(bag.isFrozen),
+    ...(bag.isFrozen ? { frozenDate: bag.frozenDate || todayStr } : {}),
     archived: safeRemaining <= 0,
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -467,7 +514,9 @@ export function addBagToBean(
 
   const nextBatches = [...existingBatches, newBatch];
   const activeBatches = nextBatches.filter((b) => !b.archived);
-  const hadRemainingBefore = existingBatches.some((b) => !b.archived && (b.weightRemaining ?? 0) > 0);
+  const hadRemainingBefore = existingBatches.some(
+    (b) => !b.archived && (b.weightRemaining ?? b.weight ?? 0) > 0
+  );
   const activeTotal =
     activeBatches.length > 0
       ? roundGrams(activeBatches.reduce((sum, b) => sum + (b.weight ?? 0), 0))
@@ -529,7 +578,10 @@ export function deductBeanDose(
       : {};
 
   if (Array.isArray(bean.batches) && bean.batches.length > 0) {
-    const nextBatches = bean.batches.map((b) => ({ ...b }));
+    const nextBatches = bean.batches.map((b) => ({
+      ...b,
+      ...(b.extras ? { extras: { ...b.extras } } : {}),
+    }));
     const activeIndices = nextBatches
       .map((b, idx) => ({ b, idx }))
       .filter(({ b }) => !b.archived && (b.weightRemaining ?? b.weight ?? 0) > 0);
@@ -542,29 +594,16 @@ export function deductBeanDose(
       return a.idx - b.idx;
     });
 
-    if (safeDose > 0) {
-      const doseBatchIndices = nextBatches
-        .map((b, idx) => ({ b, idx }))
-        .filter(({ b }) => !b.archived && typeof b.singleDosePortions === "number" && b.singleDosePortions > 0);
-      doseBatchIndices.sort((a, b) => {
-        if (bean.batchId) {
-          if (a.b.id === bean.batchId && b.b.id !== bean.batchId) return -1;
-          if (b.b.id === bean.batchId && a.b.id !== bean.batchId) return 1;
-        }
-        return a.idx - b.idx;
-      });
-      if (doseBatchIndices.length > 0) {
-        const doseTarget = nextBatches[doseBatchIndices[0].idx];
-        doseTarget.singleDosePortions = Math.max(0, Math.round(doseTarget.singleDosePortions!) - 1);
-        doseTarget.updatedAt = nowIso;
-      }
-    }
-
+    const deductedBatchIndices: number[] = [];
     let remainingToDeduct = safeDose;
     for (let i = 0; i < activeIndices.length && remainingToDeduct > 0; i++) {
-      const target = nextBatches[activeIndices[i].idx];
+      const idx = activeIndices[i].idx;
+      const target = nextBatches[idx];
       const avail = target.weightRemaining ?? target.weight ?? 0;
       const take = Math.min(avail, remainingToDeduct);
+      if (take > 0) {
+        deductedBatchIndices.push(idx);
+      }
       const nextRem = roundGrams(Math.max(0, avail - take));
       target.weightRemaining = nextRem;
       target.updatedAt = nowIso;
@@ -572,6 +611,41 @@ export function deductBeanDose(
         target.archived = true;
       }
       remainingToDeduct = roundGrams(Math.max(0, remainingToDeduct - take));
+    }
+
+    if (safeDose > 0) {
+      const candidates =
+        deductedBatchIndices.length > 0
+          ? deductedBatchIndices.filter((idx) => {
+              const b = nextBatches[idx];
+              return typeof b.singleDosePortions === "number" && b.singleDosePortions > 0;
+            })
+          : nextBatches
+              .map((b, idx) => ({ b, idx }))
+              .filter(
+                ({ b }) =>
+                  !b.archived &&
+                  typeof b.singleDosePortions === "number" &&
+                  b.singleDosePortions > 0
+              )
+              .sort((a, b) => {
+                if (bean.batchId) {
+                  if (a.b.id === bean.batchId && b.b.id !== bean.batchId) return -1;
+                  if (b.b.id === bean.batchId && a.b.id !== bean.batchId) return 1;
+                }
+                return a.idx - b.idx;
+              })
+              .map(({ idx }) => idx);
+
+      if (candidates.length > 0) {
+        const doseTarget = nextBatches[candidates[0]];
+        const nextPortions = Math.max(0, Math.round(doseTarget.singleDosePortions!) - 1);
+        doseTarget.singleDosePortions = nextPortions;
+        if (doseTarget.extras && typeof doseTarget.extras === "object") {
+          doseTarget.extras.singleDosePortions = nextPortions;
+        }
+        doseTarget.updatedAt = nowIso;
+      }
     }
 
     const activeBatches = nextBatches.filter((b) => !b.archived);
@@ -587,13 +661,10 @@ export function deductBeanDose(
     const nextSingleDosePortions =
       activeSingleDoseBatches.length > 0
         ? activeSingleDoseBatches.reduce((sum, b) => sum + (b.singleDosePortions ?? 0), 0)
-        : typeof bean.singleDosePortions === "number" && Number.isFinite(bean.singleDosePortions)
-        ? safeDose > 0
-          ? Math.max(0, Math.round(bean.singleDosePortions) - 1)
-          : Math.round(bean.singleDosePortions)
         : undefined;
     const nextPrimary =
       activeBatches.find((b) => (b.weightRemaining ?? b.weight ?? 0) > 0) || activeBatches[0];
+    const rolledOver = Boolean(nextPrimary && nextPrimary.id !== bean.batchId);
 
     return {
       ...bean,
@@ -602,6 +673,23 @@ export function deductBeanDose(
       totalGrams: activeTotal > 0 ? activeTotal : bean.totalGrams,
       remainingGrams: totalRemaining,
       singleDosePortions: nextSingleDosePortions,
+      ...(rolledOver && nextPrimary
+        ? {
+            roastDate: nextPrimary.roastDate
+              ? nextPrimary.roastDate.split("T")[0]
+              : bean.roastDate,
+            isFrozen:
+              nextPrimary.frozen !== undefined ? Boolean(nextPrimary.frozen) : bean.isFrozen,
+            frozenDate:
+              nextPrimary.frozen === false
+                ? undefined
+                : nextPrimary.frozenDate
+                ? nextPrimary.frozenDate.split("T")[0]
+                : bean.frozenDate,
+            thawedDate: nextPrimary.frozen ? undefined : nextPrimary.thawedDate,
+            scaScore: nextPrimary.qualityScore ?? bean.scaScore,
+          }
+        : {}),
       updatedAt: nowIso,
       ...statsPatch,
     };
@@ -716,27 +804,68 @@ export function calculateRestDays(
   referenceDate = new Date(),
   freezersList?: FreezerEquipmentItem[]
 ): RestStatusResult {
-  const restTarget = bean.recommendedRestDays || 14;
-  const roastTime = new Date(bean.roastDate).getTime();
-  const refTime = referenceDate.getTime();
-  const daysSinceRoast = Math.max(0, Math.floor((refTime - roastTime) / (1000 * 60 * 60 * 24)));
+  const DAY_MS = 1000 * 60 * 60 * 24;
+  const restTarget =
+    typeof bean.recommendedRestDays === "number" && Number.isFinite(bean.recommendedRestDays)
+      ? Math.max(0, bean.recommendedRestDays)
+      : 14;
+  const refMidnight = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate()
+  ).getTime();
+  const roastMidnight = parseLocalDateMidnight(bean.roastDate) ?? refMidnight;
+  const daysSinceRoast = Math.max(0, Math.round((refMidnight - roastMidnight) / DAY_MS));
   const dayUnit = daysSinceRoast === 1 ? "day" : "days";
   const roastAgeText = `${daysSinceRoast} ${dayUnit} after roast`;
+
+  let cabinTemp = -18;
+  let freezerDisplayName = bean.freezerName || "Freezer";
+  let hasResolvedFreezer = Boolean(bean.freezerName || typeof bean.freezerTempC === "number");
+
+  if (typeof bean.freezerTempC === "number" && Number.isFinite(bean.freezerTempC)) {
+    cabinTemp = bean.freezerTempC;
+  }
+  if (bean.freezerId && freezersList && freezersList.length > 0) {
+    const matched = freezersList.find((f) => f.id === bean.freezerId);
+    if (matched) {
+      if (typeof bean.freezerTempC !== "number") {
+        cabinTemp = matched.temperatureC;
+      }
+      if (!bean.freezerName) {
+        freezerDisplayName = matched.name;
+      }
+      hasResolvedFreezer = true;
+    }
+  }
+  const slowdownFactor = getFreezerSlowdownFactor(cabinTemp);
 
   if (!bean.isFrozen) {
     const storageMethod: "room_temperature" | "freezer" = "room_temperature";
     const storageLabel = "Room Temp";
-    const actualAgingDays = daysSinceRoast;
-    const actualAgeText = `${daysSinceRoast}d actual`;
 
-    if (daysSinceRoast < restTarget) {
-      const daysRemaining = restTarget - daysSinceRoast;
+    let actualAgingDays = daysSinceRoast;
+    const frozenMidnight = parseLocalDateMidnight(bean.frozenDate);
+    const thawedMidnight = parseLocalDateMidnight(bean.thawedDate);
+    if (frozenMidnight !== null && thawedMidnight !== null && thawedMidnight > frozenMidnight) {
+      const clampedStart = Math.max(roastMidnight, frozenMidnight);
+      const clampedEnd = Math.min(refMidnight, thawedMidnight);
+      if (clampedEnd > clampedStart) {
+        const frozenSpan = Math.round((clampedEnd - clampedStart) / DAY_MS);
+        const roomDays = Math.max(0, daysSinceRoast - frozenSpan);
+        actualAgingDays = Math.round((roomDays + frozenSpan / slowdownFactor) * 10) / 10;
+      }
+    }
+    const actualAgeText = `${actualAgingDays}d actual`;
+
+    if (actualAgingDays < restTarget) {
+      const daysRemaining = Math.max(0, Math.ceil(restTarget - actualAgingDays));
       return {
         daysSinceRoast,
         recommendedRestDays: restTarget,
         daysRemainingToPeak: daysRemaining,
         status: "resting",
-        label: `Resting (Day ${daysSinceRoast}/${restTarget} — ${daysRemaining}d to peak)`,
+        label: `Resting (Day ${actualAgingDays}/${restTarget} — ${daysRemaining}d to peak)`,
         roastAgeText,
         actualAgingDays,
         actualAgeText,
@@ -745,15 +874,14 @@ export function calculateRestDays(
       };
     }
 
-    // Peak window is restTarget up to restTarget + 28 days (~4 weeks peak)
     const peakWindowEnd = restTarget + 28;
-    if (daysSinceRoast <= peakWindowEnd) {
+    if (actualAgingDays <= peakWindowEnd) {
       return {
         daysSinceRoast,
         recommendedRestDays: restTarget,
         daysRemainingToPeak: 0,
         status: "peak",
-        label: `Peak Window (Day ${daysSinceRoast})`,
+        label: `Peak Window (Day ${actualAgingDays})`,
         roastAgeText,
         actualAgingDays,
         actualAgeText,
@@ -767,7 +895,7 @@ export function calculateRestDays(
       recommendedRestDays: restTarget,
       daysRemainingToPeak: 0,
       status: "aging",
-      label: `Aging (Day ${daysSinceRoast})`,
+      label: `Aging (Day ${actualAgingDays})`,
       roastAgeText,
       actualAgingDays,
       actualAgeText,
@@ -776,40 +904,26 @@ export function calculateRestDays(
     };
   }
 
-  // Bean IS FROZEN:
-  // Determine cabin temperature and freezer label
-  let cabinTemp = -18;
-  let freezerDisplayName = bean.freezerName || "Freezer";
+  const frozenMidnight = parseLocalDateMidnight(bean.frozenDate) ?? refMidnight;
 
-  if (typeof bean.freezerTempC === "number") {
-    cabinTemp = bean.freezerTempC;
-  } else if (bean.freezerId && freezersList && freezersList.length > 0) {
-    const matched = freezersList.find((f) => f.id === bean.freezerId);
-    if (matched) {
-      cabinTemp = matched.temperatureC;
-      freezerDisplayName = matched.name;
-    }
-  }
+  const daysRestedBeforeFreezer = Math.max(
+    0,
+    Math.round((Math.min(refMidnight, frozenMidnight) - roastMidnight) / DAY_MS)
+  );
 
-  const slowdownFactor = getFreezerSlowdownFactor(cabinTemp);
-  const frozenTime = bean.frozenDate ? new Date(bean.frozenDate).getTime() : refTime;
+  const daysInFreezer = Math.max(
+    0,
+    Math.round((refMidnight - Math.max(roastMidnight, frozenMidnight)) / DAY_MS)
+  );
 
-  // Days rested at room temperature before being placed in freezer
-  const daysRestedBeforeFreezer = Math.max(0, Math.floor((Math.min(refTime, frozenTime) - roastTime) / (1000 * 60 * 60 * 24)));
-
-  // Days elapsed in freezer
-  const daysInFreezer = Math.max(0, Math.floor((refTime - Math.max(roastTime, frozenTime)) / (1000 * 60 * 60 * 24)));
-
-  // Actual physiological aging based on storage conditions
-  const actualAgingDays = Math.round((daysRestedBeforeFreezer + daysInFreezer / slowdownFactor) * 10) / 10;
+  const actualAgingDays =
+    Math.round((daysRestedBeforeFreezer + daysInFreezer / slowdownFactor) * 10) / 10;
   const fDayUnit = daysInFreezer === 1 ? "day" : "days";
   const freezerAgeText = `${daysInFreezer} ${fDayUnit} in freezer`;
   const actualAgeText = `${actualAgingDays}d actual`;
 
   const storageMethod: "room_temperature" | "freezer" = "freezer";
-  const storageLabel = bean.freezerName
-    ? `${freezerDisplayName} (${cabinTemp}°C)`
-    : (typeof bean.freezerTempC === "number" ? `Freezer (${cabinTemp}°C)` : "Freezer");
+  const storageLabel = hasResolvedFreezer ? `${freezerDisplayName} (${cabinTemp}°C)` : "Freezer";
 
   return {
     daysSinceRoast,
@@ -905,7 +1019,21 @@ function mergeDuplicatePair(a: PantaBean, b: PantaBean): PantaBean {
   for (const batch of primary.batches || []) {
     if (batch?.id) batchMap.set(batch.id, batch);
   }
-  const mergedBatches = batchMap.size > 0 ? Array.from(batchMap.values()) : undefined;
+  const rawMerged = batchMap.size > 0 ? Array.from(batchMap.values()) : undefined;
+  const hasRealMerged = Boolean(rawMerged?.some((b) => !b.id.startsWith("local-batch-")));
+  const mergedBatches =
+    rawMerged && hasRealMerged
+      ? rawMerged.filter((b) => !b.id.startsWith("local-batch-"))
+      : rawMerged;
+  const activeMergedBatches = (mergedBatches || []).filter((b) => !b.archived);
+  const recomputedTotal =
+    activeMergedBatches.length > 0
+      ? roundGrams(activeMergedBatches.reduce((sum, b) => sum + (b.weight ?? 0), 0))
+      : primary.totalGrams;
+  const recomputedRemaining =
+    activeMergedBatches.length > 0
+      ? roundGrams(activeMergedBatches.reduce((sum, b) => sum + (b.weightRemaining ?? b.weight ?? 0), 0))
+      : primary.remainingGrams;
 
   const mergedShotCount =
     typeof primary.lifetimeShotCount === "number" || typeof secondary.lifetimeShotCount === "number"
@@ -918,8 +1046,19 @@ function mergeDuplicatePair(a: PantaBean, b: PantaBean): PantaBean {
 
   return {
     ...primary,
+    region: primary.region || secondary.region,
+    farm: primary.farm || secondary.farm,
+    altitude: primary.altitude || secondary.altitude,
+    cropYear: primary.cropYear || secondary.cropYear,
+    baristaNotes: primary.baristaNotes || secondary.baristaNotes,
+    preferredProfileId: primary.preferredProfileId || secondary.preferredProfileId,
+    preferredBasket: primary.preferredBasket || secondary.preferredBasket,
+    frozenDate: primary.isFrozen ? (primary.frozenDate || secondary.frozenDate) : primary.frozenDate,
+    thawedDate: primary.thawedDate || secondary.thawedDate,
     batchId: primary.batchId ?? secondary.batchId,
     ...(mergedBatches ? { batches: mergedBatches } : {}),
+    totalGrams: recomputedTotal > 0 ? recomputedTotal : primary.totalGrams,
+    remainingGrams: mergedBatches ? recomputedRemaining : primary.remainingGrams,
     scaScore: primary.scaScore ?? secondary.scaScore,
     singleDosePortions:
       primary.singleDosePortions !== undefined
@@ -1034,25 +1173,29 @@ export function saveBeansToStorage(beans: PantaBean[]): void {
  * Extracts unique coffee beans from shot history records so historical beans are never lost.
  */
 export function extractBeansFromShots(
-  shots: Array<{ beanId?: string; beanName?: string; roaster?: string; profileTitle?: string; timestamp?: string | number; tags?: string[] }>
+  shots: Array<{ beanId?: string; beanName?: string; roaster?: string; countryOfOrigin?: string; profileTitle?: string; timestamp?: string | number; tags?: string[] }>
 ): PantaBean[] {
   const map = new Map<string, PantaBean>();
   for (const s of shots) {
     const name = (s.beanName || "").trim();
-    if (!name || map.has(name.toLowerCase())) continue;
+    const roaster = (s.roaster || "Decaid Synced").trim();
+    const key = `${name.toLowerCase()}::${roaster.toLowerCase()}`;
+    if (!name || map.has(key)) continue;
 
     const beanId = s.beanId || `bean-${name.toLowerCase().replace(/[^a-z0-9]/g, "-")}`;
     const roastDate = typeof s.timestamp === "string"
       ? s.timestamp.split("T")[0]
       : typeof s.timestamp === "number"
-      ? new Date(s.timestamp).toISOString().split("T")[0]
-      : new Date().toISOString().split("T")[0];
+      ? formatLocalDateYMD(new Date(s.timestamp))
+      : formatLocalDateYMD();
 
     const bean = createNewBeanEntry({
       id: beanId,
       name,
-      roaster: s.roaster || "Decaid Synced",
-      countryOfOrigin: s.roaster?.toLowerCase().includes("ethiopia") ? "Ethiopia" : "Single Origin",
+      roaster,
+      countryOfOrigin:
+        s.countryOfOrigin ||
+        (s.roaster?.toLowerCase().includes("ethiopia") ? "Ethiopia" : "Single Origin"),
       roastDate,
       weightTracked: false,
       totalGrams: 0,
@@ -1060,7 +1203,7 @@ export function extractBeansFromShots(
       preferredProfileId: s.profileTitle,
       tastingNotes: s.tags && s.tags.length > 0 ? s.tags : ["Sweet", "Balanced"],
     });
-    map.set(name.toLowerCase(), bean);
+    map.set(key, bean);
   }
   return Array.from(map.values());
 }

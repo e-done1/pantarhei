@@ -1,135 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TelemetryPoint } from "../src/services/telemetrySimulator.ts";
-
-interface DerivativePoint {
-  timeSeconds: number;
-  dRdt: number;
-  flowAcc: number;
-  pressureDrop: number;
-}
-
-interface ChannelingEvent {
-  timeSeconds: number;
-  pressure: number;
-  flow: number;
-  resistance: number;
-  dRdt: number;
-  flowAcc: number;
-  severity: "minor" | "moderate" | "severe";
-}
-
-function computeDRdtSeries(history: TelemetryPoint[]): DerivativePoint[] {
-  if (history.length < 3) return [];
-  const N = history.length;
-  const result: DerivativePoint[] = [];
-
-  for (let i = 0; i < N; i++) {
-    const pt = history[i];
-
-    if (pt.timeSeconds < 2.0 || pt.flow < 0.2) {
-      result.push({
-        timeSeconds: pt.timeSeconds,
-        dRdt: 0,
-        flowAcc: 0,
-        pressureDrop: 0,
-      });
-      continue;
-    }
-
-    // 3-point to 4-point backward causal window (prevents premature future leakage)
-    const iPrev = Math.max(0, i - 3);
-    const dt = history[i].timeSeconds - history[iPrev].timeSeconds;
-
-    if (dt > 0.05) {
-      const rPrev = history[iPrev].puckResistance;
-      const rCurr = history[i].puckResistance;
-      const fPrev = history[iPrev].flow;
-      const fCurr = history[i].flow;
-      const pPrev = history[iPrev].pressure;
-      const pCurr = history[i].pressure;
-
-      const dRdt = (rCurr - rPrev) / dt;
-      const flowAcc = (fCurr - fPrev) / dt;
-      const pressureDrop = (pCurr - pPrev) / dt;
-
-      result.push({
-        timeSeconds: pt.timeSeconds,
-        dRdt: Math.round(dRdt * 100) / 100,
-        flowAcc: Math.round(flowAcc * 100) / 100,
-        pressureDrop: Math.round(pressureDrop * 100) / 100,
-      });
-    } else {
-      result.push({
-        timeSeconds: pt.timeSeconds,
-        dRdt: 0,
-        flowAcc: 0,
-        pressureDrop: 0,
-      });
-    }
-  }
-
-  return result;
-}
-
-function detectChannelingEvents(
-  history: TelemetryPoint[],
-  dRdtSeries: DerivativePoint[],
-  sensitivity: "sensitive" | "moderate" | "low" = "moderate"
-): ChannelingEvent[] {
-  if (history.length < 5 || dRdtSeries.length === 0) return [];
-
-  const thresholds = {
-    sensitive: { dRdt: -0.42, flowAcc: 0.12, pressureDrop: 0.20 },
-    moderate: { dRdt: -0.65, flowAcc: 0.20, pressureDrop: 0.15 },
-    low: { dRdt: -1.05, flowAcc: 0.40, pressureDrop: 0.10 },
-  }[sensitivity];
-
-  const events: ChannelingEvent[] = [];
-  let lastEventTime = -10;
-
-  for (let i = 2; i < history.length - 2; i++) {
-    const pt = history[i];
-    const dPoint = dRdtSeries[i];
-    if (!dPoint) continue;
-
-    if (pt.timeSeconds < 3.2) continue;
-    if (pt.flow < 0.8) continue;
-
-    // Debounce window (1.8s) so only the starting point is flagged
-    if (pt.timeSeconds - lastEventTime < 1.8) continue;
-
-    const isDynamicChannel =
-      dPoint.dRdt <= thresholds.dRdt &&
-      dPoint.flowAcc >= thresholds.flowAcc &&
-      dPoint.pressureDrop <= thresholds.pressureDrop;
-
-    const isExplicitChannel = Boolean(pt.channelDetected);
-
-    if (isDynamicChannel || isExplicitChannel) {
-      lastEventTime = pt.timeSeconds;
-
-      const severity: ChannelingEvent["severity"] =
-        dPoint.dRdt <= -1.4 || dPoint.flowAcc >= 0.8
-          ? "severe"
-          : dPoint.dRdt <= -0.95 || dPoint.flowAcc >= 0.45
-          ? "moderate"
-          : "minor";
-
-      events.push({
-        timeSeconds: pt.timeSeconds,
-        pressure: pt.pressure,
-        flow: pt.flow,
-        resistance: pt.puckResistance,
-        dRdt: dPoint.dRdt,
-        flowAcc: dPoint.flowAcc,
-        severity,
-      });
-    }
-  }
-
-  return events;
-}
+import {
+  computePuckResistance,
+  computeDRdtSeries,
+  detectChannelingEvents,
+} from "../src/utils/graphAnalytics.ts";
 
 test("Derivative Calculation (dR/dt) & Smoothing", () => {
   // Simulate healthy extraction: gentle erosion from 8s to 12s
@@ -284,4 +160,103 @@ test("Non-Numeric Sensitivity: Sensitive vs Moderate vs Low Profiles", () => {
   );
 
   console.log("✅ PASSED: Non-numeric sensitivity profiles (Sensitive, Moderate, Low) verified.");
+});
+
+test("Bug-Hunt: computePuckResistance low-flow guard prevents near-zero division spikes", () => {
+  assert.equal(computePuckResistance(8.0, 0.05), 0);
+  assert.equal(computePuckResistance(8.0, 0.15), 0);
+  assert.equal(computePuckResistance(8.0, 2.0), 2.0); // 8 / 2^2 = 2.0
+  assert.equal(computePuckResistance(9.0, 1.5), 4.0); // 9 / 1.5^2 = 4.0
+});
+
+test("Bug-Hunt: Time-based dR/dt produces consistent slope across 4Hz and 10Hz streams", () => {
+  const buildLinearStream = (dtStep: number) => {
+    const pts: TelemetryPoint[] = [];
+    for (let t = 0; t <= 8.0 + 1e-6; t += dtStep) {
+      const timeSeconds = Math.round(t * 100) / 100;
+      const flow = 2.0;
+      // Steady resistance ramp down of -1.0 per second after 2s
+      const r = timeSeconds < 2 ? 4.0 : Math.max(1.0, 4.0 - (timeSeconds - 2.0) * 1.0);
+      pts.push({
+        timestamp: 1000 + Math.round(timeSeconds * 1000),
+        timeSeconds,
+        pressure: r * flow * flow,
+        targetPressure: 8.0,
+        flow,
+        targetFlow: 2.0,
+        weightFlow: 1.9,
+        weight: timeSeconds * 2,
+        groupTemperature: 93.0,
+        targetGroupTemp: 93.0,
+        steamTemperature: 150.0,
+        puckResistance: Math.round(r * 100) / 100,
+        phase: "extraction",
+        channelDetected: false,
+      });
+    }
+    return pts;
+  };
+
+  const d10 = computeDRdtSeries(buildLinearStream(0.1)).find((p) => Math.abs(p.timeSeconds - 4.0) < 0.01);
+  const d4 = computeDRdtSeries(buildLinearStream(0.25)).find((p) => Math.abs(p.timeSeconds - 4.0) < 0.01);
+  assert.ok(d10 && d4);
+  assert.ok(Math.abs(d10.dRdt - -1.0) < 0.05, `Expected 10Hz slope ~ -1.0, got ${d10.dRdt}`);
+  assert.ok(Math.abs(d4.dRdt - -1.0) < 0.05, `Expected 4Hz slope ~ -1.0, got ${d4.dRdt}`);
+});
+
+test("Bug-Hunt: Rising pressure ramp never false-triggers channeling while flat-pressure blowout does", () => {
+  // 1. Healthy pressure ramp-up (pressure rises steeply while flow increases too)
+  const risingRamp: TelemetryPoint[] = Array.from({ length: 40 }, (_, i) => {
+    const t = Math.round((2.0 + i * 0.2) * 10) / 10;
+    const f = 1.2 + i * 0.1;
+    const p = 2.0 + i * 0.2;
+    return {
+      timestamp: i * 200,
+      timeSeconds: t,
+      pressure: p,
+      targetPressure: 9.0,
+      flow: f,
+      targetFlow: 3.0,
+      weightFlow: f * 0.9,
+      weight: i,
+      groupTemperature: 93,
+      targetGroupTemp: 93,
+      steamTemperature: 150,
+      puckResistance: computePuckResistance(p, f),
+      phase: "extraction",
+      channelDetected: false,
+    };
+  });
+  const risingEvents = detectChannelingEvents(risingRamp, computeDRdtSeries(risingRamp), "sensitive");
+  assert.equal(risingEvents.length, 0, "Rising pressure profile ramp must not trigger channeling");
+
+  // 2. Constant-pressure flow surge (flat 9 bar + sudden flow spike = genuine constant-pressure channeling)
+  const constPressChannel: TelemetryPoint[] = Array.from({ length: 40 }, (_, i) => {
+    const t = Math.round((3.0 + i * 0.2) * 10) / 10;
+    const inSurge = t >= 6.0 && t <= 6.8;
+    const p = 9.0;
+    const f = inSurge ? 3.4 : 1.8;
+    return {
+      timestamp: i * 200,
+      timeSeconds: t,
+      pressure: p,
+      targetPressure: 9.0,
+      flow: f,
+      targetFlow: 1.8,
+      weightFlow: f * 0.9,
+      weight: i,
+      groupTemperature: 93,
+      targetGroupTemp: 93,
+      steamTemperature: 150,
+      puckResistance: computePuckResistance(p, f),
+      phase: "extraction",
+      channelDetected: false,
+    };
+  });
+  const constEvents = detectChannelingEvents(
+    constPressChannel,
+    computeDRdtSeries(constPressChannel),
+    "moderate"
+  );
+  assert.ok(constEvents.length >= 1, "Flat-pressure flow surge must trigger channeling");
 });

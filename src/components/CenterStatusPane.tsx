@@ -40,6 +40,7 @@ import {
 interface CenterStatusPaneProps {
   machine: MachineSnapshot;
   lastShotSummary?: {
+    id?: string;
     extractionTime: number;
     yieldGrams: number;
     peakPressure: number;
@@ -135,7 +136,14 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   );
 
   // Generate QR Code on mount, shot update, or graph line toggle (points directly to ?view=shot-card)
-  const gatewayLocalIp = decaid.getGatewayLocalIp();
+  const [gatewayLocalIp, setGatewayLocalIp] = useState<string>(() => decaid.getGatewayLocalIp());
+  useEffect(() => {
+    setGatewayLocalIp(decaid.getGatewayLocalIp());
+    return decaid.addDeviceListener(() => {
+      setGatewayLocalIp(decaid.getGatewayLocalIp());
+    });
+  }, []);
+
   useEffect(() => {
     let isCancelled = false;
 
@@ -145,9 +153,11 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
 
         const directPngUrl = buildShotCardShareUrl({
           hostIp: gatewayLocalIp,
+          protocol: window.location.protocol,
           fallbackHostname: window.location.hostname,
           webPort: port,
           gatewayPort: decaid.getPort(),
+          shotId: lastShotSummary?.id || decaid.getLatestShotId(),
           visibility,
           channelSensitivity,
         });
@@ -192,9 +202,14 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     const height = canvas.clientHeight;
     if (width === 0 || height === 0) return;
 
-    canvas.width = width * window.devicePixelRatio;
-    canvas.height = height * window.devicePixelRatio;
-    ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+    const dpr = window.devicePixelRatio || 1;
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     ctx.clearRect(0, 0, width, height);
 
@@ -532,9 +547,17 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
         }
 
         if (visibility.dRdt) {
-          const match = dRdtSeries.find((d) => Math.abs(d.timeSeconds - hoveredPoint.timeSeconds) < 0.15);
-          if (match) {
-            const dy = getYDerivative(match.dRdt);
+          let nearestMatch: DerivativePoint | null = null;
+          let bestDist = 0.5;
+          for (const d of dRdtSeries) {
+            const dist = Math.abs(d.timeSeconds - hoveredPoint.timeSeconds);
+            if (dist < bestDist) {
+              bestDist = dist;
+              nearestMatch = d;
+            }
+          }
+          if (nearestMatch) {
+            const dy = getYDerivative(nearestMatch.dRdt);
             ctx.fillStyle = "#f43f5e";
             ctx.strokeStyle = "#ffffff";
             ctx.lineWidth = 2;
@@ -634,8 +657,16 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
 
   const hoveredDRdt = React.useMemo(() => {
     if (!hoveredPoint || dRdtSeries.length === 0) return 0;
-    const match = dRdtSeries.find((d) => Math.abs(d.timeSeconds - hoveredPoint.timeSeconds) < 0.25);
-    return match?.dRdt ?? 0;
+    let nearest: DerivativePoint | null = null;
+    let bestDist = 0.5;
+    for (const d of dRdtSeries) {
+      const dist = Math.abs(d.timeSeconds - hoveredPoint.timeSeconds);
+      if (dist < bestDist) {
+        bestDist = dist;
+        nearest = d;
+      }
+    }
+    return nearest?.dRdt ?? 0;
   }, [hoveredPoint, dRdtSeries]);
 
   const hoveredChannelEvent = React.useMemo(() => {
@@ -1059,7 +1090,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
                     <span className="text-decent-muted">dR/dt:</span>
                     <span className="font-bold text-rose-400">
                       {hoveredDRdt > 0 ? `+${hoveredDRdt.toFixed(2)}` : hoveredDRdt.toFixed(2)}{" "}
-                      <span className="text-[9px] font-normal text-decent-muted">bar/(ml/s)/s</span>
+                      <span className="text-[9px] font-normal text-decent-muted">bar/(ml/s)²/s</span>
                     </span>
                   </div>
                 )}

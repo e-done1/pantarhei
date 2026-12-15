@@ -132,6 +132,34 @@ export function normalizeShotKey(s: Partial<ShotRecord>): string {
   return `${ts}::${beanName}::${dur}`;
 }
 
+/**
+ * Scrubs secret credentials (e.g. Visualizer userToken, API keys) from settings before export/auto-backup.
+ */
+export function sanitizeBackupSettings(
+  settings: PantaRheiSettingsPayload
+): PantaRheiSettingsPayload {
+  const clonedPluginSettings: Record<string, any> = {};
+  if (settings.pluginSettings && typeof settings.pluginSettings === "object") {
+    for (const [k, v] of Object.entries(settings.pluginSettings)) {
+      if (v && typeof v === "object" && !Array.isArray(v)) {
+        const entry = { ...v };
+        if ("userToken" in entry) entry.userToken = "";
+        if ("apiKey" in entry) entry.apiKey = "";
+        if ("token" in entry) entry.token = "";
+        if ("secret" in entry) entry.secret = "";
+        if ("password" in entry) entry.password = "";
+        clonedPluginSettings[k] = entry;
+      } else {
+        clonedPluginSettings[k] = v;
+      }
+    }
+  }
+  return {
+    ...settings,
+    pluginSettings: clonedPluginSettings,
+  };
+}
+
 // -------------------------------------------------------------
 // Merge & Deduplication Functions
 // -------------------------------------------------------------
@@ -206,8 +234,8 @@ export function mergeBeans(
       return (
         b.weightTracked !== true ||
         !BACKUP_UUID_REGEX.test(b.id) ||
-        !b.batchId ||
-        (item.weightTracked === false && b.weightTracked !== true)
+        item.weightTracked !== true ||
+        !BACKUP_UUID_REGEX.test(item.id)
       );
     });
   };
@@ -255,7 +283,11 @@ export function mergeBeans(
         for (const b of base || []) {
           if (b?.id) byId.set(b.id, b);
         }
-        return Array.from(byId.values());
+        const combined = Array.from(byId.values());
+        const hasRealBatch = combined.some((b) => !b.id.startsWith("local-batch-"));
+        return hasRealBatch
+          ? combined.filter((b) => !b.id.startsWith("local-batch-"))
+          : combined;
       };
 
       const mergedBatches = keepExistingWeights
@@ -276,10 +308,45 @@ export function mergeBeans(
           ? item.id
           : existing.id;
 
+      const winningFrozen = keepExistingWeights
+        ? existing.isFrozen ?? item.isFrozen
+        : item.isFrozen ?? existing.isFrozen;
+      const winningFrozenDate = winningFrozen
+        ? keepExistingWeights
+          ? existing.frozenDate || item.frozenDate
+          : item.frozenDate || existing.frozenDate
+        : undefined;
+      const winningThawedDate = !winningFrozen
+        ? keepExistingWeights
+          ? existing.thawedDate || item.thawedDate
+          : item.thawedDate || existing.thawedDate
+        : undefined;
+
       merged[idx] = {
         ...existing,
         id: resolvedId,
-        batchId: item.batchId ?? existing.batchId,
+        name: keepExistingWeights ? existing.name : item.name || existing.name,
+        roaster: keepExistingWeights ? existing.roaster : item.roaster || existing.roaster,
+        countryOfOrigin: keepExistingWeights
+          ? existing.countryOfOrigin
+          : item.countryOfOrigin || existing.countryOfOrigin,
+        region: keepExistingWeights ? existing.region : item.region ?? existing.region,
+        farm: keepExistingWeights ? existing.farm : item.farm ?? existing.farm,
+        process: keepExistingWeights ? existing.process : item.process || existing.process,
+        varietal: keepExistingWeights ? existing.varietal : item.varietal || existing.varietal,
+        altitude: keepExistingWeights ? existing.altitude : item.altitude ?? existing.altitude,
+        cropYear: keepExistingWeights ? existing.cropYear : item.cropYear ?? existing.cropYear,
+        roastDate: keepExistingWeights ? existing.roastDate : item.roastDate || existing.roastDate,
+        roastProfile: keepExistingWeights
+          ? existing.roastProfile
+          : item.roastProfile || existing.roastProfile,
+        baristaNotes: keepExistingWeights
+          ? existing.baristaNotes
+          : item.baristaNotes ?? existing.baristaNotes,
+        archived: keepExistingWeights ? existing.archived : item.archived ?? existing.archived,
+        batchId: keepExistingWeights
+          ? existing.batchId ?? item.batchId
+          : item.batchId ?? existing.batchId,
         ...(mergedBatches ? { batches: mergedBatches } : {}),
         scaScore: keepExistingWeights
           ? existing.scaScore ?? item.scaScore
@@ -304,11 +371,24 @@ export function mergeBeans(
           : existing.singleDosePortions,
         ...(mergedShotCount !== undefined ? { lifetimeShotCount: mergedShotCount } : {}),
         ...(mergedConsumedGrams !== undefined ? { lifetimeConsumedGrams: mergedConsumedGrams } : {}),
-        isFrozen: item.isFrozen ?? existing.isFrozen,
-        frozenDate: item.frozenDate ?? existing.frozenDate,
-        freezerId: item.freezerId ?? existing.freezerId,
-        freezerName: item.freezerName ?? existing.freezerName,
-        freezerTempC: item.freezerTempC ?? existing.freezerTempC,
+        isFrozen: Boolean(winningFrozen),
+        frozenDate: winningFrozenDate,
+        thawedDate: winningThawedDate,
+        freezerId: winningFrozen
+          ? keepExistingWeights
+            ? existing.freezerId ?? item.freezerId
+            : item.freezerId ?? existing.freezerId
+          : undefined,
+        freezerName: winningFrozen
+          ? keepExistingWeights
+            ? existing.freezerName ?? item.freezerName
+            : item.freezerName ?? existing.freezerName
+          : undefined,
+        freezerTempC: winningFrozen
+          ? keepExistingWeights
+            ? existing.freezerTempC ?? item.freezerTempC
+            : item.freezerTempC ?? existing.freezerTempC
+          : undefined,
         tastingNotes: Array.from(new Set([...(existing.tastingNotes || []), ...(item.tastingNotes || [])])),
         updatedAt: latestUpdatedAt,
       };
@@ -334,13 +414,33 @@ export function mergeShots(
   }
 
   const merged = [...current];
+  const byIdIndex = new Map<string, number>();
+  merged.forEach((s, idx) => {
+    if (s.id) byIdIndex.set(s.id, idx);
+  });
 
   for (const item of incoming) {
     const key = normalizeShotKey(item);
+    const existingIdx = item.id ? byIdIndex.get(item.id) : undefined;
+    if (existingIdx !== undefined) {
+      const existing = merged[existingIdx];
+      merged[existingIdx] = {
+        ...existing,
+        rating: item.rating > 0 ? item.rating : existing.rating,
+        tds: item.tds !== undefined && item.tds > 0 ? item.tds : existing.tds,
+        ey: item.ey !== undefined && item.ey > 0 ? item.ey : existing.ey,
+        tags: item.tags && item.tags.length > 0 ? item.tags : existing.tags,
+        baristaNotes: item.baristaNotes || existing.baristaNotes,
+      };
+      continue;
+    }
     if (!existingKeys.has(key) && (!item.id || !existingKeys.has(item.id))) {
       merged.push(item);
       existingKeys.add(key);
-      if (item.id) existingKeys.add(item.id);
+      if (item.id) {
+        existingKeys.add(item.id);
+        byIdIndex.set(item.id, merged.length - 1);
+      }
     }
   }
 

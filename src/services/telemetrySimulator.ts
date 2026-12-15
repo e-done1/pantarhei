@@ -7,6 +7,7 @@
 
 import type { ProfileItem } from "../types/profile.ts";
 import type { MachineActivity } from "./machineActivity.ts";
+import { computePuckResistance } from "../utils/graphAnalytics.ts";
 
 export interface TelemetryPoint {
   timestamp: number;
@@ -155,9 +156,12 @@ class TelemetrySimulatorEngine {
     }
   }
 
+  private shouldStopAfterEmit = false;
+
   private tick(): void {
     const now = Date.now();
     let point: TelemetryPoint;
+    this.shouldStopAfterEmit = false;
 
     if (this.machine.state === "espresso") {
       const elapsed = (now - this.shotStartTime) / 1000;
@@ -199,9 +203,13 @@ class TelemetrySimulatorEngine {
       };
     }
 
-    // Notify all active subscribers
+    // Notify all active subscribers BEFORE zeroing machine pressure/flow on auto-stop
     for (const listener of this.listeners) {
       listener(point, { ...this.machine }, { ...this.scale });
+    }
+    if (this.shouldStopAfterEmit) {
+      this.shouldStopAfterEmit = false;
+      this.stop();
     }
   }
 
@@ -307,11 +315,14 @@ class TelemetrySimulatorEngine {
     this.machine.flow = Math.round(this.currentFlow * 10) / 10;
     this.machine.profileFrame = activeFrameIndex;
 
-    // Live Puck Resistance: R = P / F
-    const resistance = this.currentFlow > 0.1 ? this.currentPressure / this.currentFlow : 0;
+    // Live Puck Resistance: R = P / F^2 with low-flow spike guard
+    const resistance = computePuckResistance(this.currentPressure, this.currentFlow);
 
     // Decrement water tank level slightly
     this.machine.waterLevelMl = Math.max(0, this.machine.waterLevelMl - 0.2);
+
+    const targetGroup = this.machine.targetGroupTemp || 93.0;
+    const targetSteam = this.machine.targetSteamTemp || 150.0;
 
     const point: TelemetryPoint = {
       timestamp: Date.now(),
@@ -322,10 +333,10 @@ class TelemetrySimulatorEngine {
       targetFlow: targetF,
       weightFlow: this.scale.weightFlow,
       weight: this.scale.weight,
-      groupTemperature: 93.0 - (t * 0.02),
-      targetGroupTemp: 93.0,
-      steamTemperature: 150.0,
-      puckResistance: Math.round(resistance * 100) / 100,
+      groupTemperature: targetGroup - (t * 0.02),
+      targetGroupTemp: targetGroup,
+      steamTemperature: targetSteam,
+      puckResistance: resistance,
       phase,
       profileFrame: activeFrameIndex,
       stepName,
@@ -334,10 +345,10 @@ class TelemetrySimulatorEngine {
 
     this.telemetryHistory.push(point);
 
-    // Auto-Stop Check: target yield reached
+    // Auto-Stop Check: target yield reached (stop after listeners receive this final done frame)
     if (this.currentWeight >= this.targetYield) {
-      this.stop();
       point.phase = "done";
+      this.shouldStopAfterEmit = true;
     }
 
     return point;
@@ -346,7 +357,9 @@ class TelemetrySimulatorEngine {
   private simulateSteamStep(): TelemetryPoint {
     this.machine.pressure = 1.6;
     this.machine.flow = 1.2;
-    this.machine.waterLevelMl -= 0.12;
+    this.machine.waterLevelMl = Math.max(0, this.machine.waterLevelMl - 0.12);
+    const targetGroup = this.machine.targetGroupTemp || 93.0;
+    const targetSteam = this.machine.targetSteamTemp > 0 ? this.machine.targetSteamTemp : 152.0;
 
     return {
       timestamp: Date.now(),
@@ -357,9 +370,9 @@ class TelemetrySimulatorEngine {
       targetFlow: 1.2,
       weightFlow: 0,
       weight: this.scale.weight,
-      groupTemperature: 93.0,
-      targetGroupTemp: 93.0,
-      steamTemperature: 152.0,
+      groupTemperature: targetGroup,
+      targetGroupTemp: targetGroup,
+      steamTemperature: targetSteam,
       puckResistance: 0,
       phase: "idle",
       channelDetected: false,
@@ -371,7 +384,8 @@ class TelemetrySimulatorEngine {
     this.machine.flow = 4.2;
     this.currentWeight += 0.42;
     this.scale.weight = Math.round(this.currentWeight * 10) / 10;
-    this.machine.waterLevelMl -= 0.42;
+    this.machine.waterLevelMl = Math.max(0, this.machine.waterLevelMl - 0.42);
+    const targetSteam = this.machine.targetSteamTemp || 150.0;
 
     return {
       timestamp: Date.now(),
@@ -384,7 +398,7 @@ class TelemetrySimulatorEngine {
       weight: this.scale.weight,
       groupTemperature: 85.0,
       targetGroupTemp: 85.0,
-      steamTemperature: 150.0,
+      steamTemperature: targetSteam,
       puckResistance: 0,
       phase: "idle",
       channelDetected: false,
@@ -393,12 +407,30 @@ class TelemetrySimulatorEngine {
 
   private simulateRinseStep(now: number): TelemetryPoint {
     const elapsed = (now - this.shotStartTime) / 1000;
+    const targetGroup = this.machine.targetGroupTemp || 93.0;
+    const targetSteam = this.machine.targetSteamTemp || 150.0;
     if (elapsed >= 3.0) {
       this.stop();
+      return {
+        timestamp: now,
+        timeSeconds: Math.round(elapsed * 10) / 10,
+        pressure: 0,
+        targetPressure: 0,
+        flow: 0,
+        targetFlow: 0,
+        weightFlow: 0,
+        weight: 0,
+        groupTemperature: targetGroup,
+        targetGroupTemp: targetGroup,
+        steamTemperature: targetSteam,
+        puckResistance: 0,
+        phase: "idle",
+        channelDetected: false,
+      };
     }
     this.machine.pressure = 2.0;
     this.machine.flow = 6.0;
-    this.machine.waterLevelMl -= 0.6;
+    this.machine.waterLevelMl = Math.max(0, this.machine.waterLevelMl - 0.6);
 
     return {
       timestamp: now,
@@ -409,9 +441,9 @@ class TelemetrySimulatorEngine {
       targetFlow: 6.0,
       weightFlow: 0,
       weight: 0,
-      groupTemperature: 93.0,
-      targetGroupTemp: 93.0,
-      steamTemperature: 150.0,
+      groupTemperature: targetGroup,
+      targetGroupTemp: targetGroup,
+      steamTemperature: targetSteam,
       puckResistance: 0,
       phase: "idle",
       channelDetected: false,

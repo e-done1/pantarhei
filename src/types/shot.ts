@@ -16,6 +16,7 @@ export interface ShotRecord {
   
   // Coffee & Terroir Snapshot
   beanId: string;
+  beanBatchId?: string;
   beanName: string;
   roaster: string;
   countryOfOrigin?: string;
@@ -57,6 +58,7 @@ export interface ShotRecord {
   
   // Full Stream (Used for canvas rendering and overlay comparisons)
   telemetry: TelemetryPoint[];
+  extras?: Record<string, unknown>;
 }
 
 export interface ShotFilterOptions {
@@ -66,7 +68,7 @@ export interface ShotFilterOptions {
   minRating?: number;
   channelFilter?: "all" | "channeled" | "clean";
   dateRange?: "all" | "today" | "week" | "month";
-  sortBy?: "newest" | "oldest" | "rating" | "time" | "yield";
+  sortBy?: "newest" | "oldest" | "rating" | "time" | "fastest" | "yield";
 }
 
 export const SHOT_HISTORY_STORAGE_KEY = "pantarhei_shot_history";
@@ -200,6 +202,8 @@ export function searchShotHistory(
         return b.rating - a.rating;
       case "time":
         return b.durationSeconds - a.durationSeconds;
+      case "fastest":
+        return a.durationSeconds - b.durationSeconds;
       case "yield":
         return b.actualYield - a.actualYield;
       default:
