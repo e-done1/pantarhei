@@ -4,6 +4,7 @@ import { decaid } from "../services/decaidConnection.ts";
 import type { PantaBean } from "../types/bean.ts";
 import { generateShotCardBlob } from "../services/shotCardGenerator.ts";
 import { buildShotCardShareUrl } from "../services/shotCardShare.ts";
+import { loadChannelSensitivity, loadGraphVisibility } from "../utils/graphAnalytics.ts";
 import QRCode from "qrcode";
 import { Check, Star, Download, ArrowRight, Smartphone, Copy } from "lucide-react";
 
@@ -177,12 +178,17 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
         const gwIp = decaid.getGatewayLocalIp();
         const port = window.location.port || (gwIp ? String(decaid.getPort()) : "3000");
 
+        const visibility = loadGraphVisibility();
+        const channelSensitivity = loadChannelSensitivity();
+
         const directPngUrl = buildShotCardShareUrl({
           hostIp: gwIp,
           fallbackHostname: window.location.hostname,
           webPort: port,
           gatewayPort: decaid.getPort(),
           shotId: decaid.getLatestShotId(),
+          visibility,
+          channelSensitivity,
         });
         if (isCancelled) return;
         setDownloadUrl(directPngUrl);
@@ -200,6 +206,8 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
           eyPercentage: calculatedEy,
           rating,
           tags: selectedTags,
+          visibility,
+          channelSensitivity,
         });
         if (!isCancelled) {
           setCardDataUrl(dataUrl);

@@ -5,8 +5,16 @@ import {
   buildShotCardShareUrl,
   fetchDecaidShotForCard,
   formatAltitudeRange,
+  parseShotCardGraphPrefsFromSearch,
   resolveShotCardGatewayBaseUrl,
 } from "../src/services/shotCardShare.ts";
+import { generateShotCardBlob } from "../src/services/shotCardGenerator.ts";
+import {
+  encodeGraphVisibilityParam,
+  parseChannelSensitivityParam,
+  parseGraphVisibilityParam,
+} from "../src/utils/graphAnalytics.ts";
+import type { TelemetryPoint } from "../src/services/telemetrySimulator.ts";
 import {
   buildDYE2WorkflowContext,
   extractCoffeeDetails,
@@ -325,5 +333,202 @@ test("shotCardShare & dyeBridge: preserves workflow.context.extras.coffeeDetails
     assert.equal(card.bean?.roastDate, "2026-12-01");
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("shotCardShare: encodes and parses selected graph lines & channeling sensitivity in QR URLs", () => {
+  const encoded = encodeGraphVisibilityParam({
+    pressure: true,
+    waterFlow: false,
+    weightFlow: false,
+    weight: true,
+    dRdt: true,
+    channelFlags: false,
+  });
+  assert.equal(encoded, "p,w,dr");
+
+  const shareUrl = buildShotCardShareUrl({
+    hostIp: "192.168.31.41",
+    webPort: "27828",
+    gatewayPort: 8080,
+    visibility: {
+      pressure: true,
+      waterFlow: false,
+      weightFlow: false,
+      weight: true,
+      dRdt: true,
+      channelFlags: false,
+    },
+    channelSensitivity: "sensitive",
+  });
+  assert.ok(shareUrl.includes("lines=p%2Cw%2Cdr"), `Expected encoded lines in ${shareUrl}`);
+  assert.ok(shareUrl.includes("sens=sensitive"), `Expected sensitivity in ${shareUrl}`);
+
+  const parsed = parseShotCardGraphPrefsFromSearch(new URL(shareUrl).search);
+  assert.deepEqual(parsed.visibility, {
+    pressure: true,
+    waterFlow: false,
+    weightFlow: false,
+    weight: true,
+    dRdt: true,
+    channelFlags: false,
+  });
+  assert.equal(parsed.channelSensitivity, "sensitive");
+
+  assert.deepEqual(parseGraphVisibilityParam("none"), {
+    pressure: false,
+    waterFlow: false,
+    weightFlow: false,
+    weight: false,
+    dRdt: false,
+    channelFlags: false,
+  });
+  assert.equal(parseChannelSensitivityParam("high"), "sensitive");
+  assert.equal(parseChannelSensitivityParam("low"), "low");
+  assert.equal(parseChannelSensitivityParam(null), "moderate");
+});
+
+test("shotCardGenerator: renders dR/dt, channeling flags, and only enabled series onto PNG canvas", async () => {
+  const originalDocument = (globalThis as any).document;
+
+  const makeMockCanvas = (strokeColors: string[], drawnTexts: string[]) => {
+    const ctx: any = {
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      font: "",
+      textAlign: "left",
+      textBaseline: "alphabetic",
+      createLinearGradient: () => ({ addColorStop: () => {} }),
+      fillRect: () => {},
+      strokeRect: () => {},
+      clearRect: () => {},
+      beginPath: () => {},
+      closePath: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      arc: () => {},
+      arcTo: () => {},
+      roundRect: () => {},
+      setLineDash: () => {},
+      save: () => {},
+      restore: () => {},
+      fill: () => {},
+      stroke: function () {
+        strokeColors.push(String(this.strokeStyle));
+      },
+      fillText: function (text: string) {
+        drawnTexts.push(String(text));
+      },
+      measureText: (text: string) => ({ width: String(text).length * 6 }),
+    };
+    return {
+      width: 0,
+      height: 0,
+      getContext: () => ctx,
+      toDataURL: () => "data:image/png;base64,MOCK",
+      toBlob: (cb: (b: Blob) => void) => cb(new Blob(["ok"], { type: "image/png" })),
+    };
+  };
+
+  const history: TelemetryPoint[] = [];
+  for (let i = 0; i <= 25; i++) {
+    const t = i * 0.5;
+    const isChannel = t >= 7.0 && t <= 8.0;
+    const pressure = isChannel ? 6.2 : 8.5;
+    const flow = isChannel ? 3.5 : 2.0;
+    const resistance = pressure / flow;
+    history.push({
+      timestamp: 1000 + t * 1000,
+      timeSeconds: t,
+      pressure,
+      targetPressure: 8.5,
+      flow,
+      targetFlow: 2.0,
+      weightFlow: flow * 0.9,
+      weight: t * 1.5,
+      groupTemperature: 93,
+      targetGroupTemp: 93,
+      steamTemperature: 150,
+      puckResistance: resistance,
+      phase: t < 3 ? "preinfusion" : "extraction",
+      profileFrame: t < 3 ? 0 : 1,
+      stepName: t < 3 ? "Fill" : "Extraction",
+      channelDetected: t === 7.5,
+    });
+  }
+
+  try {
+    // Case A: dR/dt and channelFlags enabled, weight & weightFlow disabled
+    const strokesA: string[] = [];
+    const textsA: string[] = [];
+    (globalThis as any).document = {
+      createElement: () => makeMockCanvas(strokesA, textsA),
+    };
+
+    await generateShotCardBlob({
+      history,
+      dose: 18,
+      finalYield: 36,
+      extractionTime: 12.5,
+      peakPressure: 8.5,
+      avgFlow: 2.1,
+      tds: 9.2,
+      eyPercentage: "18.4",
+      rating: 8.5,
+      tags: ["Sweet"],
+      visibility: {
+        pressure: true,
+        waterFlow: true,
+        weightFlow: false,
+        weight: false,
+        dRdt: true,
+        channelFlags: true,
+      },
+      channelSensitivity: "moderate",
+    });
+
+    assert.ok(strokesA.includes("#f43f5e"), "Expected dR/dt curve (#f43f5e) when dRdt=true");
+    assert.ok(textsA.includes("dR/dt"), "Expected dR/dt in legend when dRdt=true");
+    assert.ok(textsA.includes("Channel Flags"), "Expected Channel Flags in legend");
+    assert.ok(textsA.includes("!"), "Expected channeling warning triangle '!' when channelFlags=true");
+    assert.ok(!strokesA.includes("#a855f7"), "Weight curve (#a855f7) must be omitted when weight=false");
+    assert.ok(!strokesA.includes("#78350f"), "Weight flow (#78350f) must be omitted when weightFlow=false");
+
+    // Case B: dR/dt and channelFlags disabled
+    const strokesB: string[] = [];
+    const textsB: string[] = [];
+    (globalThis as any).document = {
+      createElement: () => makeMockCanvas(strokesB, textsB),
+    };
+
+    await generateShotCardBlob({
+      history,
+      dose: 18,
+      finalYield: 36,
+      extractionTime: 12.5,
+      peakPressure: 8.5,
+      avgFlow: 2.1,
+      tds: 9.2,
+      eyPercentage: "18.4",
+      rating: 8.5,
+      tags: ["Sweet"],
+      visibility: {
+        pressure: true,
+        waterFlow: true,
+        weightFlow: true,
+        weight: true,
+        dRdt: false,
+        channelFlags: false,
+      },
+    });
+
+    assert.ok(!strokesB.includes("#f43f5e"), "dR/dt curve (#f43f5e) must not render when dRdt=false");
+    assert.ok(!textsB.includes("dR/dt"), "dR/dt must not appear in legend when dRdt=false");
+    assert.ok(!textsB.includes("!"), "Channeling warning '!' must not render when channelFlags=false");
+    assert.ok(strokesB.includes("#a855f7"), "Weight curve (#a855f7) expected when weight=true");
+    assert.ok(strokesB.includes("#78350f"), "Weight flow (#78350f) expected when weightFlow=true");
+  } finally {
+    (globalThis as any).document = originalDocument;
   }
 });

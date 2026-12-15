@@ -12,6 +12,19 @@ import {
   type StepMarker,
 } from "../utils/stepMarkers.ts";
 import {
+  computeDRdtSeries,
+  detectChannelingEvents,
+  loadGraphVisibility,
+  saveGraphVisibility,
+  loadChannelSensitivity,
+  saveChannelSensitivity,
+  type GraphSeriesVisibility,
+  type ChannelSensitivity,
+  type DerivativePoint,
+  type ChannelingEvent,
+} from "../utils/graphAnalytics.ts";
+export type { ChannelingEvent, ChannelSensitivity, DerivativePoint };
+import {
   Thermometer,
   Gauge,
   Sparkles,
@@ -42,33 +55,7 @@ interface CenterStatusPaneProps {
   highContrastTelemetry?: boolean;
 }
 
-interface SeriesVisibility {
-  pressure: boolean;
-  waterFlow: boolean;
-  weightFlow: boolean;
-  weight: boolean;
-  dRdt: boolean;
-  channelFlags: boolean;
-}
-
-export interface ChannelingEvent {
-  timeSeconds: number;
-  pressure: number;
-  flow: number;
-  resistance: number;
-  dRdt: number;
-  flowAcc: number;
-  severity: "minor" | "moderate" | "severe";
-}
-
-export type ChannelSensitivity = "sensitive" | "moderate" | "low";
-
-export interface DerivativePoint {
-  timeSeconds: number;
-  dRdt: number;
-  flowAcc: number;
-  pressureDrop: number;
-}
+type SeriesVisibility = GraphSeriesVisibility;
 
 export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   machine,
@@ -113,149 +100,41 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   const [hoveredPoint, setHoveredPoint] = useState<TelemetryPoint | null>(null);
 
   // Non-numeric Channeling Sensitivity (Sensitive / Moderate / Low)
-  const [channelSensitivity, setChannelSensitivity] = useState<ChannelSensitivity>(() => {
-    try {
-      return (localStorage.getItem("pantarhei_channel_sensitivity") as ChannelSensitivity) || "moderate";
-    } catch {
-      return "moderate";
-    }
-  });
+  const [channelSensitivity, setChannelSensitivity] = useState<ChannelSensitivity>(() =>
+    loadChannelSensitivity()
+  );
 
   const handleSensitivityChange = (newSens: ChannelSensitivity) => {
     setChannelSensitivity(newSens);
-    try {
-      localStorage.setItem("pantarhei_channel_sensitivity", newSens);
-    } catch {
-      // Ignore storage errors
-    }
+    saveChannelSensitivity(newSens);
   };
 
-  // Toggleable series visibility
-  const [visibility, setVisibility] = useState<SeriesVisibility>({
-    pressure: true,
-    waterFlow: true,
-    weightFlow: true,
-    weight: true,
-    dRdt: true,
-    channelFlags: true,
-  });
+  // Toggleable series visibility (persisted so QR/PNG exports match selected lines)
+  const [visibility, setVisibility] = useState<SeriesVisibility>(() =>
+    loadGraphVisibility()
+  );
 
   const toggleSeries = (key: keyof SeriesVisibility) => {
-    setVisibility((prev) => ({ ...prev, [key]: !prev[key] }));
+    setVisibility((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      saveGraphVisibility(next);
+      return next;
+    });
   };
 
   // First-order derivative of puck resistance (dR/dt) smoothed with central differences
-  const dRdtSeries: DerivativePoint[] = React.useMemo(() => {
-    if (lastShotHistory.length < 3) return [];
-    const N = lastShotHistory.length;
-    const result: DerivativePoint[] = [];
-
-    for (let i = 0; i < N; i++) {
-      const pt = lastShotHistory[i];
-
-      // Zero out pre-infusion wetting before flow establishes
-      if (pt.timeSeconds < 2.0 || pt.flow < 0.2) {
-        result.push({
-          timeSeconds: pt.timeSeconds,
-          dRdt: 0,
-          flowAcc: 0,
-          pressureDrop: 0,
-        });
-        continue;
-      }
-
-      const iPrev = Math.max(0, i - 3);
-      const dt = lastShotHistory[i].timeSeconds - lastShotHistory[iPrev].timeSeconds;
-
-      if (dt > 0.05) {
-        const rPrev = lastShotHistory[iPrev].puckResistance;
-        const rCurr = lastShotHistory[i].puckResistance;
-        const fPrev = lastShotHistory[iPrev].flow;
-        const fCurr = lastShotHistory[i].flow;
-        const pPrev = lastShotHistory[iPrev].pressure;
-        const pCurr = lastShotHistory[i].pressure;
-
-        const dRdt = (rCurr - rPrev) / dt;
-        const flowAcc = (fCurr - fPrev) / dt;
-        const pressureDrop = (pCurr - pPrev) / dt;
-
-        result.push({
-          timeSeconds: pt.timeSeconds,
-          dRdt: Math.round(dRdt * 100) / 100,
-          flowAcc: Math.round(flowAcc * 100) / 100,
-          pressureDrop: Math.round(pressureDrop * 100) / 100,
-        });
-      } else {
-        result.push({
-          timeSeconds: pt.timeSeconds,
-          dRdt: 0,
-          flowAcc: 0,
-          pressureDrop: 0,
-        });
-      }
-    }
-
-    return result;
-  }, [lastShotHistory]);
+  const dRdtSeries: DerivativePoint[] = React.useMemo(
+    () => computeDRdtSeries(lastShotHistory),
+    [lastShotHistory]
+  );
 
   // Automated Channeling Suspects Detection with Non-Numeric Sensitivity Profiles
-  const channelingEvents: ChannelingEvent[] = React.useMemo(() => {
-    if (lastShotHistory.length < 5 || dRdtSeries.length === 0) return [];
+  const channelingEvents: ChannelingEvent[] = React.useMemo(
+    () => detectChannelingEvents(lastShotHistory, dRdtSeries, channelSensitivity),
+    [lastShotHistory, dRdtSeries, channelSensitivity]
+  );
 
-    const thresholds = {
-      sensitive: { dRdt: -0.42, flowAcc: 0.12, pressureDrop: 0.20 },
-      moderate: { dRdt: -0.65, flowAcc: 0.20, pressureDrop: 0.15 },
-      low: { dRdt: -1.05, flowAcc: 0.40, pressureDrop: 0.10 },
-    }[channelSensitivity];
-
-    const events: ChannelingEvent[] = [];
-    let lastEventTime = -10; // Debounce window to capture distinct start points
-
-    for (let i = 2; i < lastShotHistory.length - 2; i++) {
-      const pt = lastShotHistory[i];
-      const dPoint = dRdtSeries[i];
-      if (!dPoint) continue;
-
-      if (pt.timeSeconds < 3.2) continue; // Past initial infusion wetting
-      if (pt.flow < 0.8) continue; // Must have active extraction flow
-
-      // Debounce window (1.8s) so only the starting point of the channel is flagged
-      if (pt.timeSeconds - lastEventTime < 1.8) continue;
-
-      // Channeling signature based on active non-numeric sensitivity
-      const isDynamicChannel =
-        dPoint.dRdt <= thresholds.dRdt &&
-        dPoint.flowAcc >= thresholds.flowAcc &&
-        dPoint.pressureDrop <= thresholds.pressureDrop;
-
-      const isExplicitChannel = Boolean(pt.channelDetected);
-
-      if (isDynamicChannel || isExplicitChannel) {
-        lastEventTime = pt.timeSeconds;
-
-        const severity: ChannelingEvent["severity"] =
-          dPoint.dRdt <= -1.4 || dPoint.flowAcc >= 0.8
-            ? "severe"
-            : dPoint.dRdt <= -0.95 || dPoint.flowAcc >= 0.45
-            ? "moderate"
-            : "minor";
-
-        events.push({
-          timeSeconds: pt.timeSeconds,
-          pressure: pt.pressure,
-          flow: pt.flow,
-          resistance: pt.puckResistance,
-          dRdt: dPoint.dRdt,
-          flowAcc: dPoint.flowAcc,
-          severity,
-        });
-      }
-    }
-
-    return events;
-  }, [lastShotHistory, dRdtSeries, channelSensitivity]);
-
-  // Generate QR Code on mount or shot update (points directly to ?view=shot-card)
+  // Generate QR Code on mount, shot update, or graph line toggle (points directly to ?view=shot-card)
   const gatewayLocalIp = decaid.getGatewayLocalIp();
   useEffect(() => {
     let isCancelled = false;
@@ -269,6 +148,8 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
           fallbackHostname: window.location.hostname,
           webPort: port,
           gatewayPort: decaid.getPort(),
+          visibility,
+          channelSensitivity,
         });
         const qrUrl = await QRCode.toDataURL(directPngUrl, {
           margin: 1,
@@ -292,7 +173,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [lastShotSummary, lastShotBean, gatewayLocalIp]);
+  }, [lastShotSummary, lastShotBean, gatewayLocalIp, visibility, channelSensitivity]);
 
   // Extract Step Transitions from Shot Telemetry (preferring real DE1 profile step names & frame indices)
   const stepMarkers: StepMarker[] = React.useMemo(

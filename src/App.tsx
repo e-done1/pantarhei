@@ -573,7 +573,8 @@ export function App() {
   // Decaid Software & DE1 Machine Version State
   const [systemVersion, setSystemVersion] = useState<SystemVersionInfo>(() => decaid.getSystemVersion());
   const hasUpdateAvailable = Boolean(
-    systemVersion.softwareUpdateAvailable || systemVersion.firmwareUpdateAvailable
+    machineStatus === "connected" &&
+      (systemVersion.softwareUpdateAvailable || systemVersion.firmwareUpdateAvailable)
   );
 
   // Automated daily check for software & firmware updates & device synchronization
@@ -582,12 +583,15 @@ export function App() {
       setSystemVersion(decaid.getSystemVersion());
     });
 
-    // Check if daily check is due (>24h since last check)
-    decaid.checkDailyUpdates().catch(() => {});
-
-    // Periodic check every hour if >24 hours have elapsed
-    const interval = setInterval(() => {
+    if (decaid.isLiveConnected()) {
       decaid.checkDailyUpdates().catch(() => {});
+    }
+
+    // Periodic check every hour if >24 hours have elapsed while live-connected
+    const interval = setInterval(() => {
+      if (decaid.isLiveConnected()) {
+        decaid.checkDailyUpdates().catch(() => {});
+      }
     }, 60 * 60 * 1000);
 
     return () => {

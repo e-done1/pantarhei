@@ -12,6 +12,7 @@ import {
 import type { MachineSnapshot } from "../services/telemetrySimulator.ts";
 import { decaid } from "../services/decaidConnection.ts";
 import { buildShotCardShareUrl } from "../services/shotCardShare.ts";
+import { loadChannelSensitivity, loadGraphVisibility } from "../utils/graphAnalytics.ts";
 import type { PantaBean } from "../types/bean.ts";
 import {
   formatPresetRatio,
@@ -73,6 +74,8 @@ export const SimplicityMainPane: React.FC<SimplicityMainPaneProps> = ({
           fallbackHostname: window.location.hostname,
           webPort: port,
           gatewayPort: decaid.getPort(),
+          visibility: loadGraphVisibility(),
+          channelSensitivity: loadChannelSensitivity(),
         });
         const url = await QRCode.toDataURL(qrData, {
           margin: 1,

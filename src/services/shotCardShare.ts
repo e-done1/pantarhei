@@ -3,6 +3,13 @@ import type { ShotRecord } from "../types/shot.ts";
 import type { ShotCardOptions } from "./shotCardGenerator.ts";
 import type { TelemetryPoint } from "./telemetrySimulator.ts";
 import { convertDecaidMeasurementsToTelemetry, parseDecaidShot } from "./legacyMigration.ts";
+import {
+  encodeGraphVisibilityParam,
+  parseChannelSensitivityParam,
+  parseGraphVisibilityParam,
+  type ChannelSensitivity,
+  type GraphSeriesVisibility,
+} from "../utils/graphAnalytics.ts";
 
 export interface BuildShotCardShareUrlParams {
   hostIp?: string | null;
@@ -10,12 +17,15 @@ export interface BuildShotCardShareUrlParams {
   gatewayPort?: number | null;
   shotId?: string | null;
   fallbackHostname?: string | null;
+  visibility?: GraphSeriesVisibility;
+  channelSensitivity?: ChannelSensitivity;
 }
 
 export interface MobileShotCardPayload extends ShotCardOptions {
   shotId: string;
   parsedShot: ShotRecord;
   fileName: string;
+  profileSteps?: Array<{ name?: string }>;
 }
 
 export interface CoffeeDetailsSnapshot {
@@ -237,7 +247,26 @@ export function buildShotCardShareUrl(params: BuildShotCardShareUrlParams): stri
     url.searchParams.set("shotId", params.shotId.trim());
   }
 
+  if (params.visibility) {
+    url.searchParams.set("lines", encodeGraphVisibilityParam(params.visibility));
+  }
+
+  if (params.channelSensitivity && params.channelSensitivity !== "moderate") {
+    url.searchParams.set("sens", params.channelSensitivity);
+  }
+
   return url.toString();
+}
+
+export function parseShotCardGraphPrefsFromSearch(search: string): {
+  visibility: GraphSeriesVisibility;
+  channelSensitivity: ChannelSensitivity;
+} {
+  const params = new URLSearchParams(search || "");
+  return {
+    visibility: parseGraphVisibilityParam(params.get("lines")),
+    channelSensitivity: parseChannelSensitivityParam(params.get("sens")),
+  };
 }
 
 /**
@@ -433,6 +462,9 @@ export async function fetchDecaidShotForCard(
     rating,
     tags: filteredTags,
     profileTitle: parsed.profileTitle,
+    profileSteps: Array.isArray(rawShot?.workflow?.profile?.steps)
+      ? rawShot.workflow.profile.steps
+      : undefined,
     shotTimestamp: parsed.timestamp,
     grinderSummary: grinderParts.join(" · ") || undefined,
     fileName: buildShotCardFilename(bean.name, parsed.timestamp),

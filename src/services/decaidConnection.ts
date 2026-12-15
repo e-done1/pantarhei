@@ -85,6 +85,71 @@ export function scaleAutoRetryDecision(ctx: ScaleAutoRetryContext): ScaleAutoRet
   return "retry";
 }
 
+function normalizeVersionString(val: unknown): string {
+  return String(val ?? "").trim().replace(/^v(?=\d)/i, "");
+}
+
+/**
+ * Parses Decaid's GET /api/v1/update (AppUpdateState schema).
+ * Never reports an update unless `phase === "available"` (or legacy `updateAvailable: true`)
+ * AND a distinct non-empty `latestVersion` is offered.
+ */
+export function parseDecaidAppUpdateState(
+  updData: any,
+  currentSw: string
+): { available: boolean; latestVersion: string } {
+  const rawLatest = updData?.latestVersion || updData?.version || "";
+  const latestVersion = String(rawLatest).trim();
+  const normLatest = normalizeVersionString(latestVersion);
+  const normCurr = normalizeVersionString(currentSw);
+  const phase = String(updData?.phase || "").trim().toLowerCase();
+  const flaggedAvailable = phase === "available" || updData?.updateAvailable === true;
+  const available = Boolean(flaggedAvailable && normLatest && normLatest !== normCurr);
+  return {
+    available,
+    latestVersion: available ? latestVersion : String(currentSw || "").trim(),
+  };
+}
+
+/**
+ * Parses Decaid's GET /api/v1/machine/firmware (FirmwareCatalog schema).
+ * Requires `updateAvailable === true`, a connected `machine` object, and an applicable/eligible
+ * artifact whose version/build differs from `currentFw`.
+ */
+export function parseDecaidFirmwareCatalog(
+  fwCatalog: any,
+  currentFw: string
+): { available: boolean; latestVersion: string } {
+  const fallback = String(currentFw || "").trim();
+  if (!fwCatalog || fwCatalog.updateAvailable !== true || fwCatalog.machine == null) {
+    return { available: false, latestVersion: fallback };
+  }
+  const artifacts = Array.isArray(fwCatalog)
+    ? fwCatalog
+    : Array.isArray(fwCatalog.artifacts)
+    ? fwCatalog.artifacts
+    : [];
+  const recId = typeof fwCatalog.recommendedArtifactId === "string" ? fwCatalog.recommendedArtifactId : "";
+  const target =
+    (recId ? artifacts.find((a: any) => a?.id === recId) : undefined) ||
+    artifacts.find(
+      (a: any) =>
+        a?.eligibility?.status === "applicable" ||
+        a?.eligibility?.status === "eligible" ||
+        a?.eligible === true
+    );
+  const artifactVersion = String(
+    target?.versionLabel ?? target?.build ?? target?.version ?? ""
+  ).trim();
+  const normLatest = normalizeVersionString(artifactVersion);
+  const normCurr = normalizeVersionString(currentFw);
+  const available = Boolean(target && normLatest && normLatest !== normCurr);
+  return {
+    available,
+    latestVersion: available ? artifactVersion : fallback,
+  };
+}
+
 export class DecaidClient {
   private isLiveMachineConnected = false;
   private wsMachine: WebSocket | null = null;
@@ -175,6 +240,11 @@ export class DecaidClient {
   private isReconnectingScaleFlag = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
+  private clearPendingUpdateFlags(): void {
+    this.systemVersion.softwareUpdateAvailable = false;
+    this.systemVersion.firmwareUpdateAvailable = false;
+  }
+
   private resetScaleSnapshot(): void {
     this.lastScaleSnapshot = {
       weight: 0,
@@ -211,7 +281,6 @@ export class DecaidClient {
 
     if (isBrowser) {
       this.attemptLiveConnect();
-      this.checkDailyUpdates().catch(() => {});
     }
   }
 
@@ -299,6 +368,7 @@ export class DecaidClient {
           this.isLiveMachineConnected = false;
           this.machineStatus = "disconnected";
           this.machineInfo.state = "disconnected";
+          this.clearPendingUpdateFlags();
           this.notifyDeviceListeners();
           this.scheduleAutoReconnect();
           return false;
@@ -423,6 +493,7 @@ export class DecaidClient {
         if (this.scaleStatus !== "connected" && this.preferredScaleId) {
           this.scheduleScaleAutoRetry();
         }
+        void this.checkSystemVersions().catch(() => {});
         this.notifyDeviceListeners();
         return true;
       }
@@ -432,6 +503,7 @@ export class DecaidClient {
 
     this.isLiveMachineConnected = false;
     this.machineStatus = "disconnected";
+    this.clearPendingUpdateFlags();
     this.notifyDeviceListeners();
     this.scheduleAutoReconnect();
     return false;
@@ -490,6 +562,7 @@ export class DecaidClient {
     this.wsDevices = null;
     this.isLiveMachineConnected = false;
     this.machineStatus = "disconnected";
+    this.clearPendingUpdateFlags();
     this.notifyDeviceListeners();
   }
 
@@ -609,6 +682,7 @@ export class DecaidClient {
         this.isLiveMachineConnected = false;
         this.machineStatus = "disconnected";
         this.machineInfo.state = "disconnected";
+        this.clearPendingUpdateFlags();
         this.notifyDeviceListeners();
         this.scheduleAutoReconnect();
       }
@@ -699,6 +773,7 @@ export class DecaidClient {
             this.isLiveMachineConnected = false;
             this.machineStatus = "disconnected";
             this.machineInfo.state = "disconnected";
+            this.clearPendingUpdateFlags();
             this.notifyDeviceListeners();
             this.scheduleAutoReconnect();
             return;
@@ -920,6 +995,7 @@ export class DecaidClient {
         if (this.isLiveMachineConnected) {
           this.isLiveMachineConnected = false;
           this.machineStatus = "disconnected";
+          this.clearPendingUpdateFlags();
           this.notifyDeviceListeners();
           this.scheduleAutoReconnect();
         }
@@ -2387,6 +2463,7 @@ export class DecaidClient {
         let latestFw = fw;
         let swUp = false;
         let fwUp = false;
+        let checkedRemote = false;
 
         if (infoRes.status === "fulfilled" && infoRes.value.ok) {
           const infoData = await infoRes.value.json().catch(() => ({}));
@@ -2408,29 +2485,19 @@ export class DecaidClient {
         }
 
         if (updateRes.status === "fulfilled" && updateRes.value.ok) {
+          checkedRemote = true;
           const updData = await updateRes.value.json().catch(() => ({}));
-          if (updData && updData.updateAvailable) {
-            swUp = true;
-            if (updData.latestVersion || updData.version) {
-              latestSw = String(updData.latestVersion || updData.version);
-            }
-          }
+          const parsedSw = parseDecaidAppUpdateState(updData, sw);
+          swUp = parsedSw.available;
+          latestSw = parsedSw.latestVersion;
         }
 
         if (fwRes.status === "fulfilled" && fwRes.value.ok) {
+          checkedRemote = true;
           const fwCatalog = await fwRes.value.json().catch(() => ({}));
-          const artifacts = Array.isArray(fwCatalog)
-            ? fwCatalog
-            : Array.isArray(fwCatalog?.artifacts)
-            ? fwCatalog.artifacts
-            : [];
-          const eligible = artifacts.find(
-            (a: any) => a?.eligibility?.status === "eligible" || a?.eligible === true
-          );
-          if (eligible || fwCatalog?.updateAvailable) {
-            fwUp = Boolean(eligible);
-            if (eligible?.version) latestFw = String(eligible.version);
-          }
+          const parsedFw = parseDecaidFirmwareCatalog(fwCatalog, fw);
+          fwUp = parsedFw.available;
+          latestFw = parsedFw.latestVersion;
         }
 
         this.systemVersion = {
@@ -2449,11 +2516,26 @@ export class DecaidClient {
         };
         this.machineInfo.softwareVersion = sw;
         this.machineInfo.firmwareVersion = fw;
+        if (checkedRemote && typeof window !== "undefined") {
+          try {
+            localStorage.setItem("pantarhei_last_update_check_time", Date.now().toString());
+          } catch {}
+        }
         this.notifyDeviceListeners();
         return this.systemVersion;
       } catch (err) {
         console.warn("Decaid live version check failed:", err);
+        this.clearPendingUpdateFlags();
+        this.notifyDeviceListeners();
+        return this.systemVersion;
       }
+    }
+
+    // Never fabricate updates when disconnected or mid-handshake; only simulator mode uses mock versions
+    if (this.machineStatus !== "simulator") {
+      this.clearPendingUpdateFlags();
+      this.notifyDeviceListeners();
+      return this.systemVersion;
     }
 
     // Simulator / Local Fallback Version State based on active targetChannel
@@ -2519,6 +2601,11 @@ export class DecaidClient {
 
   // Daily Automated Check for Software & Firmware Updates (Throttled to once every 24 hours)
   public async checkDailyUpdates(force = false): Promise<SystemVersionInfo> {
+    if (!this.isLiveMachineConnected && this.machineStatus !== "simulator") {
+      this.clearPendingUpdateFlags();
+      return this.systemVersion;
+    }
+
     const ONE_DAY_MS = 24 * 60 * 60 * 1000;
     if (typeof window !== "undefined" && !force) {
       try {
@@ -2536,6 +2623,9 @@ export class DecaidClient {
   }
 
   public hasUpdateAvailable(): boolean {
+    if (!this.isLiveMachineConnected && this.machineStatus !== "simulator") {
+      return false;
+    }
     return Boolean(
       this.systemVersion.softwareUpdateAvailable || this.systemVersion.firmwareUpdateAvailable
     );
@@ -2583,10 +2673,16 @@ export class DecaidClient {
             : Array.isArray(catalog?.artifacts)
             ? catalog.artifacts
             : [];
+          const recId = typeof catalog?.recommendedArtifactId === "string" ? catalog.recommendedArtifactId : "";
           const targetArtifact =
+            (recId ? artifacts.find((a) => a?.id === recId) : undefined) ||
             artifacts.find(
-              (a) => a?.eligibility?.status === "eligible" || a?.eligible === true
-            ) || artifacts[0];
+              (a) =>
+                a?.eligibility?.status === "applicable" ||
+                a?.eligibility?.status === "eligible" ||
+                a?.eligible === true
+            ) ||
+            artifacts[0];
 
           if (targetArtifact?.id) {
             const applyRes = await fetch(`${this.baseUrl}/api/v1/machine/firmware/apply`, {

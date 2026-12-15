@@ -3,6 +3,7 @@ import { Download, Share2, RefreshCw, AlertTriangle, ExternalLink, CheckCircle2 
 import { generateShotCardBlob } from "../services/shotCardGenerator.ts";
 import {
   fetchDecaidShotForCard,
+  parseShotCardGraphPrefsFromSearch,
   resolveShotCardGatewayBaseUrl,
   type MobileShotCardPayload,
 } from "../services/shotCardShare.ts";
@@ -43,7 +44,12 @@ export const MobileShotCardView: React.FC = () => {
       const gatewayBaseUrl = resolveShotCardGatewayBaseUrl(search, window.location.hostname);
 
       const payload = await fetchDecaidShotForCard(gatewayBaseUrl, requestedShotId);
-      const { dataUrl, blob } = await generateShotCardBlob(payload);
+      const { visibility, channelSensitivity } = parseShotCardGraphPrefsFromSearch(search);
+      const { dataUrl, blob } = await generateShotCardBlob({
+        ...payload,
+        visibility,
+        channelSensitivity,
+      });
 
       if (objectUrlRef.current) {
         URL.revokeObjectURL(objectUrlRef.current);

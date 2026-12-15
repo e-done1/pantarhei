@@ -24,6 +24,8 @@ import {
 import {
   DecaidClient,
   exitDecaidSkin,
+  parseDecaidAppUpdateState,
+  parseDecaidFirmwareCatalog,
   scaleAutoRetryDecision,
 } from "../src/services/decaidConnection.ts";
 
@@ -806,6 +808,97 @@ test("DecaidClient: hydrates preferredScaleId from settings and reconnects regis
     assert.ok(connectCall);
     assert.equal(connectCall.method, "PUT");
     assert.deepEqual(JSON.parse(connectCall.body || "{}"), { deviceId: "FF:22:07:21:50:70" });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Decaid updates: parseDecaidAppUpdateState & parseDecaidFirmwareCatalog match OpenAPI schemas strictly", () => {
+  // AppUpdateState: phase="available" with newer version
+  assert.deepEqual(
+    parseDecaidAppUpdateState(
+      { phase: "available", currentVersion: "0.9.4", latestVersion: "0.9.5" },
+      "0.9.4"
+    ),
+    { available: true, latestVersion: "0.9.5" }
+  );
+
+  // AppUpdateState: phase="idle" / "checking" / "error" or matching version must NOT trigger
+  assert.deepEqual(
+    parseDecaidAppUpdateState(
+      { phase: "idle", currentVersion: "0.9.5", latestVersion: "0.9.5" },
+      "0.9.5"
+    ),
+    { available: false, latestVersion: "0.9.5" }
+  );
+  assert.deepEqual(
+    parseDecaidAppUpdateState(
+      { phase: "available", currentVersion: "0.9.5", latestVersion: "v0.9.5" },
+      "0.9.5"
+    ),
+    { available: false, latestVersion: "0.9.5" }
+  );
+  assert.deepEqual(
+    parseDecaidAppUpdateState({ phase: "checking", currentVersion: "0.9.4", latestVersion: null }, "0.9.4"),
+    { available: false, latestVersion: "0.9.4" }
+  );
+
+  // FirmwareCatalog: updateAvailable=true + machine present + applicable artifact
+  assert.deepEqual(
+    parseDecaidFirmwareCatalog(
+      {
+        updateAvailable: true,
+        machine: { model: "DE1Pro", build: 1333 },
+        recommendedArtifactId: "de1-1358",
+        artifacts: [
+          { id: "de1-1352", build: 1352, versionLabel: "1352", eligibility: { status: "applicable" } },
+          { id: "de1-1358", build: 1358, versionLabel: "1358", eligibility: { status: "applicable" } },
+        ],
+      },
+      "1333"
+    ),
+    { available: true, latestVersion: "1358" }
+  );
+
+  // FirmwareCatalog: machine=null or updateAvailable=false or same build -> false
+  assert.deepEqual(
+    parseDecaidFirmwareCatalog({ updateAvailable: false, machine: { model: "DE1Pro", build: 1358 }, artifacts: [] }, "1358"),
+    { available: false, latestVersion: "1358" }
+  );
+  assert.deepEqual(
+    parseDecaidFirmwareCatalog({ updateAvailable: true, machine: null, artifacts: [{ id: "de1-1358", versionLabel: "1358", eligibility: { status: "applicable" } }] }, "1333"),
+    { available: false, latestVersion: "1333" }
+  );
+});
+
+test("DecaidClient: disconnected/connecting states never fabricate phantom update available bubbles", async () => {
+  const client = new DecaidClient();
+  assert.equal(client.getMachineStatus(), "disconnected");
+  assert.equal(client.hasUpdateAvailable(), false);
+
+  const verDisconnected = await client.checkSystemVersions();
+  assert.equal(verDisconnected.softwareUpdateAvailable, false);
+  assert.equal(verDisconnected.firmwareUpdateAvailable, false);
+  assert.equal(client.hasUpdateAvailable(), false);
+
+  const verDaily = await client.checkDailyUpdates(true);
+  assert.equal(verDaily.softwareUpdateAvailable, false);
+  assert.equal(verDaily.firmwareUpdateAvailable, false);
+  assert.equal(client.hasUpdateAvailable(), false);
+
+  // Even if live checkSystemVersions fails on network error, it must NOT fall back to simulator mock updates
+  const originalFetch = globalThis.fetch;
+  try {
+    (client as any).isLiveMachineConnected = true;
+    (client as any).machineStatus = "connected";
+    globalThis.fetch = (async () => {
+      throw new Error("Network timeout");
+    }) as typeof fetch;
+
+    const verFailedLive = await client.checkSystemVersions();
+    assert.equal(verFailedLive.softwareUpdateAvailable, false);
+    assert.equal(verFailedLive.firmwareUpdateAvailable, false);
+    assert.equal(client.hasUpdateAvailable(), false);
   } finally {
     globalThis.fetch = originalFetch;
   }
