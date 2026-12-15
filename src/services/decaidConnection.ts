@@ -90,6 +90,33 @@ function normalizeVersionString(val: unknown): string {
 }
 
 /**
+ * Computes instantaneous puck resistance derivative (dR/dt) using the actual
+ * inter-frame time delta in seconds rather than a fixed tick interval.
+ */
+export function computeLiveResistanceRate(
+  prevResistance: number,
+  currResistance: number,
+  prevTimestampMs: number,
+  currTimestampMs: number,
+  minDtSeconds = 0.01
+): number {
+  if (
+    !Number.isFinite(prevResistance) ||
+    !Number.isFinite(currResistance) ||
+    !Number.isFinite(prevTimestampMs) ||
+    !Number.isFinite(currTimestampMs) ||
+    prevTimestampMs <= 0
+  ) {
+    return 0;
+  }
+  const dtSeconds = (currTimestampMs - prevTimestampMs) / 1000;
+  if (dtSeconds < minDtSeconds) {
+    return 0;
+  }
+  return (currResistance - prevResistance) / dtSeconds;
+}
+
+/**
  * Parses Decaid's GET /api/v1/update (AppUpdateState schema).
  * Never reports an update unless `phase === "available"` (or legacy `updateAvailable: true`)
  * AND a distinct non-empty `latestVersion` is offered.
@@ -162,6 +189,7 @@ export class DecaidClient {
   private shotLifecycle: ShotLifecycle | null = null;
   private latestShotId: string | null = null;
   private lastLiveResistance = 0;
+  private lastLiveFrameTimestampMs = 0;
   private gatewayLocalIp = "";
   private machineSnapshotStaleTimer: ReturnType<typeof setTimeout> | null = null;
   private wsReconnectTimers: Map<string, ReturnType<typeof setTimeout>> = new Map();
@@ -503,6 +531,9 @@ export class DecaidClient {
 
     this.isLiveMachineConnected = false;
     this.machineStatus = "disconnected";
+    this.liveShotStartTimestamp = 0;
+    this.lastLiveResistance = 0;
+    this.lastLiveFrameTimestampMs = 0;
     this.clearPendingUpdateFlags();
     this.notifyDeviceListeners();
     this.scheduleAutoReconnect();
@@ -562,6 +593,9 @@ export class DecaidClient {
     this.wsDevices = null;
     this.isLiveMachineConnected = false;
     this.machineStatus = "disconnected";
+    this.liveShotStartTimestamp = 0;
+    this.lastLiveResistance = 0;
+    this.lastLiveFrameTimestampMs = 0;
     this.clearPendingUpdateFlags();
     this.notifyDeviceListeners();
   }
@@ -790,16 +824,21 @@ export class DecaidClient {
 
           const isExtracting = normalizedState === "espresso";
           const isBrewingPhase = activity.kind === "espresso" && activity.phase !== "heating";
+          const parsedSnapshotTs =
+            typeof snapshot.timestamp === "string" ? Date.parse(snapshot.timestamp) : NaN;
+          const frameTimestampMs = Number.isFinite(parsedSnapshotTs) ? parsedSnapshotTs : Date.now();
 
           // Start shot timing strictly on preinfusion/pouring (exclude preparingForShot boiler preheat)
           if (isBrewingPhase) {
             if (this.liveShotStartTimestamp === 0) {
-              this.liveShotStartTimestamp = Date.now();
+              this.liveShotStartTimestamp = frameTimestampMs;
               this.lastLiveResistance = 0;
+              this.lastLiveFrameTimestampMs = 0;
             }
           } else if (!isExtracting) {
             this.liveShotStartTimestamp = 0;
             this.lastLiveResistance = 0;
+            this.lastLiveFrameTimestampMs = 0;
           }
 
           const pressure = typeof snapshot.pressure === "number" ? snapshot.pressure : 0;
@@ -897,13 +936,28 @@ export class DecaidClient {
 
           const elapsed =
             this.liveShotStartTimestamp > 0
-              ? (Date.now() - this.liveShotStartTimestamp) / 1000
+              ? Math.max(0, (frameTimestampMs - this.liveShotStartTimestamp) / 1000)
               : 0;
 
-          // Compute live puck resistance & dR/dt without touching simulator history
+          // Compute live puck resistance & dR/dt using actual inter-frame delta without touching simulator history
           const resistance = flow > 0.05 ? pressure / (flow * flow) : 0;
-          const dRdt = elapsed > 0 ? (resistance - this.lastLiveResistance) / 0.1 : 0;
-          this.lastLiveResistance = resistance;
+          const dRdt = isBrewingPhase
+            ? computeLiveResistanceRate(
+                this.lastLiveResistance,
+                resistance,
+                this.lastLiveFrameTimestampMs,
+                frameTimestampMs
+              )
+            : 0;
+          if (isBrewingPhase) {
+            if (
+              this.lastLiveFrameTimestampMs === 0 ||
+              (frameTimestampMs - this.lastLiveFrameTimestampMs) / 1000 >= 0.01
+            ) {
+              this.lastLiveResistance = resistance;
+              this.lastLiveFrameTimestampMs = frameTimestampMs;
+            }
+          }
 
           let phase: "idle" | "preinfusion" | "soak" | "extraction" | "done" = "idle";
           let stepName = "";

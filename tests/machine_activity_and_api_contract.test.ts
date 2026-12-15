@@ -23,6 +23,7 @@ import {
 } from "../src/types/plugin.ts";
 import {
   DecaidClient,
+  computeLiveResistanceRate,
   exitDecaidSkin,
   parseDecaidAppUpdateState,
   parseDecaidFirmwareCatalog,
@@ -902,4 +903,21 @@ test("DecaidClient: disconnected/connecting states never fabricate phantom updat
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("computeLiveResistanceRate: divides by actual inter-frame elapsed time instead of fixed 100ms tick", () => {
+  // Fast mid-extraction frame (40ms): ΔR = -0.10 => -2.5 /s (trips -1.5 threshold; fixed 0.1s would understate as -1.0)
+  const fastRate = computeLiveResistanceRate(2.0, 1.9, 1000, 1040);
+  assert.ok(Math.abs(fastRate - -2.5) < 1e-6, `Expected -2.5, got ${fastRate}`);
+  assert.ok(fastRate < -1.5, "Sub-100ms channeling drop must trip -1.5 threshold");
+
+  // Slower frame (200ms): ΔR = -0.20 => -1.0 /s
+  const slowRate = computeLiveResistanceRate(2.0, 1.8, 1000, 1200);
+  assert.ok(Math.abs(slowRate - -1.0) < 1e-6, `Expected -1.0, got ${slowRate}`);
+
+  // Guard cases: initial frame (prevTs=0), duplicate timestamp (dt=0), burst <10ms (dt=5ms), out-of-order (dt<0)
+  assert.equal(computeLiveResistanceRate(0, 2.0, 0, 1000), 0);
+  assert.equal(computeLiveResistanceRate(2.0, 1.5, 1000, 1000), 0);
+  assert.equal(computeLiveResistanceRate(2.0, 1.5, 1000, 1005), 0);
+  assert.equal(computeLiveResistanceRate(2.0, 1.5, 1050, 1000), 0);
 });

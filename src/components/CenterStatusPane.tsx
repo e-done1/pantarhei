@@ -122,7 +122,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     });
   };
 
-  // First-order derivative of puck resistance (dR/dt) smoothed with central differences
+  // First-order derivative of puck resistance (dR/dt) smoothed with backward differences
   const dRdtSeries: DerivativePoint[] = React.useMemo(
     () => computeDRdtSeries(lastShotHistory),
     [lastShotHistory]
