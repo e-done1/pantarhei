@@ -13,6 +13,7 @@ import type {
   MachineTelemetryState,
   GoButtonViewModel,
 } from "../types/cockpitTabs.ts";
+import { isWaterLevelLow, waterMmToMl } from "../utils/waterLevel.ts";
 
 export const MIN_WATER_LEVEL_ML = 250; // Safety threshold: extraction/steam/water blocked if below this volume
 
@@ -103,14 +104,27 @@ export function resolveGoButtonState(
     };
   }
 
-  if (telemetry.waterLevelMl < MIN_WATER_LEVEL_ML) {
+  if (
+    isWaterLevelLow({
+      hasRefillKit: telemetry.hasRefillKit,
+      waterLevelMm: telemetry.waterLevelMm,
+      waterRefillLevelMm: telemetry.waterRefillLevelMm,
+      waterLevelMl: telemetry.waterLevelMl,
+      isLiveConnected: telemetry.isLiveConnected,
+      minWaterLevelMl: MIN_WATER_LEVEL_ML,
+    })
+  ) {
+    const remainingText =
+      typeof telemetry.waterLevelMm === "number"
+        ? `${Math.round(telemetry.waterLevelMm)} mm / ${Math.round(waterMmToMl(telemetry.waterLevelMm))} ml remaining`
+        : `${Math.round(telemetry.waterLevelMl)} ml remaining`;
     return {
       label: defaultLabel,
       subLabel: "Water Low",
       actionType: defaultAction,
       isReady: false,
       haloColor: "disabled-gray",
-      blockerReason: `Refill Water Tank (${Math.round(telemetry.waterLevelMl)} ml remaining)`,
+      blockerReason: `Refill Water Tank (${remainingText})`,
       targetEndpoint: "",
       autoTareBeforeStart: false,
     };

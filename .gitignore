@@ -27,6 +27,9 @@ scripts/*
 !scripts/check-decaid-contract.mjs
 !scripts/sync-version.mjs
 
+# Generated companion APK binary
+public/downloads/
+
 # Decaid local test / dev artifacts
 *.zip
 *.tar.gz

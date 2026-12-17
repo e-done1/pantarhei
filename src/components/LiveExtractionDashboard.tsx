@@ -1,16 +1,31 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { TelemetryPoint, MachineSnapshot, ScaleSnapshot } from "../services/telemetrySimulator.ts";
 import type { PantaBean } from "../types/bean.ts";
 import { RaceGoButton } from "./RaceGoButton.tsx";
 import { NeedleGauge } from "./NeedleGauge.tsx";
 import type { GoButtonViewModel } from "../types/cockpitTabs.ts";
-import { AlertTriangle, Coffee, Sparkles } from "lucide-react";
+import { AlertTriangle, Coffee, Eye, EyeOff, Sparkles } from "lucide-react";
 import {
   extractStepMarkers,
   calculateStepLayout,
   drawStepTransitionLines,
   drawStepBadges,
 } from "../utils/stepMarkers.ts";
+import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
+import type { ProfileStep } from "../types/profile.ts";
+import {
+  buildExpectedProfileCurve,
+  extractLiveTargetSegments,
+} from "../utils/profileTargetCurve.ts";
+import {
+  computeDRdtSeries,
+  detectChannelingEvents,
+  loadChannelSensitivity,
+  loadGraphVisibility,
+  saveGraphVisibility,
+  type ChannelSensitivity,
+  type GraphSeriesVisibility,
+} from "../utils/graphAnalytics.ts";
 
 interface LiveExtractionDashboardProps {
   currentPoint: TelemetryPoint;
@@ -23,7 +38,8 @@ interface LiveExtractionDashboardProps {
   onStopShot: () => void;
   bean?: PantaBean;
   profileTitle?: string;
-  profileSteps?: Array<{ name?: string }>;
+  profileSteps?: ProfileStep[];
+  theme?: AppTheme;
 }
 
 export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = ({
@@ -37,7 +53,9 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
   bean,
   profileTitle,
   profileSteps,
+  theme = "dark",
 }) => {
+  const pal = getCanvasThemePalette(theme);
   const chartCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Defensive normalization of incoming telemetry
@@ -75,8 +93,28 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
     autoTareBeforeStart: false,
   };
 
+  // Shared Graph Series Visibility & Analytics (synced with Cockpit Graph)
+  const [visibility, setVisibility] = useState<GraphSeriesVisibility>(() => loadGraphVisibility());
+  const [channelSensitivity] = useState<ChannelSensitivity>(() => loadChannelSensitivity());
+
+  const toggleSeries = (key: keyof GraphSeriesVisibility) => {
+    setVisibility((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      saveGraphVisibility(next);
+      return next;
+    });
+  };
+
+  const dRdtSeries = useMemo(() => computeDRdtSeries(history), [history]);
+  const channelingEvents = useMemo(
+    () => detectChannelingEvents(history, dRdtSeries, channelSensitivity),
+    [history, dRdtSeries, channelSensitivity]
+  );
+  const latestDRdt =
+    dRdtSeries.length > 0 ? dRdtSeries[dRdtSeries.length - 1].dRdt : 0;
+
   // Extract real-time step transitions from live telemetry
-  const stepMarkers = React.useMemo(
+  const stepMarkers = useMemo(
     () => extractStepMarkers(history, profileSteps),
     [history, profileSteps]
   );
@@ -112,8 +150,10 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
     const plotW = Math.max(10, width - padLeft - padRight);
     const plotH = Math.max(10, height - padTop - padBottom);
 
-    // Dark technical grid background
-    ctx.fillStyle = "rgba(10, 13, 18, 0.90)";
+    const canvasPalette = getCanvasThemePalette(theme);
+
+    // Technical grid background
+    ctx.fillStyle = canvasPalette.plotBg;
     ctx.fillRect(padLeft, padTop, plotW, plotH);
 
     const lastHistTime =
@@ -149,24 +189,24 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
       const isMajor = pVal === 0 || pVal === 3 || pVal === 6 || pVal === 9;
 
       // Grid line
-      ctx.strokeStyle = pVal === 0 ? "rgba(255, 255, 255, 0.25)" : isMajor ? "rgba(255, 255, 255, 0.10)" : "rgba(255, 255, 255, 0.04)";
+      ctx.strokeStyle = pVal === 0 ? canvasPalette.gridAxis : isMajor ? canvasPalette.gridMajor : canvasPalette.gridMinor;
       ctx.beginPath();
       ctx.moveTo(padLeft, y);
       ctx.lineTo(padLeft + plotW, y);
       ctx.stroke();
 
       if (isMajor) {
-        // Left Y-axis numeric indication: Pressure (green)
+        // Left Y-axis numeric indication: Pressure
         ctx.font = "bold 10px ui-monospace, monospace";
         ctx.textAlign = "right";
         ctx.textBaseline = "middle";
-        ctx.fillStyle = pVal === 9 ? "#10b981" : "rgba(16, 185, 129, 0.85)";
+        ctx.fillStyle = pVal === 9 ? canvasPalette.pressure : canvasPalette.pressureAxis;
         ctx.fillText(`${pVal}b`, padLeft - 6, y);
 
-        // Right Y-axis numeric indication: Weight (purple)
+        // Right Y-axis numeric indication: Weight
         const weightVal = Math.round((pVal / 9) * maxWeight);
         ctx.textAlign = "left";
-        ctx.fillStyle = "rgba(168, 85, 247, 0.85)";
+        ctx.fillStyle = canvasPalette.weightAxis;
         ctx.fillText(`${weightVal}g`, padLeft + plotW + 6, y);
       }
     });
@@ -175,14 +215,14 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
     for (let sec = 0; sec <= maxSeconds; sec += 5) {
       const x = getX(sec);
       if (x > padLeft && x < padLeft + plotW) {
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
+        ctx.strokeStyle = canvasPalette.gridMinor;
         ctx.beginPath();
         ctx.moveTo(x, padTop);
         ctx.lineTo(x, padTop + plotH);
         ctx.stroke();
       }
 
-      ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+      ctx.fillStyle = canvasPalette.textMuted;
       ctx.font = "9px ui-monospace, monospace";
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
@@ -202,84 +242,181 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
       measureTextWidth: (text) => ctx.measureText(text).width,
       isLive: true,
     });
-    drawStepTransitionLines(ctx, stepLayout);
+    drawStepTransitionLines(ctx, stepLayout, theme);
 
     // Border around plot area
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
+    ctx.strokeStyle = canvasPalette.plotBorder;
     ctx.strokeRect(padLeft, padTop, plotW, plotH);
 
-    if (history.length >= 2) {
-      // 3. Draw Target Pressure Curve (dashed)
+    // 2.8 Expected Dotted Profile Curves (Pressure & Flow targets projected ahead + elapsed)
+    const activeFrameIdx =
+      typeof currentPoint?.profileFrame === "number" && currentPoint.profileFrame >= 0
+        ? currentPoint.profileFrame
+        : stepMarkers.length > 0
+        ? stepMarkers[stepMarkers.length - 1].frameIndex ?? 0
+        : 0;
+    const activeMarkerStart =
+      stepMarkers.find((m) => m.frameIndex === activeFrameIdx)?.timeSeconds ??
+      stepMarkers[stepMarkers.length - 1]?.timeSeconds;
+    const expectedCurve = buildExpectedProfileCurve(profileSteps, {
+      activeStepIndex: activeFrameIdx,
+      activeStepStartTime: activeMarkerStart,
+      minTime: history.length >= 2 ? safeTime : 0,
+    });
+    const elapsedTargetPressureSegs =
+      history.length >= 2 ? extractLiveTargetSegments(history, "targetPressure") : [];
+    const elapsedTargetFlowSegs =
+      history.length >= 2 ? extractLiveTargetSegments(history, "targetFlow") : [];
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(padLeft, padTop, plotW, plotH);
+    ctx.clip();
+
+    const drawDottedTargetSegments = (
+      segs: Array<Array<{ t: number; v: number }>>,
+      yFn: (v: number) => number,
+      color: string,
+      dash: number[]
+    ) => {
+      if (segs.length === 0) return;
       ctx.save();
-      ctx.setLineDash([4, 4]);
-      ctx.strokeStyle = "rgba(253, 186, 116, 0.4)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      history.forEach((pt, idx) => {
-        const x = getX(pt.timeSeconds);
-        const y = getYPressure(pt.targetPressure);
-        if (idx === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
+      ctx.setLineDash(dash);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.6;
+      for (const seg of segs) {
+        if (seg.length < 2) continue;
+        ctx.beginPath();
+        seg.forEach((pt, idx) => {
+          const x = getX(pt.t);
+          const y = yFn(pt.v);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      }
       ctx.restore();
+    };
 
-      // 4. Draw Scale Weight Accumulation (purple #a855f7)
-      ctx.strokeStyle = "#a855f7";
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      history.forEach((pt, idx) => {
-        const x = getX(pt.timeSeconds);
-        const y = getYWeight(pt.weight);
-        if (idx === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
+    if (visibility.pressure) {
+      drawDottedTargetSegments(elapsedTargetPressureSegs, getYPressure, canvasPalette.targetPressure, [4, 3]);
+      drawDottedTargetSegments(expectedCurve.pressureSegments, getYPressure, canvasPalette.targetPressure, [2, 4]);
+    }
+    if (visibility.waterFlow) {
+      drawDottedTargetSegments(elapsedTargetFlowSegs, getYFlow, canvasPalette.targetFlow, [4, 3]);
+      drawDottedTargetSegments(expectedCurve.flowSegments, getYFlow, canvasPalette.targetFlow, [2, 4]);
+    }
+    ctx.restore();
 
-      // 5. Draw Gravimetric Weight Flow Curve (dark espresso brown #78350f)
-      ctx.strokeStyle = "#78350f";
-      ctx.lineWidth = 3.0;
-      ctx.beginPath();
-      history.forEach((pt, idx) => {
-        const x = getX(pt.timeSeconds);
-        const y = getYFlow(pt.weightFlow);
-        if (idx === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
+    if (history.length >= 2) {
+      // 4. Draw Scale Weight Accumulation
+      if (visibility.weight) {
+        ctx.strokeStyle = canvasPalette.weight;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        history.forEach((pt, idx) => {
+          const x = getX(pt.timeSeconds);
+          const y = getYWeight(pt.weight);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      }
 
-      // 6. Draw Water Flow Curve (sky blue #38bdf8)
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 2.8;
-      ctx.beginPath();
-      history.forEach((pt, idx) => {
-        const x = getX(pt.timeSeconds);
-        const y = getYFlow(pt.flow);
-        if (idx === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
+      // 5. Draw Gravimetric Weight Flow Curve (dark espresso brown)
+      if (visibility.weightFlow) {
+        ctx.strokeStyle = canvasPalette.weightFlow;
+        ctx.lineWidth = 3.0;
+        ctx.beginPath();
+        history.forEach((pt, idx) => {
+          const x = getX(pt.timeSeconds);
+          const y = getYFlow(pt.weightFlow);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      }
 
-      // 7. Draw Live Pressure Curve (green #10b981)
-      ctx.strokeStyle = "#10b981";
-      ctx.lineWidth = 3.4;
-      ctx.shadowColor = "rgba(16, 185, 129, 0.5)";
-      ctx.shadowBlur = 8;
-      ctx.beginPath();
-      history.forEach((pt, idx) => {
-        const x = getX(pt.timeSeconds);
-        const y = getYPressure(pt.pressure);
-        if (idx === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
-      ctx.shadowBlur = 0;
+      // 6. Draw Water Flow Curve
+      if (visibility.waterFlow) {
+        ctx.strokeStyle = canvasPalette.waterFlow;
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        history.forEach((pt, idx) => {
+          const x = getX(pt.timeSeconds);
+          const y = getYFlow(pt.flow);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      }
+
+      // 7. Draw Live Pressure Curve
+      if (visibility.pressure) {
+        ctx.strokeStyle = canvasPalette.pressure;
+        ctx.lineWidth = 3.4;
+        ctx.shadowColor = canvasPalette.pressureGlow;
+        ctx.shadowBlur = theme === "light" ? 2 : 8;
+        ctx.beginPath();
+        history.forEach((pt, idx) => {
+          const x = getX(pt.timeSeconds);
+          const y = getYPressure(pt.pressure);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+      }
+
+      // 7.5 Draw Real-Time Derivative of Resistance (dR/dt) Curve & 0 Baseline
+      const getYDerivative = (v: number) => {
+        const clamped = Math.max(-3.0, Math.min(2.0, v));
+        return padTop + plotH - ((clamped - (-3.0)) / 5.0) * plotH;
+      };
+
+      if (visibility.dRdt && dRdtSeries.length > 1) {
+        const zeroY = getYDerivative(0);
+        ctx.save();
+        ctx.setLineDash([2, 4]);
+        ctx.strokeStyle = canvasPalette.dRdtZeroLine;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(padLeft, zeroY);
+        ctx.lineTo(padLeft + plotW, zeroY);
+        ctx.stroke();
+
+        ctx.fillStyle = canvasPalette.dRdtZeroText;
+        ctx.font = "bold 9px ui-monospace, monospace";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillText("0 dR", padLeft - 6, zeroY);
+        ctx.restore();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(padLeft, padTop, plotW, plotH);
+        ctx.clip();
+        ctx.strokeStyle = canvasPalette.dRdt;
+        ctx.lineWidth = 2.4;
+        ctx.shadowColor = theme === "light" ? "rgba(225, 29, 72, 0.2)" : "rgba(244, 63, 94, 0.35)";
+        ctx.shadowBlur = theme === "light" ? 2 : 5;
+        ctx.beginPath();
+        dRdtSeries.forEach((pt, idx) => {
+          const x = getX(pt.timeSeconds);
+          const y = getYDerivative(pt.dRdt);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.restore();
+      }
 
       // 8. Moving live cursor line at current head
       const currentX = getX(safeTime);
       if (currentX >= padLeft && currentX <= padLeft + plotW) {
         ctx.save();
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+        ctx.strokeStyle = canvasPalette.cursorLine;
         ctx.lineWidth = 1.5;
         ctx.setLineDash([2, 3]);
         ctx.beginPath();
@@ -291,8 +428,62 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
     }
 
     // 9. Draw height-aware step badges on top of curves and cursor line
-    drawStepBadges(ctx, stepLayout, padLeft);
-  }, [history, currentPoint, targetYield, safeTime, safePressure, safeFlow, safeWeightFlow, safeWeight, safeTargetYield, stepMarkers]);
+    drawStepBadges(ctx, stepLayout, padLeft, theme);
+
+    // 10. Channeling Suspect Flags & Warning Triangles
+    if (visibility.channelFlags && channelingEvents.length > 0) {
+      channelingEvents.forEach((event) => {
+        const ex = getX(event.timeSeconds);
+        if (ex < padLeft || ex > padLeft + plotW) return;
+
+        const warnY = padTop + 20;
+
+        ctx.save();
+        ctx.setLineDash([3, 2]);
+        ctx.strokeStyle = canvasPalette.channelFlagLine;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(ex, warnY + 14);
+        ctx.lineTo(ex, padTop + plotH);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.save();
+        ctx.fillStyle = canvasPalette.channelFlag;
+        ctx.strokeStyle = canvasPalette.channelFlagStroke;
+        ctx.lineWidth = 1.8;
+        ctx.shadowColor = "rgba(239, 68, 68, 0.6)";
+        ctx.shadowBlur = theme === "light" ? 2 : 6;
+        ctx.beginPath();
+        ctx.arc(ex, getYPressure(event.pressure), 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.save();
+        ctx.shadowColor = "rgba(239, 68, 68, 0.65)";
+        ctx.shadowBlur = theme === "light" ? 2 : 8;
+        ctx.fillStyle = canvasPalette.channelFlagFill;
+        ctx.strokeStyle = canvasPalette.channelFlagStroke;
+        ctx.lineWidth = 1.2;
+
+        ctx.beginPath();
+        ctx.moveTo(ex, warnY - 8);
+        ctx.lineTo(ex + 8, warnY + 6);
+        ctx.lineTo(ex - 8, warnY + 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 9px ui-monospace, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("!", ex, warnY + 1);
+      });
+    }
+  }, [history, currentPoint, targetYield, safeTime, safePressure, safeFlow, safeWeightFlow, safeWeight, safeTargetYield, stepMarkers, profileSteps, theme, visibility, dRdtSeries, channelingEvents]);
 
   return (
     <div className="w-full h-full flex flex-col justify-between p-6 select-none bg-decent-dark/95">
@@ -305,9 +496,10 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
           step={2}
           unit="ml/s"
           title="FLOW RATE"
-          color="#38bdf8"
+          color={pal.waterFlow}
           targetValue={safeTargetFlow}
           subValue={`Weight: ${safeWeightFlow.toFixed(1)} g/s`}
+          theme={theme}
         />
 
         {/* Center: Dynamic Filling Glass */}
@@ -355,9 +547,10 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
           step={1}
           unit="bar"
           title="PRESSURE"
-          color="#10b981"
+          color={pal.pressure}
           targetValue={safeTargetPressure}
           subValue={`Resistance: ${safeResistance.toFixed(2)}`}
+          theme={theme}
         />
 
         {/* Far Right: Dedicated Stop Button (Armed after 2s delay) */}
@@ -422,11 +615,24 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
               <span className="text-decent-muted">R:</span>
               <span className="font-bold text-amber-300">{safeResistance.toFixed(2)}</span>
             </div>
+            {visibility.dRdt && (
+              <div className="flex items-center space-x-1 text-rose-400">
+                <span className="text-decent-muted">dR/dt:</span>
+                <span className="font-bold">{latestDRdt.toFixed(2)}</span>
+              </div>
+            )}
+            <div
+              className="hidden xl:flex items-center space-x-2 text-[10px] font-mono text-decent-muted"
+              title="Dotted lines show expected profile target pressure & flow"
+            >
+              <span className="text-amber-300/80">┄ Target P</span>
+              <span className="text-sky-300/80">┄ Target F</span>
+            </div>
           </div>
 
           {/* Phase & Channel Alert */}
           <div className="flex items-center space-x-3 shrink-0">
-            {currentPoint?.channelDetected && (
+            {(currentPoint?.channelDetected || (visibility.channelFlags && channelingEvents.length > 0)) && (
               <span className="flex items-center space-x-1 text-red-400 bg-red-950/80 px-2 py-0.5 rounded border border-red-500 animate-pulse text-[11px] font-bold">
                 <AlertTriangle className="w-3 h-3" />
                 <span>Channel Alert</span>
@@ -436,6 +642,103 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
               {currentPoint?.stepName || safePhase} ({safeTime.toFixed(1)}s)
             </span>
           </div>
+        </div>
+
+        {/* Interactive Line Visibility Toggles Bar (above Live Graph, synced with Cockpit) */}
+        <div className="flex items-center justify-between px-3 py-1 bg-decent-dark/75 border-b border-decent-border/40 text-[10px] font-mono shrink-0 overflow-x-auto no-scrollbar">
+          <div className="flex items-center space-x-1.5">
+            <button
+              type="button"
+              onClick={() => toggleSeries("pressure")}
+              className={`flex items-center space-x-1 px-2 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
+                visibility.pressure
+                  ? "bg-emerald-500/20 border-emerald-500/60 text-emerald-400 font-bold"
+                  : "bg-decent-surface border-decent-border/40 text-decent-muted opacity-45 line-through"
+              }`}
+            >
+              <div className={`w-1.5 h-1.5 rounded-full ${visibility.pressure ? "bg-emerald-500" : "bg-gray-500"}`} />
+              <span>Pressure (0-9b)</span>
+              {visibility.pressure ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleSeries("waterFlow")}
+              className={`flex items-center space-x-1 px-2 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
+                visibility.waterFlow
+                  ? "bg-sky-500/20 border-sky-500/60 text-sky-400 font-bold"
+                  : "bg-decent-surface border-decent-border/40 text-decent-muted opacity-45 line-through"
+              }`}
+            >
+              <div className={`w-1.5 h-1.5 rounded-full ${visibility.waterFlow ? "bg-sky-400" : "bg-gray-500"}`} />
+              <span>Flow (ml/s)</span>
+              {visibility.waterFlow ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleSeries("weightFlow")}
+              className={`flex items-center space-x-1 px-2 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
+                visibility.weightFlow
+                  ? "bg-amber-950/40 border-amber-800/80 text-amber-500 font-bold"
+                  : "bg-decent-surface border-decent-border/40 text-decent-muted opacity-45 line-through"
+              }`}
+            >
+              <div className={`w-1.5 h-1.5 rounded-full ${visibility.weightFlow ? "bg-[#78350f]" : "bg-gray-500"}`} />
+              <span>Wt Flow (g/s)</span>
+              {visibility.weightFlow ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleSeries("weight")}
+              className={`flex items-center space-x-1 px-2 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
+                visibility.weight
+                  ? "bg-purple-500/20 border-purple-500/60 text-purple-400 font-bold"
+                  : "bg-decent-surface border-decent-border/40 text-decent-muted opacity-45 line-through"
+              }`}
+            >
+              <div className={`w-1.5 h-1.5 rounded-full ${visibility.weight ? "bg-purple-500" : "bg-gray-500"}`} />
+              <span>Weight (g)</span>
+              {visibility.weight ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleSeries("dRdt")}
+              className={`flex items-center space-x-1 px-2 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
+                visibility.dRdt
+                  ? "bg-rose-500/20 border-rose-500/60 text-rose-400 font-bold"
+                  : "bg-decent-surface border-decent-border/40 text-decent-muted opacity-45 line-through"
+              }`}
+              title="Toggle First-order rate of change of puck resistance (dR/dt)"
+            >
+              <div className={`w-1.5 h-1.5 rounded-full ${visibility.dRdt ? "bg-rose-500" : "bg-gray-500"}`} />
+              <span>dR/dt</span>
+              {visibility.dRdt ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleSeries("channelFlags")}
+              className={`flex items-center space-x-1 px-2 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
+                visibility.channelFlags
+                  ? "bg-red-500/25 border-red-500/70 text-red-400 font-bold"
+                  : "bg-decent-surface border-decent-border/40 text-decent-muted opacity-45 line-through"
+              }`}
+              title="Toggle Channeling suspect warning signs"
+            >
+              <AlertTriangle className={`w-2.5 h-2.5 ${visibility.channelFlags ? "text-red-400" : "text-gray-500"}`} />
+              <span>
+                Flags{visibility.channelFlags ? ` (${channelSensitivity === "sensitive" ? "High" : channelSensitivity === "moderate" ? "Med" : "Low"})` : ""}
+              </span>
+              {visibility.channelFlags ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
+            </button>
+          </div>
+
+          <span className="hidden lg:inline text-[9.5px] text-decent-muted ml-2 shrink-0">
+            Synced with Cockpit & PNG
+          </span>
         </div>
 
         {/* Canvas Render Area */}

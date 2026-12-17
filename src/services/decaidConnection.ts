@@ -21,15 +21,30 @@ import {
 } from "./machineActivity.ts";
 import { computePuckResistance } from "../utils/graphAnalytics.ts";
 import {
+  WaterLevelStabilizer,
+  applyWaterLevelCorrection,
+  waterMmToMl,
+  DE1_DEFAULT_REFILL_RAW_MM,
+} from "../utils/waterLevel.ts";
+import {
   buildDecaidShotPatch,
   buildDYE2WorkflowContext,
 } from "./dyeBridge.ts";
 import type { ProfileItem } from "../types/profile.ts";
 import {
+  isPrimaryEspressoScaleDevice,
+  resolveScaleRecoveryPolicy,
+  selectConnectedGrinder,
+  selectPrimaryEspressoScale,
+  type ConnectedRuntimeGrinder,
+} from "../utils/deviceRoles.ts";
+import {
   serializeToDecaidV2,
   sanitizeProfileForRea,
 } from "../types/profile.ts";
 import type { ShotRecord } from "../types/shot.ts";
+import type { DecaidSteamRecord } from "../types/drinkWorkflow.ts";
+import { createTimeoutSignal } from "../utils/timeoutSignal.ts";
 import type { SteamTabConfig } from "../types/cockpitTabs.ts";
 import {
   inferReleaseChannel,
@@ -66,18 +81,25 @@ export interface ScaleAutoRetryContext {
   hostScanning: boolean;
   waitCount: number;
   maxWaits?: number;
+  gatewayVersion?: string;
 }
 
 export type ScaleAutoRetryAction = "stop" | "wait" | "retry";
 
 /**
  * Pure scale auto-reconnect policy matching Streamline's safe BLE radio guard:
- * stops when connected/sleeping/disconnect-power-mode/exhausted, waits during
- * post-wake passive ScaleWatch grace or host BLE scans, and otherwise retries.
+ * stops when connected/sleeping/disconnect-power-mode/exhausted or when Decaid >= 0.8.8
+ * manages preferred-scale recovery natively, waits during WakeGrace/scan, else retries.
  */
 export function scaleAutoRetryDecision(ctx: ScaleAutoRetryContext): ScaleAutoRetryAction {
   const maxRetries = ctx.maxRetries ?? 3;
   const maxWaits = ctx.maxWaits ?? 6;
+  if (
+    ctx.gatewayVersion &&
+    resolveScaleRecoveryPolicy(ctx.gatewayVersion).hasNativeScaleRecovery
+  ) {
+    return "stop";
+  }
   if (
     ctx.scaleConnected ||
     ctx.retryCount >= maxRetries ||
@@ -190,6 +212,7 @@ export class DecaidClient {
   private isLiveMachineConnected = false;
   private isGatewayConnected = false;
   private connectGeneration = 0;
+  private scaleSyncInFlight: Promise<boolean> | null = null;
   private connectionManagerStatus: DecaidConnectionManagerStatus | null = null;
   private wsMachine: WebSocket | null = null;
   private wsScale: WebSocket | null = null;
@@ -198,6 +221,7 @@ export class DecaidClient {
   private wsShotState: WebSocket | null = null;
   private wsDevices: WebSocket | null = null;
   private lastWaterLevels: { currentLevel: number; refillLevel: number } | null = null;
+  private waterLevelStabilizer = new WaterLevelStabilizer();
   private shotLifecycle: ShotLifecycle | null = null;
   private latestShotId: string | null = null;
   private lastLiveResistance = 0;
@@ -221,7 +245,7 @@ export class DecaidClient {
     targetGroupTemp: 93.0,
     steamTemperature: 150.0,
     targetSteamTemp: 150.0,
-    waterLevelMl: 1250,
+    waterLevelMl: 0,
     pressure: 0,
     flow: 0,
     profileFrame: 0,
@@ -279,6 +303,7 @@ export class DecaidClient {
   private scaleAutoWaitCount = 0;
   private isReconnectingScaleFlag = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private connectedRuntimeGrinder: ConnectedRuntimeGrinder | null = null;
 
   private clearPendingUpdateFlags(): void {
     this.systemVersion.softwareUpdateAvailable = false;
@@ -305,6 +330,76 @@ export class DecaidClient {
     } catch {}
   }
 
+  private resetWaterLevelState(): void {
+    this.waterLevelStabilizer.reset();
+    this.lastWaterLevels = null;
+    this.machineInfo.waterLevelMm = undefined;
+    this.machineInfo.waterRefillLevelMm = undefined;
+    this.machineInfo.waterLevelMl = 0;
+    this.lastMachineSnapshot.waterLevelMm = undefined;
+    this.lastMachineSnapshot.waterRefillLevelMm = undefined;
+    this.lastMachineSnapshot.waterLevelMl = 0;
+  }
+
+  private applyIncomingWaterLevels(
+    rawCurrentLevel: number,
+    rawRefillLevel?: number,
+    timestampMs = Date.now(),
+    emitUpdate = false
+  ): void {
+    const smoothedRaw = this.waterLevelStabilizer.push(rawCurrentLevel, timestampMs);
+    if (smoothedRaw === null || !Number.isFinite(smoothedRaw)) return;
+    const refillRaw =
+      typeof rawRefillLevel === "number" && Number.isFinite(rawRefillLevel)
+        ? Math.max(0, rawRefillLevel)
+        : (this.lastWaterLevels?.refillLevel ?? DE1_DEFAULT_REFILL_RAW_MM);
+    const safeCurrent = Math.max(0, smoothedRaw);
+    const correctedMm = applyWaterLevelCorrection(safeCurrent);
+    const correctedRefillMm = applyWaterLevelCorrection(refillRaw);
+    const correctedMl = waterMmToMl(correctedMm);
+
+    this.lastWaterLevels = { currentLevel: safeCurrent, refillLevel: refillRaw };
+    this.machineInfo.waterLevelMm = correctedMm;
+    this.machineInfo.waterRefillLevelMm = correctedRefillMm;
+    this.machineInfo.waterLevelMl = correctedMl;
+    this.lastMachineSnapshot.waterLevelMm = correctedMm;
+    this.lastMachineSnapshot.waterRefillLevelMm = correctedRefillMm;
+    this.lastMachineSnapshot.waterLevelMl = correctedMl;
+
+    if (emitUpdate) {
+      this.notifyDeviceListeners();
+      if (this.lastMachineSnapshot.state !== "espresso") {
+        const snapshotCopy: MachineSnapshot = { ...this.lastMachineSnapshot };
+        const scaleCopy: ScaleSnapshot = { ...this.lastScaleSnapshot };
+        const point: TelemetryPoint = {
+          timestamp: Date.now(),
+          timeSeconds: 0,
+          pressure: snapshotCopy.pressure,
+          targetPressure: 0,
+          flow: snapshotCopy.flow,
+          targetFlow: 0,
+          weightFlow: this.scaleStatus === "connected" ? scaleCopy.weightFlow : 0,
+          weight: this.scaleStatus === "connected" ? scaleCopy.weight : 0,
+          groupTemperature: snapshotCopy.groupTemperature,
+          targetGroupTemp: snapshotCopy.targetGroupTemp,
+          steamTemperature: snapshotCopy.steamTemperature,
+          puckResistance: 0,
+          phase: "idle",
+          profileFrame: snapshotCopy.profileFrame,
+          stepName: snapshotCopy.state === "sleeping" ? "Sleeping" : "Idle",
+          channelDetected: false,
+        };
+        this.telemetryListeners.forEach((listener) => {
+          try {
+            listener(point, snapshotCopy, scaleCopy);
+          } catch (err) {
+            console.warn("Telemetry listener error:", err);
+          }
+        });
+      }
+    }
+  }
+
   private closeAllSockets(): void {
     this.closeSocket(this.wsMachine);
     this.closeSocket(this.wsScale);
@@ -318,6 +413,7 @@ export class DecaidClient {
     this.wsWaterLevels = null;
     this.wsShotState = null;
     this.wsDevices = null;
+    this.resetWaterLevelState();
   }
 
   private mapDiscoveredMachine(d: any): DiscoveredMachine {
@@ -363,7 +459,8 @@ export class DecaidClient {
       (isBrowser && window.location.hostname && window.location.hostname !== ""
         ? window.location.hostname
         : "127.0.0.1");
-    this.port = savedPort ? parseInt(savedPort, 10) : 8080;
+    const parsedPort = savedPort ? parseInt(savedPort, 10) : 8080;
+    this.port = Number.isFinite(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 8080;
     this.baseUrl = `http://${this.host}:${this.port}`;
 
     if (isBrowser) {
@@ -414,8 +511,13 @@ export class DecaidClient {
   }
 
   // Live Machine Connection
-  public async connectLiveMachine(targetHost?: string, targetPort?: number): Promise<boolean> {
+  public async connectLiveMachine(
+    targetHost?: string,
+    targetPort?: number,
+    options?: { silent?: boolean }
+  ): Promise<boolean> {
     const gen = ++this.connectGeneration;
+    const isSilent = Boolean(options?.silent);
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -433,8 +535,10 @@ export class DecaidClient {
       } catch {}
     }
 
-    this.machineStatus = "connecting";
-    this.notifyDeviceListeners();
+    if (!isSilent) {
+      this.machineStatus = "connecting";
+      this.notifyDeviceListeners();
+    }
 
     try {
       // 1. Connection probe: GET /api/v1/machine/state
@@ -442,7 +546,7 @@ export class DecaidClient {
       const res = await fetch(`${this.baseUrl}/api/v1/machine/state`, {
         method: "GET",
         headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(3000),
+        signal: createTimeoutSignal(3000),
       });
 
       if (gen !== this.connectGeneration) {
@@ -450,6 +554,8 @@ export class DecaidClient {
       }
 
       if (res.ok) {
+        const wasGatewayConnected = this.isGatewayConnected;
+        const prevStatus = this.machineStatus;
         this.isGatewayConnected = true;
         const data = await res.json();
         if (gen !== this.connectGeneration) {
@@ -466,14 +572,17 @@ export class DecaidClient {
         const isMachineDisconnected = rawStateLower === "disconnected" || data.connected === false;
 
         if (isMachineDisconnected) {
+          const prevLocalIp = this.gatewayLocalIp;
+          const prevSwVersion = this.machineInfo.softwareVersion;
           this.isLiveMachineConnected = false;
           this.machineStatus = "disconnected";
           this.machineInfo.state = "disconnected";
+          this.resetWaterLevelState();
           this.clearPendingUpdateFlags();
           // Decaid Gateway is reachable even while DE1 BLE handshake is still running; keep WS feeds active
           try {
             const gwRes = await fetch(`${this.baseUrl}/api/v1/info`, {
-              signal: AbortSignal.timeout(2000),
+              signal: createTimeoutSignal(2000),
             });
             if (gen === this.connectGeneration && gwRes.ok) {
               const gwInfo = await gwRes.json();
@@ -482,9 +591,20 @@ export class DecaidClient {
             }
           } catch {}
           if (gen === this.connectGeneration) {
-            this.setupMachineWebSocket();
-            this.setupDevicesWebSocket();
-            this.notifyDeviceListeners();
+            if (!this.wsMachine || this.wsMachine.readyState > 1) {
+              this.setupMachineWebSocket();
+            }
+            if (!this.wsDevices || this.wsDevices.readyState > 1) {
+              this.setupDevicesWebSocket();
+            }
+            const metaChanged =
+              prevStatus !== "disconnected" ||
+              !wasGatewayConnected ||
+              this.gatewayLocalIp !== prevLocalIp ||
+              this.machineInfo.softwareVersion !== prevSwVersion;
+            if (!isSilent || metaChanged) {
+              this.notifyDeviceListeners();
+            }
             this.scheduleAutoReconnect();
           }
           return false;
@@ -544,7 +664,7 @@ export class DecaidClient {
         // 2. Fetch machine hardware info: GET /api/v1/machine/info
         try {
           const infoRes = await fetch(`${this.baseUrl}/api/v1/machine/info`, {
-            signal: AbortSignal.timeout(2000),
+            signal: createTimeoutSignal(2000),
           });
           if (infoRes.ok) {
             const info = await infoRes.json();
@@ -570,7 +690,7 @@ export class DecaidClient {
         // 2b. Fetch Decaid gateway metadata (/api/v1/info) for LAN IP & software version
         try {
           const gwRes = await fetch(`${this.baseUrl}/api/v1/info`, {
-            signal: AbortSignal.timeout(2000),
+            signal: createTimeoutSignal(2000),
           });
           if (gwRes.ok) {
             const gwInfo = await gwRes.json();
@@ -580,19 +700,15 @@ export class DecaidClient {
         } catch {}
 
         // 2c. Seed water levels from GET /api/v1/machine/waterLevels (mm)
+        this.resetWaterLevelState();
         try {
           const wlRes = await fetch(`${this.baseUrl}/api/v1/machine/waterLevels`, {
-            signal: AbortSignal.timeout(4000),
+            signal: createTimeoutSignal(4000),
           });
           if (wlRes.ok) {
             const wl = await wlRes.json();
             if (typeof wl.currentLevel === "number") {
-              const refill = typeof wl.refillLevel === "number" ? wl.refillLevel : 0;
-              this.lastWaterLevels = { currentLevel: wl.currentLevel, refillLevel: refill };
-              this.machineInfo.waterLevelMm = wl.currentLevel;
-              this.machineInfo.waterRefillLevelMm = refill;
-              this.lastMachineSnapshot.waterLevelMm = wl.currentLevel;
-              this.lastMachineSnapshot.waterRefillLevelMm = refill;
+              this.applyIncomingWaterLevels(wl.currentLevel, wl.refillLevel, Date.now(), false);
             }
           }
         } catch {}
@@ -628,6 +744,10 @@ export class DecaidClient {
       return false;
     }
 
+    const changed =
+      this.isGatewayConnected ||
+      this.isLiveMachineConnected ||
+      this.machineStatus !== "disconnected";
     this.isGatewayConnected = false;
     this.isLiveMachineConnected = false;
     this.machineStatus = "disconnected";
@@ -636,7 +756,9 @@ export class DecaidClient {
     this.lastLiveResistance = 0;
     this.lastLiveFrameTimestampMs = 0;
     this.clearPendingUpdateFlags();
-    this.notifyDeviceListeners();
+    if (!isSilent || changed) {
+      this.notifyDeviceListeners();
+    }
     this.scheduleAutoReconnect();
     return false;
   }
@@ -697,6 +819,9 @@ export class DecaidClient {
     this.isLiveMachineConnected = false;
     this.connectionManagerStatus = null;
     this.machineStatus = "simulator";
+    this.pairedScale = null;
+    this.scaleStatus = "disconnected";
+    this.resetScaleSnapshot();
     this.liveShotStartTimestamp = 0;
     this.lastLiveResistance = 0;
     this.lastLiveFrameTimestampMs = 0;
@@ -718,86 +843,108 @@ export class DecaidClient {
     this.reconnectTimer = setTimeout(async () => {
       this.reconnectTimer = null;
       if (!this.isLiveMachineConnected && this.machineStatus !== "simulator") {
-        await this.connectLiveMachine();
+        await this.connectLiveMachine(undefined, undefined, { silent: true });
       }
     }, 4000);
   }
 
   private async syncScaleInfo(): Promise<void> {
-    try {
-      // Check connected devices from GET /api/v1/devices
-      const devRes = await fetch(`${this.baseUrl}/api/v1/devices`, {
-        signal: AbortSignal.timeout(2000),
-      });
-      if (devRes.ok) {
-        const devices = await devRes.json();
-        if (Array.isArray(devices)) {
-          const connectedScale = devices.find(
-            (d: any) => d.type === "scale" && d.state === "connected"
-          );
-          if (connectedScale) {
-            this.preferredScaleId = connectedScale.id || this.preferredScaleId;
-            if (connectedScale.name) {
-              this.knownScaleName = connectedScale.name;
+    if (this.scaleSyncInFlight) {
+      await this.scaleSyncInFlight;
+      return;
+    }
+    const run = async (): Promise<boolean> => {
+      let anyReachableResponse = false;
+      try {
+        // Check connected devices from GET /api/v1/devices
+        const devRes = await fetch(`${this.baseUrl}/api/v1/devices`, {
+          signal: createTimeoutSignal(2000),
+        });
+        if (devRes.ok) {
+          anyReachableResponse = true;
+          const devices = await devRes.json();
+          if (Array.isArray(devices)) {
+            this.connectedRuntimeGrinder = selectConnectedGrinder(devices);
+            const { connectedScale, knownScale } = selectPrimaryEspressoScale(
+              devices,
+              this.preferredScaleId
+            );
+            if (connectedScale) {
+              this.preferredScaleId = connectedScale.id || this.preferredScaleId;
+              if (connectedScale.name) {
+                this.knownScaleName = connectedScale.name;
+              }
+              this.pairedScale = {
+                id: connectedScale.id,
+                name: connectedScale.name || "Bluetooth Scale",
+                model: "decent",
+                address: connectedScale.id,
+                batteryPercentage: 100,
+                weightGrams: this.lastScaleSnapshot.weight,
+                isConnected: true,
+              };
+              this.scaleStatus = "connected";
+              this.stopScaleAutoRetry();
+              return true;
             }
+
+            if (knownScale) {
+              if (knownScale.name) {
+                this.knownScaleName = knownScale.name;
+              }
+              if (!this.preferredScaleId && knownScale.id) {
+                this.preferredScaleId = knownScale.id;
+              }
+            }
+          }
+        }
+      } catch {}
+
+      // Fallback: Check /api/v1/scale/info
+      try {
+        const res = await fetch(`${this.baseUrl}/api/v1/scale/info`, {
+          signal: createTimeoutSignal(2000),
+        });
+        if (res.ok) {
+          anyReachableResponse = true;
+          const info = await res.json();
+          if (info && info.connected !== false && info.name) {
+            if (info.id) {
+              this.preferredScaleId = info.id;
+            }
+            this.knownScaleName = info.name;
             this.pairedScale = {
-              id: connectedScale.id,
-              name: connectedScale.name || "Bluetooth Scale",
-              model: "decent",
-              address: connectedScale.id,
-              batteryPercentage: 100,
-              weightGrams: this.lastScaleSnapshot.weight,
+              id: info.id || "decaid-scale",
+              name: info.name,
+              model: info.model || "decent",
+              address: info.address || "BLE",
+              batteryPercentage: typeof info.battery === "number" ? info.battery : 100,
+              weightGrams: typeof info.weight === "number" ? info.weight : 0.0,
               isConnected: true,
             };
             this.scaleStatus = "connected";
             this.stopScaleAutoRetry();
-            return;
-          }
-
-          const knownDisconnectedScale = devices.find((d: any) => d.type === "scale");
-          if (knownDisconnectedScale) {
-            if (knownDisconnectedScale.name) {
-              this.knownScaleName = knownDisconnectedScale.name;
-            }
-            if (!this.preferredScaleId && knownDisconnectedScale.id) {
-              this.preferredScaleId = knownDisconnectedScale.id;
-            }
+            return true;
           }
         }
-      }
-    } catch {}
+      } catch {}
 
-    // Fallback: Check /api/v1/scale/info
-    try {
-      const res = await fetch(`${this.baseUrl}/api/v1/scale/info`, {
-        signal: AbortSignal.timeout(2000),
-      });
-      if (res.ok) {
-        const info = await res.json();
-        if (info && info.connected !== false && info.name) {
-          if (info.id) {
-            this.preferredScaleId = info.id;
-          }
-          this.knownScaleName = info.name;
-          this.pairedScale = {
-            id: info.id || "decaid-scale",
-            name: info.name,
-            model: info.model || "decent",
-            address: info.address || "BLE",
-            batteryPercentage: typeof info.battery === "number" ? info.battery : 100,
-            weightGrams: typeof info.weight === "number" ? info.weight : 0.0,
-            isConnected: true,
-          };
-          this.scaleStatus = "connected";
-          this.stopScaleAutoRetry();
-          return;
-        }
+      // Do not clobber an active live scale on transient fetch hiccups
+      if (anyReachableResponse || this.scaleStatus !== "connected") {
+        this.pairedScale = null;
+        this.scaleStatus = "disconnected";
+        this.resetScaleSnapshot();
       }
-    } catch {}
+      return false;
+    };
 
-    this.pairedScale = null;
-    this.scaleStatus = "disconnected";
-    this.resetScaleSnapshot();
+    const inflight = run().finally(() => {
+      if (this.scaleSyncInFlight === inflight) {
+        this.scaleSyncInFlight = null;
+      }
+    });
+    this.scaleSyncInFlight = inflight;
+    await inflight;
   }
 
   private armMachineSnapshotWatchdog(): void {
@@ -813,6 +960,7 @@ export class DecaidClient {
         this.isLiveMachineConnected = false;
         this.machineStatus = "disconnected";
         this.machineInfo.state = "disconnected";
+        this.resetWaterLevelState();
         this.clearPendingUpdateFlags();
         this.notifyDeviceListeners();
         this.scheduleAutoReconnect();
@@ -868,6 +1016,40 @@ export class DecaidClient {
     }
   }
 
+  private ensureAuxiliaryChannelsConnected(): void {
+    if (!this.wsScale || this.wsScale.readyState > 1) {
+      this.setupScaleWebSocket();
+    }
+    if (!this.wsShotSettings || this.wsShotSettings.readyState > 1) {
+      this.setupShotSettingsWebSocket();
+    }
+    if (!this.wsWaterLevels || this.wsWaterLevels.readyState > 1) {
+      this.setupWaterLevelsWebSocket();
+    }
+    if (!this.wsShotState || this.wsShotState.readyState > 1) {
+      this.setupShotStateWebSocket();
+    }
+    if (!this.wsDevices || this.wsDevices.readyState > 1) {
+      this.setupDevicesWebSocket();
+    }
+    void this.syncScaleInfo();
+    void this.fetchScalePowerMode();
+    void (async () => {
+      try {
+        const wlRes = await fetch(`${this.baseUrl}/api/v1/machine/waterLevels`, {
+          signal: createTimeoutSignal(4000),
+        });
+        if (wlRes.ok) {
+          const wl = await wlRes.json();
+          if (typeof wl.currentLevel === "number") {
+            this.applyIncomingWaterLevels(wl.currentLevel, wl.refillLevel, Date.now(), true);
+          }
+        }
+      } catch {}
+    })();
+    void this.checkSystemVersions().catch(() => {});
+  }
+
   private setupMachineWebSocket(): void {
     if (typeof window === "undefined") return;
     try {
@@ -906,6 +1088,7 @@ export class DecaidClient {
             this.isLiveMachineConnected = false;
             this.machineStatus = "disconnected";
             this.machineInfo.state = "disconnected";
+            this.resetWaterLevelState();
             this.clearPendingUpdateFlags();
             this.notifyDeviceListeners();
             this.scheduleAutoReconnect();
@@ -913,8 +1096,12 @@ export class DecaidClient {
           }
 
           if (!this.isLiveMachineConnected || this.machineStatus !== "connected") {
+            const wasDisconnected = !this.isLiveMachineConnected;
             this.isLiveMachineConnected = true;
             this.machineStatus = "connected";
+            if (wasDisconnected) {
+              this.ensureAuxiliaryChannelsConnected();
+            }
             this.notifyDeviceListeners();
           }
 
@@ -979,8 +1166,16 @@ export class DecaidClient {
               : typeof snapshot.targetSteamTemp === "number"
               ? snapshot.targetSteamTemp
               : this.lastMachineSnapshot.targetSteamTemp;
+          const correctedMm = this.lastWaterLevels
+            ? applyWaterLevelCorrection(this.lastWaterLevels.currentLevel)
+            : this.machineInfo.waterLevelMm;
+          const correctedRefillMm = this.lastWaterLevels
+            ? applyWaterLevelCorrection(this.lastWaterLevels.refillLevel)
+            : this.machineInfo.waterRefillLevelMm;
           const waterLevelMl =
-            typeof snapshot.waterLevel === "number"
+            typeof correctedMm === "number"
+              ? waterMmToMl(correctedMm)
+              : typeof snapshot.waterLevel === "number"
               ? snapshot.waterLevel
               : typeof snapshot.waterLevelMl === "number"
               ? snapshot.waterLevelMl
@@ -1009,8 +1204,8 @@ export class DecaidClient {
           this.machineInfo.targetHeadTemp = targetHeadTemp;
           this.machineInfo.steamTemp = steamTemp;
           this.machineInfo.targetSteamTemp = targetSteamTemp;
-          this.machineInfo.waterLevelMm = this.lastWaterLevels?.currentLevel ?? this.machineInfo.waterLevelMm;
-          this.machineInfo.waterRefillLevelMm = this.lastWaterLevels?.refillLevel ?? this.machineInfo.waterRefillLevelMm;
+          this.machineInfo.waterLevelMm = correctedMm;
+          this.machineInfo.waterRefillLevelMm = correctedRefillMm;
           this.machineInfo.waterLevelMl = waterLevelMl;
           this.machineInfo.isWarmedUp =
             activity.kind === "idle" &&
@@ -1026,8 +1221,8 @@ export class DecaidClient {
             steamTemperature: steamTemp,
             targetSteamTemp: targetSteamTemp,
             waterLevelMl,
-            waterLevelMm: this.lastWaterLevels?.currentLevel ?? this.lastMachineSnapshot.waterLevelMm,
-            waterRefillLevelMm: this.lastWaterLevels?.refillLevel ?? this.lastMachineSnapshot.waterRefillLevelMm,
+            waterLevelMm: correctedMm,
+            waterRefillLevelMm: correctedRefillMm,
             hasRefillKit: this.machineInfo.hasRefillKit,
             pressure,
             flow,
@@ -1150,6 +1345,7 @@ export class DecaidClient {
         if (this.isLiveMachineConnected) {
           this.isLiveMachineConnected = false;
           this.machineStatus = "disconnected";
+          this.resetWaterLevelState();
           this.clearPendingUpdateFlags();
           this.notifyDeviceListeners();
           this.scheduleAutoReconnect();
@@ -1158,8 +1354,9 @@ export class DecaidClient {
 
       sock.onerror = () => {
         if (this.wsMachine !== sock) return;
-        this.closeSocket(sock);
-        this.wsMachine = null;
+        try {
+          sock.close();
+        } catch {}
       };
     } catch {
       this.wsMachine = null;
@@ -1239,8 +1436,9 @@ export class DecaidClient {
       };
       sock.onerror = () => {
         if (this.wsScale !== sock) return;
-        this.closeSocket(sock);
-        this.wsScale = null;
+        try {
+          sock.close();
+        } catch {}
       };
     } catch {
       this.wsScale = null;
@@ -1283,8 +1481,9 @@ export class DecaidClient {
       };
       sock.onerror = () => {
         if (this.wsShotSettings !== sock) return;
-        this.closeSocket(sock);
-        this.wsShotSettings = null;
+        try {
+          sock.close();
+        } catch {}
       };
     } catch {
       this.wsShotSettings = null;
@@ -1306,13 +1505,7 @@ export class DecaidClient {
         try {
           const data = JSON.parse(event.data);
           if (data && typeof data.currentLevel === "number") {
-            const refill = typeof data.refillLevel === "number" ? data.refillLevel : 0;
-            this.lastWaterLevels = { currentLevel: data.currentLevel, refillLevel: refill };
-            this.machineInfo.waterLevelMm = data.currentLevel;
-            this.machineInfo.waterRefillLevelMm = refill;
-            this.lastMachineSnapshot.waterLevelMm = data.currentLevel;
-            this.lastMachineSnapshot.waterRefillLevelMm = refill;
-            this.notifyDeviceListeners();
+            this.applyIncomingWaterLevels(data.currentLevel, data.refillLevel, Date.now(), true);
           }
         } catch {}
       };
@@ -1324,8 +1517,9 @@ export class DecaidClient {
       };
       sock.onerror = () => {
         if (this.wsWaterLevels !== sock) return;
-        this.closeSocket(sock);
-        this.wsWaterLevels = null;
+        try {
+          sock.close();
+        } catch {}
       };
     } catch {
       this.wsWaterLevels = null;
@@ -1372,8 +1566,9 @@ export class DecaidClient {
       };
       sock.onerror = () => {
         if (this.wsShotState !== sock) return;
-        this.closeSocket(sock);
-        this.wsShotState = null;
+        try {
+          sock.close();
+        } catch {}
       };
     } catch {
       this.wsShotState = null;
@@ -1414,8 +1609,10 @@ export class DecaidClient {
             };
           }
           if (data && Array.isArray(data.devices)) {
-            const connectedScale = data.devices.find(
-              (d: any) => d.type === "scale" && d.state === "connected"
+            this.connectedRuntimeGrinder = selectConnectedGrinder(data.devices);
+            const { connectedScale, knownScale } = selectPrimaryEspressoScale(
+              data.devices,
+              this.preferredScaleId
             );
             if (connectedScale) {
               this.scaleStatus = "connected";
@@ -1434,7 +1631,6 @@ export class DecaidClient {
                 isConnected: true,
               };
             } else {
-              const knownScale = data.devices.find((d: any) => d.type === "scale");
               if (knownScale) {
                 if (knownScale.name) {
                   this.knownScaleName = knownScale.name;
@@ -1464,8 +1660,9 @@ export class DecaidClient {
       };
       sock.onerror = () => {
         if (this.wsDevices !== sock) return;
-        this.closeSocket(sock);
-        this.wsDevices = null;
+        try {
+          sock.close();
+        } catch {}
       };
     } catch {
       this.wsDevices = null;
@@ -1477,10 +1674,10 @@ export class DecaidClient {
     try {
       if (this.isLiveMachineConnected || this.isGatewayConnected) {
         const scanRes = await fetch(`${this.baseUrl}/api/v1/devices/scan?connect=false`, {
-          signal: AbortSignal.timeout(5000),
+          signal: createTimeoutSignal(5000),
         }).catch(() => null);
         const devRes = await fetch(`${this.baseUrl}/api/v1/devices`, {
-          signal: AbortSignal.timeout(3000),
+          signal: createTimeoutSignal(3000),
         }).catch(() => null);
         const rawList =
           devRes && devRes.ok
@@ -1522,7 +1719,7 @@ export class DecaidClient {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ deviceId }),
-        signal: AbortSignal.timeout(6000),
+        signal: createTimeoutSignal(6000),
       });
       if (res.ok) {
         await this.connectLiveMachine();
@@ -1544,18 +1741,19 @@ export class DecaidClient {
       if (this.isLiveMachineConnected || this.isGatewayConnected) {
         // Trigger passive BLE scan without auto-connecting unexpected devices
         await fetch(`${this.baseUrl}/api/v1/devices/scan?connect=false`, {
-          signal: AbortSignal.timeout(5000),
+          signal: createTimeoutSignal(5000),
         }).catch(() => {});
 
         // Fetch discovered/available devices
-        const res = await fetch(`${this.baseUrl}/api/v1/devices`, { signal: AbortSignal.timeout(3000) });
+        const res = await fetch(`${this.baseUrl}/api/v1/devices`, { signal: createTimeoutSignal(3000) });
         if (res.ok) {
           const list = await res.json();
           this.scaleStatus = this.pairedScale ? "connected" : "disconnected";
           this.notifyDeviceListeners();
           if (Array.isArray(list)) {
+            this.connectedRuntimeGrinder = selectConnectedGrinder(list);
             const scales = list
-              .filter((d: any) => d.type === "scale")
+              .filter((d: any) => isPrimaryEspressoScaleDevice(d))
               .map((d: any) => ({
                 id: d.id,
                 name: d.name || "Bluetooth Scale",
@@ -1578,14 +1776,14 @@ export class DecaidClient {
     this.scaleStatus = "connecting";
     this.notifyDeviceListeners();
 
-    if (this.isLiveMachineConnected) {
+    if (this.isLiveMachineConnected || this.isGatewayConnected) {
       try {
-        // PUT /api/v1/devices/connect with JSON body {"deviceId": scale.id} (handles BLE MAC colons safely)
+        // PUT /api/v1/devices/connect with JSON body {"deviceId": scale.id, "connectionRole": "primary"}
         const res = await fetch(`${this.baseUrl}/api/v1/devices/connect`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ deviceId: scale.id }),
-          signal: AbortSignal.timeout(5000),
+          body: JSON.stringify({ deviceId: scale.id, connectionRole: "primary" }),
+          signal: createTimeoutSignal(5000),
         });
         if (!res.ok) {
           this.scaleStatus = "disconnected";
@@ -1629,12 +1827,12 @@ export class DecaidClient {
     this.stopScaleAutoRetry();
     const scaleId = this.pairedScale?.id;
     try {
-      if (this.isLiveMachineConnected && scaleId) {
+      if ((this.isLiveMachineConnected || this.isGatewayConnected) && scaleId) {
         await fetch(`${this.baseUrl}/api/v1/devices/disconnect`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ deviceId: scaleId }),
-          signal: AbortSignal.timeout(3000),
+          signal: createTimeoutSignal(3000),
         });
       }
     } catch {}
@@ -1672,6 +1870,9 @@ export class DecaidClient {
       inWakeGrace: Date.now() < this.wakeGraceUntil,
       hostScanning: this.isHostScaleScanning,
       waitCount: this.scaleAutoWaitCount,
+      gatewayVersion: this.isLiveMachineConnected
+        ? this.machineInfo.softwareVersion || undefined
+        : undefined,
     };
   }
 
@@ -1722,11 +1923,16 @@ export class DecaidClient {
     this.scaleStatus = "connecting";
     this.notifyDeviceListeners();
 
+    const recoveryPolicy = resolveScaleRecoveryPolicy(this.machineInfo.softwareVersion);
+    const earlyScanUrl = recoveryPolicy.hasEarlyScaleReconnect
+      ? `${this.baseUrl}/api/v1/devices/scan?connect=true&connectPreferredScaleEarly=true`
+      : `${this.baseUrl}/api/v1/devices/scan?connect=true`;
+
     try {
       if (scaleId === "usb-hds:any") {
         // usb-hds:any is a family selector in Decaid settings, never an addressed deviceId
-        await fetch(`${this.baseUrl}/api/v1/devices/scan?connect=true&connectPreferredScaleEarly=true`, {
-          signal: AbortSignal.timeout(8000),
+        await fetch(earlyScanUrl, {
+          signal: createTimeoutSignal(8000),
         }).catch(() => {});
         await this.syncScaleInfo();
         if ((this.scaleStatus as ScaleConnectionStatus) === "connected") {
@@ -1740,7 +1946,7 @@ export class DecaidClient {
       if (!needsScan) {
         try {
           const devRes = await fetch(`${this.baseUrl}/api/v1/devices`, {
-            signal: AbortSignal.timeout(2500),
+            signal: createTimeoutSignal(2500),
           });
           if (devRes.ok) {
             const devices = await devRes.json();
@@ -1765,19 +1971,31 @@ export class DecaidClient {
       }
 
       if (needsScan) {
-        await fetch(`${this.baseUrl}/api/v1/devices/scan?connect=true&connectPreferredScaleEarly=true`, {
-          signal: AbortSignal.timeout(5000),
+        await fetch(earlyScanUrl, {
+          signal: createTimeoutSignal(5000),
         }).catch(() => {});
+        await this.syncScaleInfo();
+        if ((this.scaleStatus as ScaleConnectionStatus) === "connected") {
+          this.stopScaleAutoRetry();
+          return true;
+        }
       }
 
       const res = await fetch(`${this.baseUrl}/api/v1/devices/connect`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ deviceId: scaleId }),
-        signal: AbortSignal.timeout(8000),
+        signal: createTimeoutSignal(8000),
       });
 
       if (!res.ok) {
+        if (res.status === 409) {
+          await this.syncScaleInfo();
+          if ((this.scaleStatus as ScaleConnectionStatus) === "connected") {
+            this.stopScaleAutoRetry();
+            return true;
+          }
+        }
         return false;
       }
 
@@ -1816,7 +2034,7 @@ export class DecaidClient {
         await fetch(`${this.baseUrl}/api/v1/machine/state/sleeping`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          signal: AbortSignal.timeout(3000),
+          signal: createTimeoutSignal(3000),
         });
         console.log("[DecaidClient] Screensaver activated: Machine set to sleeping state.");
       } catch (err) {
@@ -1838,7 +2056,7 @@ export class DecaidClient {
     if (!this.isLiveMachineConnected) return false;
     try {
       const res = await fetch(`${this.baseUrl}/api/v1/settings`, {
-        signal: AbortSignal.timeout(4000),
+        signal: createTimeoutSignal(4000),
       });
       if (!res.ok) return false;
       const settings = await res.json();
@@ -1857,7 +2075,7 @@ export class DecaidClient {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ gatewayMode: "tracking" }),
-          signal: AbortSignal.timeout(4000),
+          signal: createTimeoutSignal(4000),
         });
         this.notifyDeviceListeners();
         return postRes.ok;
@@ -1877,7 +2095,7 @@ export class DecaidClient {
     if (!this.isLiveMachineConnected) return this.scalePowerMode;
     try {
       const res = await fetch(`${this.baseUrl}/api/v1/settings`, {
-        signal: AbortSignal.timeout(4000),
+        signal: createTimeoutSignal(4000),
       });
       if (!res.ok) return this.scalePowerMode;
       const settings = await res.json();
@@ -1905,7 +2123,7 @@ export class DecaidClient {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scalePowerMode: mode }),
-        signal: AbortSignal.timeout(4000),
+        signal: createTimeoutSignal(4000),
       });
       return res.ok;
     } catch {
@@ -1921,7 +2139,7 @@ export class DecaidClient {
     if (!this.isLiveMachineConnected) return null;
     try {
       const res = await fetch(`${this.baseUrl}/api/v1/workflow`, {
-        signal: AbortSignal.timeout(4000),
+        signal: createTimeoutSignal(4000),
       });
       if (!res.ok) return null;
       return await res.json();
@@ -1942,7 +2160,7 @@ export class DecaidClient {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
-        signal: AbortSignal.timeout(4000),
+        signal: createTimeoutSignal(4000),
       });
       return res.ok;
     } catch (e) {
@@ -1967,11 +2185,38 @@ export class DecaidClient {
     });
   }
 
+  public async updateSteamSettings(cfg: {
+    temperature: number;
+    durationSeconds: number;
+    flowRate: number;
+    stopAtTemperature?: number;
+  }): Promise<boolean> {
+    const safeTemp = Number.isFinite(cfg.temperature) ? Math.round(cfg.temperature) : 0;
+    const safeDuration = Number.isFinite(cfg.durationSeconds)
+      ? Math.max(10, Math.min(90, Math.round(cfg.durationSeconds)))
+      : 45;
+    const safeFlow = Number.isFinite(cfg.flowRate)
+      ? Math.max(0.4, Math.min(2.5, Number(cfg.flowRate)))
+      : 1.2;
+    const safeStopAt = Number.isFinite(Number(cfg.stopAtTemperature ?? 0))
+      ? Math.max(0, Math.min(80, Number(cfg.stopAtTemperature ?? 0)))
+      : 0;
+    return this.updateWorkflowPartial({
+      steamSettings: {
+        targetTemperature: safeTemp,
+        duration: safeDuration,
+        flow: safeFlow,
+        stopAtTemperature: safeStopAt,
+      },
+    });
+  }
+
   public async updateRinseSettings(cfg: {
     temperature?: number;
     flushDurationSeconds: number;
     flowRate?: number;
   }): Promise<boolean> {
+    simulator.setRinseDuration(cfg.flushDurationSeconds);
     return this.updateWorkflowPartial({
       rinseData: {
         targetTemperature: Math.round(cfg.temperature ?? 90),
@@ -1989,7 +2234,7 @@ export class DecaidClient {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ brightness: clamped }),
-        signal: AbortSignal.timeout(3000),
+        signal: createTimeoutSignal(3000),
       });
     } catch {}
   }
@@ -1999,7 +2244,7 @@ export class DecaidClient {
     try {
       await fetch(`${this.baseUrl}/api/v1/display/wakelock`, {
         method: enabled ? "POST" : "DELETE",
-        signal: AbortSignal.timeout(3000),
+        signal: createTimeoutSignal(3000),
       });
     } catch {}
   }
@@ -2070,7 +2315,7 @@ export class DecaidClient {
         const res = await fetch(`${this.baseUrl}/api/v1/machine/state/idle`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          signal: AbortSignal.timeout(3000),
+          signal: createTimeoutSignal(3000),
         });
         if (!res.ok) {
           success = false;
@@ -2087,11 +2332,14 @@ export class DecaidClient {
       try {
         const workflowPatch: Record<string, any> = {};
         if (options?.syncSteam) {
+          const rawDuration = Number(options?.steamConfig?.durationSeconds ?? 45);
+          const rawFlow = Number(options?.steamConfig?.flowRate ?? 0.8);
+          const rawStopAt = Number(options?.steamConfig?.stopAtTemperature ?? 0);
           workflowPatch.steamSettings = {
             targetTemperature: targetSteamTemp,
-            duration: Math.round(options?.steamConfig?.durationSeconds ?? 45),
-            flow: options?.steamConfig?.flowRate ?? 0.8,
-            stopAtTemperature: 0.0,
+            duration: Number.isFinite(rawDuration) ? Math.max(10, Math.min(90, Math.round(rawDuration))) : 45,
+            flow: Number.isFinite(rawFlow) ? Math.max(0.4, Math.min(2.5, rawFlow)) : 0.8,
+            stopAtTemperature: Number.isFinite(rawStopAt) ? Math.max(0, Math.min(80, rawStopAt)) : 0,
           };
         }
         if (options?.profile) {
@@ -2099,14 +2347,18 @@ export class DecaidClient {
           workflowPatch.profile = sanitizeProfileForRea(v2Profile, options.profile);
           workflowPatch.name = options.profile.title;
         }
-        await fetch(`${this.baseUrl}/api/v1/workflow`, {
+        const wfRes = await fetch(`${this.baseUrl}/api/v1/workflow`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(workflowPatch),
-          signal: AbortSignal.timeout(3000),
+          signal: createTimeoutSignal(3000),
         });
+        if (!wfRes.ok) {
+          success = false;
+        }
       } catch (e) {
         console.warn("[DecaidClient] triggerHeating: PUT /api/v1/workflow failed:", e);
+        success = false;
       }
     }
 
@@ -2132,7 +2384,7 @@ export class DecaidClient {
         await fetch(`${this.baseUrl}/api/v1/machine/state/sleeping`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          signal: AbortSignal.timeout(3000),
+          signal: createTimeoutSignal(3000),
         });
       } catch {}
     }
@@ -2166,6 +2418,11 @@ export class DecaidClient {
       equipment?: import("../types/equipment.ts").ActiveEquipmentSelection;
       steamConfig?: Partial<SteamTabConfig>;
       includeSteamSettings?: boolean;
+      baristaId?: string;
+      baristaName?: string;
+      customerId?: string;
+      customerName?: string;
+      drinkStyle?: string;
     }
   ): Promise<boolean> {
     this.activeProfileSteps = Array.isArray(profile.steps) ? profile.steps : [];
@@ -2227,6 +2484,11 @@ export class DecaidClient {
       basketId: context?.basketId,
       basketName: context?.basketName,
       equipment: context?.equipment,
+      baristaId: context?.baristaId,
+      baristaName: context?.baristaName,
+      customerId: context?.customerId,
+      customerName: context?.customerName,
+      drinkStyle: context?.drinkStyle,
     });
 
     const workflowPayload: Record<string, any> = {
@@ -2238,11 +2500,14 @@ export class DecaidClient {
       context: workflowContext,
     };
     if (context?.includeSteamSettings) {
+      const rawDuration = Number(context?.steamConfig?.durationSeconds ?? 45);
+      const rawFlow = Number(context?.steamConfig?.flowRate ?? 0.8);
+      const rawStopAt = Number(context?.steamConfig?.stopAtTemperature ?? 0);
       workflowPayload.steamSettings = {
         targetTemperature: targetSteamTemp,
-        duration: Math.round(context?.steamConfig?.durationSeconds ?? 45),
-        flow: context?.steamConfig?.flowRate ?? 0.8,
-        stopAtTemperature: 0.0,
+        duration: Number.isFinite(rawDuration) ? Math.max(10, Math.min(90, Math.round(rawDuration))) : 45,
+        flow: Number.isFinite(rawFlow) ? Math.max(0.4, Math.min(2.5, rawFlow)) : 0.8,
+        stopAtTemperature: Number.isFinite(rawStopAt) ? Math.max(0, Math.min(80, rawStopAt)) : 0,
       };
     }
 
@@ -2254,7 +2519,7 @@ export class DecaidClient {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(workflowPayload),
-        signal: AbortSignal.timeout(4000),
+        signal: createTimeoutSignal(4000),
       });
       if (res.ok) {
         success = true;
@@ -2273,7 +2538,7 @@ export class DecaidClient {
         await fetch(`${this.baseUrl}/api/v1/machine/state/idle`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          signal: AbortSignal.timeout(3000),
+          signal: createTimeoutSignal(3000),
         });
       } catch {}
     }
@@ -2299,6 +2564,7 @@ export class DecaidClient {
             targetYield: val,
           },
         }),
+        signal: createTimeoutSignal(4000),
       });
       if (res.ok) {
         console.log(`[DecaidClient] Synchronized stop-at-weight targetYield: ${val}g to Decaid Gateway`);
@@ -2368,7 +2634,10 @@ export class DecaidClient {
         // Decaid's ShotSequencer handles auto-tare natively (do not double-tare here)
         await this.setTargetYield(targetYield);
 
-        const res = await fetch(`${this.baseUrl}/api/v1/machine/state/espresso`, { method: "PUT" });
+        const res = await fetch(`${this.baseUrl}/api/v1/machine/state/espresso`, {
+          method: "PUT",
+          signal: createTimeoutSignal(5000),
+        });
         if (res.status === 400) {
           const errBody = await res.json().catch(() => null);
           if (errBody?.type === "block_no_scale") {
@@ -2418,7 +2687,10 @@ export class DecaidClient {
   public async startSteam(): Promise<{ ok: boolean; ulRestricted?: boolean; error?: string }> {
     if (this.isLiveMachineConnected) {
       try {
-        const res = await fetch(`${this.baseUrl}/api/v1/machine/state/steam`, { method: "PUT" });
+        const res = await fetch(`${this.baseUrl}/api/v1/machine/state/steam`, {
+          method: "PUT",
+          signal: createTimeoutSignal(5000),
+        });
         if (res.status === 403 || res.status === 405) {
           this.ulSafetyRestricted = true;
           this.notifyDeviceListeners();
@@ -2447,7 +2719,10 @@ export class DecaidClient {
     if (this.isLiveMachineConnected) {
       try {
         // Official OpenAPI enum is hotWater (not water)
-        const res = await fetch(`${this.baseUrl}/api/v1/machine/state/hotWater`, { method: "PUT" });
+        const res = await fetch(`${this.baseUrl}/api/v1/machine/state/hotWater`, {
+          method: "PUT",
+          signal: createTimeoutSignal(5000),
+        });
         if (res.status === 403 || res.status === 405) {
           this.ulSafetyRestricted = true;
           this.notifyDeviceListeners();
@@ -2472,11 +2747,16 @@ export class DecaidClient {
     return { ok: false };
   }
 
-  public async startFlush(): Promise<{ ok: boolean; ulRestricted?: boolean; error?: string }> {
+  public async startFlush(
+    durationSeconds?: number
+  ): Promise<{ ok: boolean; ulRestricted?: boolean; error?: string }> {
     if (this.isLiveMachineConnected) {
       try {
         // Official OpenAPI enum is flush (not rinse)
-        const res = await fetch(`${this.baseUrl}/api/v1/machine/state/flush`, { method: "PUT" });
+        const res = await fetch(`${this.baseUrl}/api/v1/machine/state/flush`, {
+          method: "PUT",
+          signal: createTimeoutSignal(5000),
+        });
         if (res.status === 403 || res.status === 405) {
           this.ulSafetyRestricted = true;
           this.notifyDeviceListeners();
@@ -2491,24 +2771,33 @@ export class DecaidClient {
           this.notifyDeviceListeners();
           return { ok: true };
         }
+        return {
+          ok: false,
+          error: `Flush failed (HTTP ${res.status}). Check DE1 connection.`,
+        };
       } catch (e) {
-        console.warn("Decaid live command failed, routing to simulator:", e);
+        console.warn("Decaid live flush command failed:", e);
+        return {
+          ok: false,
+          error: "Flush command failed — unable to reach Decaid.",
+        };
       }
     } else {
-      simulator.startRinse();
+      simulator.startRinse(durationSeconds);
       return { ok: true };
     }
-    return { ok: false };
   }
 
   public async stop(): Promise<boolean> {
     if (this.isLiveMachineConnected) {
       try {
-        const res = await fetch(`${this.baseUrl}/api/v1/machine/state/idle`, { method: "PUT" });
+        const res = await fetch(`${this.baseUrl}/api/v1/machine/state/idle`, {
+          method: "PUT",
+          signal: createTimeoutSignal(5000),
+        });
         return res.ok;
       } catch (e) {
-        console.warn("Decaid live stop command failed, routing to simulator:", e);
-        simulator.stop();
+        console.warn("Decaid live stop command failed:", e);
         return false;
       }
     }
@@ -2523,7 +2812,10 @@ export class DecaidClient {
     if (this.isLiveMachineConnected) {
       try {
         // Official OpenAPI method is PUT /api/v1/scale/tare
-        await fetch(`${this.baseUrl}/api/v1/scale/tare`, { method: "PUT" });
+        await fetch(`${this.baseUrl}/api/v1/scale/tare`, {
+          method: "PUT",
+          signal: createTimeoutSignal(3000),
+        });
         this.notifyDeviceListeners();
         return;
       } catch (e) {
@@ -2546,7 +2838,7 @@ export class DecaidClient {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ profile: sanitized }),
-          signal: AbortSignal.timeout(3000),
+          signal: createTimeoutSignal(3000),
         });
         if (res.ok) {
           locations.push("Decaid REST: /api/v1/profiles");
@@ -2588,7 +2880,7 @@ export class DecaidClient {
       if (this.latestShotId) return this.latestShotId;
       try {
         const res = await fetch(`${this.baseUrl}/api/v1/shots/latest`, {
-          signal: AbortSignal.timeout(4000),
+          signal: createTimeoutSignal(4000),
         });
         if (res.ok) {
           const shot = await res.json();
@@ -2613,7 +2905,7 @@ export class DecaidClient {
     if (!this.isLiveMachineConnected) return null;
     try {
       const res = await fetch(`${this.baseUrl}/api/v1/shots/latest`, {
-        signal: AbortSignal.timeout(4000),
+        signal: createTimeoutSignal(4000),
       });
       if (!res.ok) return null;
       const shot = await res.json();
@@ -2628,12 +2920,76 @@ export class DecaidClient {
     if (!this.isLiveMachineConnected || !id) return null;
     try {
       const res = await fetch(`${this.baseUrl}/api/v1/shots/${encodeURIComponent(id)}`, {
-        signal: AbortSignal.timeout(4000),
+        signal: createTimeoutSignal(4000),
       });
       if (!res.ok) return null;
       return await res.json();
     } catch {
       return null;
+    }
+  }
+
+  public async fetchRecentSteams(limit = 5): Promise<DecaidSteamRecord[]> {
+    if (!this.isLiveMachineConnected) return [];
+    try {
+      const res = await fetch(`${this.baseUrl}/api/v1/steams`, {
+        signal: createTimeoutSignal(4000),
+      });
+      if (!res.ok) return [];
+      const data = await res.json();
+      if (!Array.isArray(data)) return [];
+      const parseTs = (ts: unknown): number => {
+        if (typeof ts === "number" && Number.isFinite(ts)) return ts;
+        if (typeof ts === "string") {
+          const parsed = Date.parse(ts);
+          return Number.isFinite(parsed) ? parsed : 0;
+        }
+        return 0;
+      };
+      return [...data]
+        .sort((a: any, b: any) => parseTs(b?.timestamp) - parseTs(a?.timestamp))
+        .slice(0, Math.max(1, limit))
+        .map((row: any): DecaidSteamRecord => {
+          const ss = row?.workflow?.steamSettings ?? row?.steamSettings ?? {};
+          const ann = row?.annotations && typeof row.annotations === "object" ? row.annotations : {};
+          return {
+            id: String(row?.id ?? ""),
+            timestamp: row?.timestamp,
+            duration:
+              typeof row?.duration === "number"
+                ? row.duration
+                : typeof ss?.duration === "number"
+                ? ss.duration
+                : undefined,
+            targetTemperature:
+              typeof row?.targetTemperature === "number"
+                ? row.targetTemperature
+                : typeof ss?.targetTemperature === "number"
+                ? ss.targetTemperature
+                : undefined,
+            peakTemperature:
+              typeof row?.peakTemperature === "number"
+                ? row.peakTemperature
+                : typeof ann?.peakTemperature === "number"
+                ? ann.peakTemperature
+                : undefined,
+            flow:
+              typeof row?.flow === "number"
+                ? row.flow
+                : typeof ss?.flow === "number"
+                ? ss.flow
+                : undefined,
+            pitcherLabel:
+              typeof row?.pitcherLabel === "string"
+                ? row.pitcherLabel
+                : typeof ann?.pitcherLabel === "string"
+                ? ann.pitcherLabel
+                : undefined,
+          };
+        })
+        .filter((r) => r.id.length > 0);
+    } catch {
+      return [];
     }
   }
 
@@ -2653,7 +3009,7 @@ export class DecaidClient {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(buildDecaidShotPatch(shot)),
-          signal: AbortSignal.timeout(4000),
+          signal: createTimeoutSignal(4000),
         });
         if (res.ok) {
           locations.unshift(`Decaid REST: PUT /api/v1/shots/${shot.id}`);
@@ -2673,7 +3029,7 @@ export class DecaidClient {
       try {
         const res = await fetch(`${this.baseUrl}/api/v1/shots/${encodeURIComponent(shotId)}`, {
           method: "DELETE",
-          signal: AbortSignal.timeout(4000),
+          signal: createTimeoutSignal(4000),
         });
         return { ok: res.ok };
       } catch {
@@ -2689,10 +3045,10 @@ export class DecaidClient {
       try {
         // Query /api/v1/info, /api/v1/machine/info, /api/v1/update, and /api/v1/machine/firmware
         const [infoRes, machRes, updateRes, fwRes] = await Promise.allSettled([
-          fetch(`${this.baseUrl}/api/v1/info`, { signal: AbortSignal.timeout(3000) }),
-          fetch(`${this.baseUrl}/api/v1/machine/info`, { signal: AbortSignal.timeout(3000) }),
-          fetch(`${this.baseUrl}/api/v1/update`, { signal: AbortSignal.timeout(3000) }),
-          fetch(`${this.baseUrl}/api/v1/machine/firmware`, { signal: AbortSignal.timeout(3000) }),
+          fetch(`${this.baseUrl}/api/v1/info`, { signal: createTimeoutSignal(3000) }),
+          fetch(`${this.baseUrl}/api/v1/machine/info`, { signal: createTimeoutSignal(3000) }),
+          fetch(`${this.baseUrl}/api/v1/update`, { signal: createTimeoutSignal(3000) }),
+          fetch(`${this.baseUrl}/api/v1/machine/firmware`, { signal: createTimeoutSignal(3000) }),
         ]);
 
         let sw = this.systemVersion.softwareVersion;
@@ -2873,7 +3229,7 @@ export class DecaidClient {
     if (this.isLiveMachineConnected || this.isGatewayConnected) {
       try {
         const res = await fetch(`${this.baseUrl}/api/v1/update`, {
-          signal: AbortSignal.timeout(4000),
+          signal: createTimeoutSignal(4000),
         });
         const upd = res.ok ? await res.json().catch(() => null) : null;
         const releaseUrl =
@@ -2984,7 +3340,7 @@ export class DecaidClient {
       try {
         // Query firmware catalog first and pick eligible artifact
         const catRes = await fetch(`${this.baseUrl}/api/v1/machine/firmware`, {
-          signal: AbortSignal.timeout(5000),
+          signal: createTimeoutSignal(5000),
         });
         if (catRes.ok) {
           const catalog = await catRes.json();
@@ -3009,7 +3365,7 @@ export class DecaidClient {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ artifactId: targetArtifact.id }),
-              signal: AbortSignal.timeout(120000),
+              signal: createTimeoutSignal(120000),
             });
             if (!applyRes.ok) {
               return {
@@ -3156,6 +3512,28 @@ export class DecaidClient {
 
   public getWaterLevels(): { currentLevel: number; refillLevel: number } | null {
     return this.lastWaterLevels;
+  }
+
+  public getConnectedGrinder(): ConnectedRuntimeGrinder | null {
+    return this.connectedRuntimeGrinder;
+  }
+
+  public async setConnectedGrinderSetting(setting: string): Promise<boolean> {
+    const clean = String(setting || "").trim();
+    if (!clean || (!this.isLiveMachineConnected && !this.isGatewayConnected)) {
+      return false;
+    }
+    try {
+      const res = await fetch(`${this.baseUrl}/api/v1/grinder/setting`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ setting: clean }),
+        signal: createTimeoutSignal(4000),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
   }
 }
 

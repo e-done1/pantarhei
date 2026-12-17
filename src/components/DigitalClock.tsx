@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { adaptColorForTheme, type AppTheme } from "../utils/themePalette.ts";
 
 export interface ClockPalette {
   name: string;
@@ -72,6 +73,7 @@ interface DigitalClockProps {
   customPalette?: Partial<ClockPalette>;
   compact?: boolean;
   miniMuted?: boolean;
+  theme?: AppTheme;
 }
 
 export const DigitalClock: React.FC<DigitalClockProps> = ({
@@ -79,6 +81,7 @@ export const DigitalClock: React.FC<DigitalClockProps> = ({
   customPalette,
   compact = false,
   miniMuted = false,
+  theme = "dark",
 }) => {
   const [now, setNow] = useState(new Date());
 
@@ -88,7 +91,15 @@ export const DigitalClock: React.FC<DigitalClockProps> = ({
   }, []);
 
   const basePalette = CLOCK_PALETTES[paletteId] || CLOCK_PALETTES.cyberpunk;
-  const palette = { ...basePalette, ...customPalette };
+  const rawPalette = { ...basePalette, ...customPalette };
+  const palette = {
+    ...rawPalette,
+    date: adaptColorForTheme(rawPalette.date, theme, "#475569"),
+    hours: adaptColorForTheme(rawPalette.hours, theme, "#0f172a"),
+    minutes: adaptColorForTheme(rawPalette.minutes, theme, "#0f172a"),
+    seconds: adaptColorForTheme(rawPalette.seconds, theme, "#b45309"),
+    separators: adaptColorForTheme(rawPalette.separators, theme, "#94a3b8"),
+  };
 
   const hours = now.getHours().toString().padStart(2, "0");
   const minutes = now.getMinutes().toString().padStart(2, "0");
@@ -114,7 +125,7 @@ export const DigitalClock: React.FC<DigitalClockProps> = ({
 
   if (compact) {
     return (
-      <div className="flex flex-col items-start justify-center px-2 sm:px-2.5 py-0.5 rounded-xl bg-slate-900 border border-slate-700 shadow-sm select-none">
+      <div className="flex flex-col items-start justify-center select-none">
         <span
           className="text-[9px] font-semibold tracking-wider uppercase leading-none"
           style={{ color: palette.date }}

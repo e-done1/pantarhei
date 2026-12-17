@@ -21,6 +21,8 @@ interface EquipmentSelectionModalProps {
   selection: ActiveEquipmentSelection;
   onSelectionChange: (newSelection: ActiveEquipmentSelection) => void;
   onOpenSettingsEquipment: () => void;
+  activeBaristaName?: string | null;
+  isAdminBarista?: boolean;
   embedded?: boolean;
 }
 
@@ -31,6 +33,8 @@ export const EquipmentSelectionModal: React.FC<EquipmentSelectionModalProps> = (
   selection,
   onSelectionChange,
   onOpenSettingsEquipment,
+  activeBaristaName,
+  isAdminBarista = false,
   embedded = false,
 }) => {
   if (!isOpen) return null;
@@ -85,9 +89,15 @@ export const EquipmentSelectionModal: React.FC<EquipmentSelectionModalProps> = (
             <div>
               <h2 className="text-base font-bold text-white flex items-center space-x-2">
                 <span>Next Shot Equipment & Prep</span>
+                {activeBaristaName && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-amber-300">
+                    {activeBaristaName}{isAdminBarista ? " · Admin" : " · Personal"}
+                  </span>
+                )}
               </h2>
               <div className="text-xs text-decent-muted mt-0.5">
                 Select the hardware gear & puck prep tools attached to the upcoming extraction
+                {activeBaristaName && !isAdminBarista ? " (Manage personal tools in Settings → Equipment)" : ""}
               </div>
             </div>
           </div>

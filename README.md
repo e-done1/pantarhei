@@ -1,22 +1,42 @@
 # PantaRhei
 
-PantaRhei is a responsive, data-intensive web skin designed for Decaid on Decent Espresso DE1 and Bengle machines. Engineered for baristas, roasters, and profile developers, it combines live extraction physics, 60 FPS real-time telemetry, advanced bean inventory tracking, detailed equipment and puck prep management, intelligent maintenance scheduling, and seamless ecosystem integrations.
+**PantaRhei** (`v1.0.2`) is a high-craft, data-intensive Decaid web UI skin for Decent Espresso **DE1** and **Bengle** machines. Built for home espresso enthusiasts, specialty coffee bars, roasters, and profile developers, it brings together 60 FPS live extraction physics, multi-barista & drinker (customer) profiles with two-way QR & LAN phone companion check-in, AI voice cockpit control with instant rollback, multi-step drink workflows, cold-storage Bean Cellar physics, Light & Dark themes, independent shot-card PNG studio controls, and full ecosystem interoperability.
 
 ---
 
 ## Visual Tour & UI Showcase
 
-| Main Cockpit, Active Doses & Real Step Graph | Live Real-Time Extraction Dashboard |
+| Cockpit Overview: Barista/Drinker Badges & Target Curves | Light Theme Cockpit & Multi-Step Drink Workflow |
 | :---: | :---: |
-| ![PantaRhei Cockpit & Shot Graph](screenshots/01_cockpit_idle_and_graph.png) | ![Live Extraction Dashboard](screenshots/02_live_extraction_telemetry.png) |
+| ![PantaRhei Cockpit & Shot Graph](screenshots/01_cockpit_idle_and_graph.png) | ![Light Theme & Drink Workflow Runner](screenshots/13_light_theme_and_drink_workflow.png) |
 
-| Post-Shot Summary & Instant QR Sharing | Bean Cellar: Weights, Single Doses & SCA Score |
+| Live Real-Time Extraction Dashboard & Step Badges | Post-Shot Summary & Instant QR Sharing |
 | :---: | :---: |
-| ![Post-Shot Sensory Evaluation & QR Card](screenshots/03_post_shot_summary_modal.png) | ![Specialty Bean Inventory & Rest Tracking](screenshots/04_bean_management.png) |
+| ![Live Extraction Dashboard](screenshots/02_live_extraction_telemetry.png) | ![Post-Shot Sensory Evaluation & QR Card](screenshots/03_post_shot_summary_modal.png) |
+
+| Barista Switcher Sheet (Top Frequent Baristas) | Barista Editor: 12 Coffee Dojo Fighters & 2-Way QR |
+| :---: | :---: |
+| ![Barista Switcher Sheet](screenshots/14_barista_switcher_sheet.png) | ![Barista Editor & Coffee Dojo Avatars](screenshots/14b_barista_editor_dojo_avatars.png) |
+
+| Customer (Drinker) Taste Memory, Cadence & QR | Tablet Front-Camera 2-Way QR Scanner |
+| :---: | :---: |
+| ![Customers Drawer & Taste Memory](screenshots/15_customer_drawer_and_qr.png) | ![Tablet 2-Way QR Scanner Modal](screenshots/16_tablet_qr_scanner_modal.png) |
+
+| Mobile Companion (`?view=companion`): AI Voice & Shared ID QR | Mobile Companion: Beans Cellar Camera & AI Label Scan |
+| :---: | :---: |
+| ![Mobile Companion Check-In & AI Voice Tree](screenshots/20_mobile_companion_checkin_voice.png) | ![Mobile Companion Beans & Bag Scanner](screenshots/21_mobile_companion_beans_scanner.png) |
+
+| Settings: AI & Voice Hub, Safe Tool Permissions & APK QR | Settings: Independent Shot Card PNG Studio |
+| :---: | :---: |
+| ![Settings AI & Voice Tab](screenshots/17_settings_ai_and_voice.png) | ![Settings Shot Card PNG Tab](screenshots/18_settings_shot_card_png.png) |
+
+| Settings: Barista Roster & Admin Management | Bean Cellar: Weights, Single Doses & SCA Score |
+| :---: | :---: |
+| ![Settings Baristas Tab](screenshots/19_settings_baristas_management.png) | ![Specialty Bean Inventory & Rest Tracking](screenshots/04_bean_management.png) |
 
 | Recent Profiles (Editable) & A–Z Library | Historical Extraction Archive |
 | :---: | :---: |
-| ![Recent Profiles & A-Z Decaid Library](screenshots/05_profile_library.png) | ![Shot History Archive](screenshots/06_shot_history.png) |
+| ![Recent Profiles & A–Z Decaid Library](screenshots/05_profile_library.png) | ![Shot History Archive](screenshots/06_shot_history.png) |
 
 | Dedicated Shot Curve & Maximized Graph Inspector | Machine Maintenance & Pairing |
 | :---: | :---: |
@@ -26,7 +46,7 @@ PantaRhei is a responsive, data-intensive web skin designed for Decaid on Decent
 | :---: | :---: |
 | ![Equipment Inventory & Puck Prep Routine](screenshots/09_equipment_management.png) | ![DE1 Connection & Setup Wizard](screenshots/10_de1_connection_modal.png) |
 
-| Simplicity Mode & 4 Quick-Shot Presets | Preset Recipe Editor (0.1g Precision) |
+| Simplicity Mode & 4 Quick-Shot Presets | Preset Recipe Editor (0.1g / 1g Toggle) |
 | :---: | :---: |
 | ![Simplicity Mode & 4 Quick-Shot Presets](screenshots/11_simplicity_mode_presets.png) | ![Simplicity Preset Editor](screenshots/12_simplicity_preset_editor.png) |
 
@@ -34,117 +54,95 @@ PantaRhei is a responsive, data-intensive web skin designed for Decaid on Decent
 
 ## Key Features
 
-### 1. Live Extraction & Telemetry Graphs
-- **Real-Time Extraction Physics**: High-frequency 60 FPS telemetry visualizing pressure, water flow, gravimetric flow, temperature, scale weight, and puck resistance ($R = P/F^2$).
-- **Dual Automotive Needle Gauges**: Real-time extraction meters displaying instant head pressure (0–9 bar) and flow rate (0–8 ml/s) needles with dynamic sweep geometry, digital telemetry, and peak hold indicators.
-- **Step Names & Real DE1 Frame Mapping**: Maps live DE1 `profileFrame` indices directly to exact step names from `workflow.profile.steps` (both during extraction and in completed shot curves), automatically trims pre-shot boiler preheat (`preparingForShot`) samples so `0.0s` aligns with pouring start, renders non-overlapping timeline badges cleanly inside the plot bounds, and summarizes executed vs. exit-skipped steps (`Profile Steps (X/Y)`) in the graph footer.
-- **Channeling Detection & dR/dt Derivative Math**: Automatically flags potential channeling using mathematical central difference derivative ($dR/dt$) monitoring puck resistance rate of change, displaying debounced warning badges directly on the graph.
-- **Interactive Data Inspector**: Continuous point-by-point scrubbing window across both live and historical curves with sub-second spline interpolation, exposing exact pressure, flow, temperature, weight, and resistance data at every sub-second point along the timeline.
-- **Cockpit Operation Modes & Safety Interlocks**: 4 dedicated operational tabs for Coffee, Steam, Hot Water, and Maintenance (flush/rinse/descale) with context-aware "Go!" button halos, water tank level protection (<250ml cutoff), heating blocker warnings, and UL safety compliance detection.
+### 1. Barista Accounts, Coffee Dojo Avatars & Per-Barista Workspaces
+- **Bottom-Right Quick Barista Column & Frequent Switcher**: Located above the Exit button on the right rail, tapping the **Barista** circle opens a fast switcher showing your top 5 most frequent baristas first (plus full scrollable roster), a **`+`** button to add a barista, a Tablet **QR Scanner** trigger, and a **Mobile Companion QR** shortcut.
+- **12 Coffee Dojo Fighters & Custom Circular Photo Cropper**: Choose from 12 colorful martial-arts espresso fighters armed with coffee tools (Portafilter, French Press, Moka Pot, V60 Dripper, Coffee Bags, and Milk Jug in male/female variants), or upload any photo and zoom/pan it cleanly inside the badge frame.
+- **Isolated Per-Barista State**: Switching baristas saves and restores each user's preferred **Dark/Light Theme**, **Simplicity / Advanced Mode**, **4 Simplicity Presets**, **Clock Palette**, **Fluid Background**, **Graph Line Visibility**, **Channeling Sensitivity**, **Hidden vs. Visible Profiles**, **Most-Recent Profile Sorting**, and optional **Brewing Defaults on Switch** (default profile, coffee bean, dose, and target yield auto-pushed to DE1).
+- **Administrator & Personal Gear Overrides**: The first registered barista is designated **Admin** (re-assignable in **Settings → Baristas**). Individual baristas can customize their own personal equipment/puck-prep tools recorded in DYE2 shot metadata without mutating the shared bar's global tool inventory; only an Admin removes global tools.
+- **Optional 4-Digit Quick PIN & Offline QR Badges**: Keep switching 1-tap instant or protect specific accounts with an optional 4-digit PIN. Every barista gets a unique QR token (`pr:u:<id>`, or shared `pr:p:<id>`) and a 1-tap **`<barista_name>_id.png`** download button.
+- **Configurable Startup Policy**: In **Settings → Baristas**, choose between restoring the **Last Active Barista** on reload or locking startup to a **Fixed Default Barista**.
 
-### 2. Auto QR & Offline Shot Sharing
-- **Instant Shot Card & QR Sharing**: Automatically generates an offline QR code and downloadable 1200×675 shot summary card for the last shot.
-- **Mobile Camera Scan**: Easily scan the QR code with any phone camera on the local network to download recipe parameters, extraction metrics, equipment setup, and shot curve images without requiring internet access or cloud logins.
-- **Post-Shot Sensory Evaluation**: Interactive post-shot drawer capturing 1–5 star ratings, TDS%, calculated Extraction Yield (EY%), dial-in grind adjustments, and barista notes with instant synchronization to Decaid history and DYE2.
+### 2. Customers (Drinkers), Taste Memory & Unified Shared Identity (`pr:p:<id>`)
+- **Phone & Full-Name Instant Search**: Tap the emerald **Customers (Drinkers)** button above the Barista button to search drinkers instantaneously by phone number (normalized digits) or full name/nickname (diacritic-insensitive NFD matching).
+- **Adaptive Drink Cadence & Taste Memory**: Tracks each drinker's favorite drink style (`Flat White`, `Espresso`, `Americano`, `Cortado`, etc.), milk preference (`Oat`, `Whole`, `Almond`, etc.), notes, recipe overrides (dose/yield), preferred beans & profiles, total drinks served, and automatic cadence calculation (**cups/day**, **cups/week**, or **cups/month** based on history span).
+- **Live Bean Cellar Stock & Terroir Matcher**: When inspecting a customer, PantaRhei checks whether their favorite bean is in stock (`> 0g`); if depleted/archived, it ranks in-stock Bean Cellar bags matching their `preferredTerroirTags` (origin, process, tasting notes).
+- **Two Check-In Modes & Shared Person QR (`pr:p:<id>`)**:
+  - **`Serve & Load Their Usual`**: Sets the active customer banner and immediately loads their favorite coffee, profile/workflow combo, and dose/yield overrides.
+  - **`Serve Only`**: Attributes upcoming pulls to the drinker while keeping the currently loaded recipe intact.
+  - **Shared Barista + Drinker ID**: Because many home espresso baristas are also drinkers, a single **1-tap Link as Barista / Link as Customer** action unifies both records under one **Shared Person QR (`pr:p:<id>`)** so one badge works for both roles.
 
-### 3. Equipment Management & Puck Preparation Routine
-- **Complete Hardware & Cold Storage Catalog**: Dedicated equipment management tracking 9 distinct gear and storage categories:
-  - **Grinders** (flat, conical, hybrid)
-  - **Burr Sets** (geometry, diameter, coatings)
-  - **Precision Baskets** (standard, high-extraction, nano-coated)
-  - **Bluetooth Scales** (Decent, Felicita, Acaia, Bookoo)
-  - **Tampers** (calibrated spring, palm, flat, convex)
-  - **Distributors & Levelers**
-  - **WDT Tools** (planetary, spinning, needle diameter)
-  - **RDT Techniques** (sprays, droplets, mist)
-  - **Cold Storage & Freezers** (Standard Freezer -18°C, Deep Freezer -40°C, and custom freezers with configurable cabin temperatures and aging slowdown physics)
-- **Left Pane Quick Selection**: An interactive "Equipment & Prep" card on the left cockpit pane displays active gear at a glance. Tapping it opens the selection modal to quickly assign or swap tools.
-- **Dynamic Next-Shot Persistence**: Changing equipment or prep techniques in the left pane updates immediately and applies automatically to the upcoming extraction without requiring restarts or menu navigation.
-- **Recorded in Decaid Shot Files**: Every completed shot permanently records the active hardware gear and puck preparation routine into Decaid's system files—written to both Decaid JSON format and legacy TCL `.shot` files in the `history/` directory.
-- **Editable in History View**: Baristas can reopen any past shot in the history drawer and click "Edit Shot" to modify equipment (Grinder, Burrs, Scale, Basket, Grind Size, Water Temp, Tampers, WDT Tools, RDT Prep, and Notes). Saving instantly updates the record, re-writes the Decaid shot file, and re-syncs to DYE2.
+### 3. Two-Way QR Identification & 5-Tab LAN Mobile Companion (`?view=companion`)
+PantaRhei supports **two-way QR workflows** directly over your local Wi-Fi network without internet access or exposing raw LAN IP addresses in phone UI screens:
 
-### 4. Coffee Bean Cellar & Storage Physics
-- **Tagging & Terroir Metadata**: Comprehensive multi-criteria organization supporting custom tags, roaster, origin country, region, farm, varietals, process, roast date, crop year, and sensory tasting notes.
-- **Resting Countdown & Aging Calculator**: Real-time counter showing elapsed calendar days off roast (`X days after roast`) and active resting countdown based on the roaster/barista recommended resting period (e.g. `Day 5/14 — 9d to rest`).
-- **Cold Storage Physics & Multi-Freezer Stasis**: Advanced physics-based aging calculation based on freezer cabin temperature and freezing date:
-  - **Freezer Date Tracking**: Date picker for the date/time placed in freezer (`Date Put in Freezer`) with "Today" shortcut and live counter (`❄️ X days in freezer`).
-  - **Continuous Temperature Slowdown Physics**: -18°C slows aging by a factor of 12 (12 days in freezer = 1 day at room temp); $\le -40^\circ\text{C}$ slows aging by a factor of 50 (50 days in freezer = 1 day at room temp), continuously interpolated for intermediate and ultra-low freezers.
-  - **Physiological "Actual" Aging Calculation**: Computes effective physiological aging ($D_{actual} = D_{room} + D_{frozen} / F$) and surfaces live effective aging tags (`⚡ ~Y.Yd actual`) on active bean cards in the left pane and the cellar drawer.
-  - **Multi-Freezer Lot Assignment**: Supports multiple freezers with distinct cabin temperatures in equipment inventory, allowing each bean lot to be assigned to a specific freezer or ambient room storage.
-- **Fast Inverted Multi-Token Search**: Real-time indexed search matching across origin country, region, farm, varietals, process, roast profile, tasting notes, and roaster, paired with instant in-stock filtering.
-- **SCA Cupping Score Tracking**: Record SCA quality scores (`50–100`) on new beans, edits, and individual bags (`+ Bag`); bi-directionally synchronized with Decaid `BeanBatch.qualityScore`, indexed for instant search, displayed as emerald badges on inventory/left-pane cards, and rendered on shareable shot cards.
-- **Single-Dose Canisters / Tubes Tracking**: Track both remaining bag weight and optional pre-weighed single-dose portions across Add, Clone, Edit, and `+ Bag` flows (synced to `BeanBatch.extras`). Whenever single doses are filled, every pulled shot (and quick `-1 dose` action) automatically decrements `1` dose alongside the declared shot weight, while pre-save validation checks `remainingWeight ÷ singleDoses` against your target dose and warns with **`Change #`** (return to adjust weight or dose count) or **`Ignore`**.
-- **Multi-Bag Inventory, Availability & Consumption Stats**: Supports multiple active bags/roast dates per coffee with automatic batch rollover on brew, header/card **Available Coffee Summary** (`N coffees, Xg` across in-stock lots), and lifetime consumption totals (consumed weight, bags, and shot count).
-- **Clone-via-Form Lot Duplication**: Cloning an existing bean opens the prefilled lot form so you can review roast date, storage method, remaining weight, SCA score, and single-dose tube count before activating the new batch.
+- **Direction A — Scan QR by Tablet (Front Camera):**
+  - Tap **Scan QR** in the Barista Switcher or Customer Drawer to open the tablet front-camera scanner (uses Chromium `BarcodeDetector` with universal `jsQR` fallback plus an interactive **Emulator / Manual QR Simulate** box).
+  - Scanning `pr:u:<id>` switches the active Barista; `pr:c:<id>` loads or assigns the Customer; scanning a Shared Person QR (`pr:p:<id>`) lets you choose **Barista** or **Drinker** in 1 tap.
+- **Direction B — Scan QR by Phone (LAN Mobile Companion & Registration):**
+  - Scan the **Phone Companion Setup QR** from the Barista Editor, Customer Drawer, or Switcher to open `?view=companion` on your smartphone over LAN.
+  - **Register or Check In**: New users enter their name, optional PIN/phone/usual drink, pick a Coffee Dojo avatar or crop a phone photo, and choose **Both (Barista + Drinker)**, **Barista only**, or **Drinker only**—creating the account on the tablet immediately and persisting a device recognition cookie (`pr_companion_id`) plus session nonce so future check-ins are 1-tap.
+- **Full 5-Tab Phone Experience**:
+  1. **`Check-In`**: Displays your personal scannable QR badge (`pr:p:<id>` / `pr:u:<id>` / `pr:c:<id>`) alongside 1-tap wireless **As Barista / As Drinker / Both** check-in and profile registration.
+  2. **`Planner`**: Remote shot planner to stage the next coffee bean, DE1 extraction profile, dose, yield, grind setting, and drink workflow (`PUT /api/v1/workflow` via tablet relay—automatically locked during active shots).
+  3. **`Live`**: Real-time **read-only** shot monitor plotting pressure, flow, weight, temperature, and live mini curves while keeping **Start / Stop strictly on the DE1 and tablet for UL safety**. Transitions seamlessly into **Post-Shot Review** (rating, TDS%, tasting tags, barista notes).
+  4. **`Beans`**: Browse active Bean Cellar bags, add or edit lots, snap cropped **Front Label** bag thumbnails, or attach **Back Label** photos for optional **AI Read Bag** form pre-fill.
+  5. **`Transfer`**: Two-way sharing hub—upload `.json` / `.tcl` profiles straight from your phone into Decaid, search/view/export shot records, share/email JSON data, or inspect incoming tablet backup packages (`?tab=transfer&tx=...`).
 
-### 5. Ecosystem & Plugins Integration
-- **Decaid Plugin Architecture**: Direct bridge with Decaid's native plugin manager to coordinate external tools and services.
-- **Describe Your Espresso (DYE2)**: Bi-directional synchronization with the DYE2 plugin (`dye2.reaplugin`). Synchronizes full extraction curves, TDS, extraction yield (EY%), sensory tasting descriptors, together with the active equipment inventory and puck prep technique for comprehensive sensory analysis.
-- **Visualizer.coffee Integration**: Cloud export bridge with token authentication, automatic upload toggle, privacy visibility controls (public, unlisted, private), and default grinder/burr mappings to upload shot profiles and curves directly to Visualizer.coffee.
+### 4. AI Voice Cockpit Control, Verify / Rollback & Companion Wrapper
+- **Tablet-Only API Key Security**: Paste a Google Gemini API key (`AIza...`)—or configure a **Custom / Local OpenAI-Compatible Endpoint** (e.g., LM Studio on your LAN)—in **Settings → AI & Voice**. Keys are stored strictly on the tablet, sent only via HTTP headers (`x-goog-api-key` or `Authorization: Bearer`), and scrubbed automatically from all JSON backups, Decaid KV relays, and phone companion URLs.
+- **Strict UL Hardware Safety & Tool Permissions**: Exposed AI function calls (`GEMINI_COCKPIT_TOOL_DECLARATIONS`) can switch profiles, select beans, edit dose/yield/grind, switch baristas, serve customers, stage drink workflows, set milk steam presets, adjust hot water settings, and navigate views—but can **never** trigger `startEspresso`, `startSteam`, `startWater`, `startFlush`, or `stop`. Each tool can be toggled individually alongside a **Daily Request Limit**.
+- **Natural Commands + Phone Voice Command Subject Tree**: Say or dictate multi-intent commands in English or Hebrew—such as *"Make a Flat White for Maya"* or *"Change coffee to El Diviso, dose 18.5, yield 38"*. An expandable **Voice Commands Tree** directly below the mic bar shows every enabled capability by subject.
+- **Apply Immediately + 1-Tap Verify / Cancel (Rollback)**: Voice changes apply live to the cockpit and push to DE1 immediately while displaying a **Verify / Cancel (Rollback)** card on your phone with exact before → after diffs (`Dose: 18.0g → 18.5g`, `Customer: Walk-in → Maya Cohen`, etc.). Tapping **Cancel / Rollback** atomically restores both tablet UI state and DE1 hardware workflow; starting an extraction auto-commits the snapshot.
+- **Dual Capture Modes & Native Android Wrapper APK (`companion-android/`)**: Toggle between **Direct Audio → Gemini Multimodal** (great for specialty roaster names & Hebrew/English speech) and **Phone STT → LLM Text**. Because Android Chrome blocks `getUserMedia` mic capture over plain LAN `http://`, **Settings → AI & Voice** provides a scannable **Android Companion APK QR** that installs the tiny Kotlin WebView wrapper (`MainActivity.kt`) bridging native mic recording, hardware speech recognition, full-resolution `FileProvider` camera capture, and TTS feedback over plain Wi-Fi.
+- **iPhone Safari & Apple Shortcuts (`"Hey Siri"`)**: Dedicated card inside **Settings → AI & Voice** generates copyable **Tablet Inbox URL**, **`POST` JSON template**, and **Ack URL** steps so iPhone users can trigger hands-free `"Hey Siri, Panta Rhei"` voice cockpit commands via Apple Shortcuts over plain LAN Wi-Fi.
 
-### 6. Backup & Cross-Skin Interoperability
-- **Complete Backup Envelopes**: Export and restore full configuration archives including master settings, bean inventory, equipment profiles, screensaver preferences, and shot logs.
-- **Smart Deduplication & Diff Preview**: Preview added, updated, and existing records before applying changes during backup restore, preventing duplicate entries across profiles, beans, and historical shots.
-- **Cross-Skin Dual-Persistence**: Automatically dual-persists newly authored and edited profiles to both Decaid `profiles_v2/` and legacy `profiles/` / `profiles2/` folders, and writes shots to standard `history/` paths. This ensures seamless interoperability when switching between PantaRhei, DYE2, other Decaid skins, or the original de1app without losing data.
-- **Onboarding Folder Sync & Migration**: Automatically scans, deduplicates, and migrates existing shot history and profile libraries on first launch, ensuring historical records and profiles from previous skins are immediately available.
+### 5. Multi-Step Drink Workflows, Milk Pitcher Steam Timers & Combos
+- **Compact `Manual | Drink` Left-Pane Switcher**: Flip between **Manual** cockpit tabs (`Coffee`, `Steam`, `Water`, `Clean`) and **Drink** workflows right at the top of the left pane.
+- **1-Tap Next Step Runner**: Built-in and custom multi-step workflows (e.g., *Flat White: Pull Espresso → Steam 200mL Milk*, *Americano: Pull Espresso → Dispense Hot Water*, *Cortado + Rinse*) walk baristas step-by-step—auto-staging each stage's profile, target yield, steam temperature/duration/stop-at-temp, or hot water volume before each step, then tracking DE1 completion cleanly (`Start Step 1` → `Stage Running · Advance` → `Next Step` → `Dismiss`).
+- **Milk Pitcher Timers & Stop-at-Temp**: Quick pitcher timer chips (`200mL Flat White`, `120mL Cortado`, etc.) in the **Steam** tab configure steam flow, duration, heater preheat, and `stopAtTemperature`, alongside recent steam logs synced from `/api/v1/steams`.
+- **Simplicity Preset Linkage**: Any Simplicity Mode quick-shot slot can optionally launch a linked multi-step drink workflow.
 
-### 7. Firmware & Software Update Management
-- **System Version Monitoring**: Live detection and reporting of Decaid tablet software and DE1 machine firmware versions.
-- **Daily Automated Checks**: Automatic daily verification for available software and firmware updates.
-- **Smart Update Controls**: Dedicated update triggers in the Pairing tab (DE1 section) that remain gracefully disabled until an actual update is available.
-- **Header Notification Badge**: When an update is detected, an "Update Available" notification indicator appears on the right pane below the clock, enabling one-click navigation directly to the Pairing settings to execute the update.
-- **Release Channel Selection**: Configurable release stream support (Stable, Beta, and Nightly) to choose between proven stability and bleeding-edge experimental capabilities.
+### 6. Light & Dark Themes, Decaid KV Sync & Shot Card PNG Studio
+- **Header Switch-Clock & Theme Toggles**: The top-left cockpit stripe now pairs one compact clock switcher (`Simple` / `Advanced View`) directly beside a **Light Theme / Dark Theme** sun/moon button—propagating tokenized palettes seamlessly across React UI, SVG gauges, live charts, shot history graphs, and exported PNGs.
+- **Cross-Device Decaid KV Store Persistence (`decaidStore`)**: Preferences, baristas, customers, PNG config, workflows, presets, AI non-secret preferences, and Smart Grind Memory persist through Decaid's `/api/v1/store/pantarhei/*` REST endpoints with synchronous `localStorage` fallback.
+- **Independent Shot Card PNG Studio (`Settings → Shot Card PNG`)**:
+  - Set the PNG export theme (**Dark PNG** or **Light PNG**) independently from your live cockpit theme.
+  - Choose graphic overlays (**Minimal**, **Coffee Emblem**, **Telemetry Grid**, **Cafe Banner**), customize top banner text, toggle the *"PantaRhei"* wordmark, upload a **Bottom-Right Logo Watermark** (resized cleanly below plot lines with adjustable opacity), toggle **Barista Name/Avatar** and **Customer Name** pills (`For: <First/Full Name>`—phone numbers never exported), choose which curve series and channeling sensitivity render in PNG/QR shares, and inspect a live 1200×675 preview.
 
-### 8. Machine Maintenance Assistant
-- **Routine Maintenance Automation**: Assists baristas with essential machine hygiene and preventative care, tracking both daily cleaning cycles and long-term descaling schedules.
-- **Group Head Cleaning Reminders**: Configurable reminder trigger (default: every 2 days, configurable from 1 to 30 days) to run a forward flush cleaning routine with a blind basket and cleaning detergent. Accurately tracks the timestamp of the last completed cleaning.
-- **Machine Descaling Triggers**: Configurable monthly intervals (default: 2 months, configurable up to 12 months) tracking boiler and hydraulic circuit descaling.
-- **Direct Easy Access & One-Click Context Switch**: When a cleaning or descale operation is due, a prominent notification button appears on the right pane directly below the "Update Available" badge. Clicking it immediately transitions the skin into the relevant cleaning context, pre-selecting the cleaning profile (`Cleaning/Thorough Forward Flush`) or descaling workflow.
-- **Pairing Tab Integration**: Located cleanly between the Decent DE1 Connection card and the Bluetooth Scale Pairing card in Settings, providing interval sliders, elapsed time readouts, and one-tap "Mark Cleaned Today" / "Mark Descaled Today" actions.
+### 7. Live Extraction Telemetry, Water Tank Stabilization & Hardware Bridge
+- **Expected Target Pressure & Flow Curve Overlay**: Plots a subtle dotted reference curve directly from the active DE1 profile steps (`steps` pressure/flow, smooth vs. fast transitions, limiters, and exit triggers—even anchored mid-shot on live steps).
+- **Real-Time Profile Step Markers & Height-Aware Badges**: Maps live DE1 `profileFrame` indices to step names, trims pre-shot boiler warmup (`preparingForShot`) so `0.0s` starts on pouring, renders non-overlapping step lines/badges, and logs executed vs. exit-skipped steps (`Profile Steps (X/Y)`).
+- **Channeling Detection (`dR/dt`)**: Monitors puck resistance ($R = P/F^2$) derivative using true inter-frame deltas across Configurable Sensitivity (`High`, `Med`, `Low`) to flag suspected channeling events cleanly.
+- **Stabilized Water Level Monitor & Unit Cycle (`mm` / `%` / `ml`)**: Averages 5 capacitive sensor frames over a 2–5 s outlier-trimmed window (dropping min/max to ignore pump slosh while locking quickly onto genuine refills). Click the top-right water badge anytime to cycle between **mm**, **%**, and **ml**.
+- **`±0.1` / `±1.0` Dose & Yield Step Toggle**: Toggle step granularity directly on Dose and Desired Yield controls (plus preset editors) for fast jumps between 15g/18g/20g doses or 0.1g micro-dialing.
+- **Primary Scale Protection & Version-Gated BLE Recovery**: Filters non-primary BLE scales, guards against `52x`/host conflicts, warns when pulling shot without a connected scale (if profile expects Stop-at-Weight), and enables Decaid's `connectPreferredScaleEarly` scan recovery cleanly based on gateway version.
+- **Native Decaid Grinders & Smart Grind Memory**: Syncs managed grinders from `/api/v1/grinders` alongside automatic recall of your last dialed grind setting keyed by `(bean/batch, profileTitle, grinder)`.
+- **Automatic Bundled Profile Seeding**: On connecting to a fresh Decaid instance, automatically seeds all 47 curated profiles (`SEY`, `Peony`, `Push`, `Tanat`, `Niche`, `Filter 3`, etc.) as top-level originals (`parentId: null`) to `/api/v1/profiles` while respecting profiles explicitly deleted in Decaid (`?visibility=deleted`).
+- **Tablet-Friendly Search & Expandable Notes**: Profile and Bean drawers automatically compact headers while the soft touch keyboard is open so A–Z jump rails and search results stay visible, and long profile descriptions expand cleanly inline.
 
-### 9. Profile Suite & Editor
-- **Decaid v2 Profile Builder & Editor**: Visual designer for building and fine-tuning multi-step profiles, configuring step names, pump modes (Flow Control vs. Pressure Control), target pressure/flow values, step duration timers, target temperature, target dose, and target yield.
-- **Real Recent Profiles (Editable Cards) & A–Z Library**: Surfaces up to **6 genuinely most-recently-used profiles** (from actual Decaid shot history, selections, clones, and presets—never dummy placeholders) as full cards with direct **Edit**, **Clone**, **Download**, and **Hide/Show** actions, followed by a deduplicated library sorted naturally A–Z (`sensitivity: "base"`, numeric-aware).
-- **47 Included Release Profiles & Decaid Sync**: Combines Decaid `/api/v1/profiles` with curated profiles authored by Idan Gafni covering modern specialty styles (SEY Coffee flat and constant flow, Push MaX-Traction, Peony lever and multi-stage, Filter 3 brews, Tanat Witch HUnt, and Niche Turbo Bloom).
-- **Profile Visibility & Organization**: Hide or unhide profiles with one-tap eye icons, assign custom category tags, and search with relevance-ranked instant matching.
+### 8. Equipment, Coffee Bean Cellar, Backups & Maintenance
+- **Equipment & Cold Storage Catalog**: Track Grinders, Burrs, Baskets, Scales, Tampers, Distributors, WDT, RDT, and Freezers (including `-18°C` 12× and `-40°C` 50× physiological rest-aging physics), written to every shot and synced with **DYE2** (`dye2.reaplugin`) and **Visualizer.coffee**.
+- **Coffee Bean Cellar**: Multi-bag lot tracking with FIFO/batch rollover, Single-Dose canister count tracking & consistency warnings, SCA score badges (`50–100`), cloned-lot workflow, and bag photo thumbnails.
+- **Maintenance & Firmware Monitoring**: Group-head clean & descale intervals with 1-click context jump, plus live Decaid software & DE1 firmware version checks across `Stable`, `Beta`, and `Nightly` channels.
+- **Safe Deduplicated Backups & Cross-Device Push**: Settings-only or Full JSON export (with rolling auto-backups, optional customer phone anonymization, strict secret/key scrubbing, barista PIN/drink-count safe merge, direct LAN push, and phone QR backup transfer).
 
-### 10. Customizable Ambient Screensaver & Floating Clock
-- **Idle Activation Delay**: Configurable inactivity timer (1, 2, 5, 10, 15, or 30 minutes) before the screensaver engages.
-- **Default Monochromatic Collection (Special Thanks)**: Includes 16 bundled monochromatic specialty coffee and Decent espresso wallpapers formatted for tablet displays. *Special thanks to **Jeremy Clark** for generously contributing these default screensaver images.*
-- **Local Image Folder Selection**: Dedicated folder picker allowing baristas to choose any local folder containing images (e.g. tablet photo gallery, custom roast and cafe photography). Automatically scans, previews, and caches the image pool in IndexedDB for persistent slideshow playback.
-- **Dimming & Visual Presentation**: Adjustable screen dimming (10% to 100%) and image fit styling (`contain_blur` with ambient backdrop glow, or full `cover`).
-- **Anti-Burn-In Protection**: Dynamic clock drifting across display quadrants with adjustable drift speeds (slow, medium, dynamic) to protect tablet and OLED panels from static image burn-in.
-- **Multi-Zone Clock Color Customization**: Complete color personalization with dedicated hex color pickers for every section of the floating clock:
-  - Date
-  - Hours
-  - Minutes
-  - Seconds
-  - Separators / Colons
-- **Typography Selection**: Choose between monospaced, modern sans-serif, or classic terminal font styles.
-- **Responsive Wakeup**: Instant wakeup on touchscreen tap, pointer movement, or automated machine events (such as boiler pre-heating or extraction initiation).
+---
 
-### 11. Home Cafe Header & Space Protection
-- **Customizable Cafe Identity**: Personalize your coffee bar with custom cafe title and subtitle directly from Settings Appearance.
-- **Strict 68px Vertical Height Clamping**: Guaranteed space protection ensuring the header stripe never exceeds 68px, preventing vertical scrollbars on standard 1340×800 DE1 landscape tablet screens.
-- **Intelligent Auto-Downscaling**: Automatically recalculates and scales typography (from 72px down to safe bounds) when lengthy names or subtitles are entered, alerting the barista with real-time fit status.
+## Complete 10-Tab Settings Reference
 
-### 12. Hardware Connection Architecture & 3-Step Setup Wizard
-- **Native Decaid BLE Ownership**: Android grants exclusive Bluetooth Low Energy (BLE) peripheral access to Decaid (`net.tadel.reaprime`). Pairing the Decent DE1 machine and Bluetooth scale is handled exclusively within Decaid's native device manager (`Decaid Settings → Devices`).
-- **High-Performance Gateway Client**: Panta Rhei operates as a web UI client connecting directly to Decaid's local Gateway service over HTTP (`http://127.0.0.1:8080/api/v1/`) and WebSocket (`ws://127.0.0.1:8080/ws/v1/`). There is zero BLE collision or "double connection" risk because the skin communicates through Decaid rather than opening raw GATT sockets.
-- **Dynamic Connection Detection & Auto-Reconnect**: Panta Rhei continuously monitors Decaid's machine state and scale stream. If Decaid reconnects to the DE1 or scale, the skin automatically detects the link and updates the cockpit status badge (`[● DE1 Connected]`) without requiring page refreshes.
-- **Target Yield Stop-at-Weight Sync**: Adjusting target yield or selecting a recipe in Panta Rhei immediately synchronizes `context.targetYield` via `PUT /api/v1/workflow` in Decaid, establishing a single source of truth for automated gravimetric cutoffs during extraction.
-- **3-Step Welcome & Setup Wizard**:
-  - **Step 1: DE1 Machine & Gateway**: Validates local gateway reachability (`127.0.0.1:8080`), reports real live machine metadata (model, serial, firmware version, and heating/ready state), and provides clear guidance if Decaid is not yet paired.
-  - **Step 2: Bluetooth Scale Status**: Live gravimetric weight feed, battery percentage, and one-tap tare (`0.0g`) for supported scales (Decent Scale, Acaia Lunar, Felicita Arc, Bookoo Themis, Skale II, DiFluid Microbalance, Hiroia Jimmy), with an easy "Skip (No Scale)" bypass for non-gravimetric setups.
-  - **Step 3: One-Tap Decaid Data Sync**: Single-action importer pulling your complete profile library (`/api/v1/profiles`), past extraction history (`/api/v1/shots`), coffee beans (`/api/v1/beans`), and equipment inventory (`/api/v1/grinders`, etc.) from Decaid into Panta Rhei.
+Settings uses a 2-row, 10-tab navigation bar organized into:
 
-### 13. Built-in Decaid Simulator Fallback
-- **Built-in Decaid Simulator Fallback**: Full offline simulation engine producing realistic DE1 pressure, flow, gravimetric scale weight, resistance, and channeling telemetry, enabling skin evaluation, feature development, and demonstration without physical machine connection.
-
-### 14. Simplicity Mode (Saab Night-Panel View) & Pane Maximize
-- **Header Clock Toggle (`Simple` / `Advanced View`)**: Click the grayed-out analog clock labeled `Simple` beside the main digital clock to enter **Simplicity Mode**—highlighting the analog clock while minimizing and dimming the digital clock to `Advanced View` for a calm, distraction-free Night-Panel layout (click again anytime to return).
-- **4 Customizable Quick-Shot Presets**: Simplicity Mode replaces the telemetry graph with a scannable QR code and 4 large recipe cards—each storing a custom button title above the card, **Coffee**, **Profile**, **Dose**, and **Output** (`0.1g` precision), plus a dedicated **Edit Preset** button below. Tapping any configured preset loads the entire recipe and prepares the DE1 immediately.
-- **Full-Width Graph Maximize Toggle**: A centered `<` / `>` handle on the divider between the left pane and the main pane collapses or restores the left panel so you can inspect telemetry curves across the full tablet display.
+| Row | Tab | What You Configure |
+| :---: | :--- | :--- |
+| **Row 1** | **Appearance** | Cockpit Light/Dark theme default, Home Cafe Banner title/subtitle/alignment/typography (with 68px height-fit monitor), clock color palettes, and fluid ambient shader toggle. |
+| **Row 1** | **Shot Card PNG** | Independent Dark/Light PNG export theme, graphic overlay style, custom banner text, `"PantaRhei"` branding toggle, bottom-right logo watermark + opacity, Barista/Customer attribution toggles, graph lines/sensitivity, and live 1200×675 preview. |
+| **Row 1** | **Baristas** | Full barista roster management (`Add`, `Edit`, `Switch`, `Delete`, `Make Admin`), Coffee Dojo avatar & cropper, 4-digit PIN setup, startup policy (`Remember Last` vs `Fixed Default`), and QR badges. |
+| **Row 1** | **Customers** | Customer (drinker) quick management, phone/name search, anonymization option for backups, drink counts, and Companion/ID QR generation. |
+| **Row 1** | **Screensaver** | Inactivity timeout, bundled monochromatic wallpaper collection (*thanks to **Jeremy Clark***), local custom image folder picker (IndexedDB cached), brightness dimming, image fit mode, and anti-burn-in drifting clock zones. |
+| **Row 2** | **Equipment** | Global hardware catalog across 9 gear & freezer categories (with per-barista personal overrides vs. Admin global mutations and `/api/v1/grinders` sync). |
+| **Row 2** | **Pairing** | Decaid Gateway host/port connection, DE1 hardware status, Firmware & Software release channel (`Stable`/`Beta`/`Nightly`) & updates, Maintenance clean/descale intervals, and Bluetooth Scale scan/pair/power mode. |
+| **Row 2** | **Plugins** | Decaid native plugin toggles, **Describe Your Espresso (DYE2)** dashboard sync, and **Visualizer.coffee** upload settings & token configuration. |
+| **Row 2** | **AI & Voice** | Tablet-only Gemini API key or Custom OpenAI-compatible URL/model, Voice/Vision models, Capture mode (Direct Audio vs STT), safe cockpit tool permissions & daily request quota, Android Wrapper APK download QR, and iPhone Siri Shortcut LAN setup guide. |
+| **Row 2** | **Backup & Sync** | Export Full/Settings JSON, Import with diff preview (`Merge Deduplicate` vs `Replace All`), LAN peer-to-peer push, Send Full Backup to Phone QR, 1-click Decaid Gateway library sync, manual bundled profile seed, and rolling auto-backup restore. |
 
 ---
 
@@ -153,6 +151,7 @@ PantaRhei is a responsive, data-intensive web skin designed for Decaid on Decent
 PantaRhei is optimized for the standard Decent DE1 landscape tablet resolution:
 - **Target Resolution**: `1340 × 800`
 - **Minimum Responsive Resolution**: `1005 × 552`
+- **Mobile Companion (`?view=companion`)**: Responsive portrait layout (`360px+` mobile phones)
 
 ---
 
@@ -163,11 +162,11 @@ Decaid supports installing skins directly from GitHub Release assets:
 1. On your Decent tablet, open **Decaid Settings** $\rightarrow$ **WebUI / Skins**.
 2. Select **Install from GitHub Release** and enter:
    - **Repository**: `e-done1/pantarhei`
-   - **Tag**: Select latest release (e.g. `v1.0.1`)
+   - **Tag**: Select latest release (e.g. `v1.0.2`)
 3. Decaid will automatically download, unpack `pantarhei.zip`, and activate the skin.
 
 ### Option B: Manual ZIP Installation
-Every release and push automatically produces a validated `pantarhei.zip` via GitHub Actions:
+Every release and push automatically produces a validated `pantarhei.zip` via GitHub Actions (along with the optional `pantarhei-companion.apk` release artifact):
 1. Download `pantarhei.zip` from [Releases](https://github.com/e-done1/pantarhei/releases).
 2. In Decaid Settings, choose **Upload Skin ZIP** or extract the zip directly so `index.html` sits at:
    ```bash
@@ -181,27 +180,29 @@ If building locally on your workstation:
 git clone https://github.com/e-done1/pantarhei.git
 cd pantarhei
 npm install
+npm run check:api
+npm run typecheck
 npm test
 npm run build
 ```
-Package the built assets (`index.html` must sit directly at the root of the archive):
-```bash
-cd dist
-zip -r ../pantarhei.zip .
-cd ..
+To build the Android Companion Wrapper APK locally (`companion-android/`):
+```powershell
+.\scripts\build-companion-apk.ps1
 ```
-Deploy `pantarhei.zip` to your Decaid tablet.
+Package the built assets (`index.html` must sit directly at the root of `pantarhei.zip`) and deploy to your Decaid tablet.
 
 ---
 
 ## Development
 
-- **Prerequisites**: Node.js 20+ and npm
+- **Prerequisites**: Node.js 20+ and npm (Android Studio / JDK 17 optional for rebuilding `companion-android/` locally)
 - **Install dependencies**: `npm install`
-- **Run test suite**: `npm test`
+- **Decaid OpenAPI / AsyncAPI check**: `npm run check:api`
+- **TypeScript typecheck**: `npm run typecheck`
+- **Run full test suite (28 suites)**: `npm test`
 - **Production build**: `npm run build`
 - **Connect to Live Decaid Tablet during Development**:
   ```bash
   GATEWAY_HOST=192.168.1.120:8080 npm run dev
   ```
-  Vite will proxy `/api` and `/ws` directly to your Decent tablet or local Decaid simulator (`flutter run --dart-define=simulate=machine,scale`).
+  Vite proxies `/api` and `/ws` directly to your Decent tablet or local Decaid simulator (`flutter run --dart-define=simulate=machine,scale`).

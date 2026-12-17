@@ -13,7 +13,9 @@ import type { MachineSnapshot } from "../services/telemetrySimulator.ts";
 import { decaid } from "../services/decaidConnection.ts";
 import { buildShotCardShareUrl } from "../services/shotCardShare.ts";
 import { loadChannelSensitivity, loadGraphVisibility } from "../utils/graphAnalytics.ts";
+import type { AppTheme } from "../utils/themePalette.ts";
 import type { PantaBean } from "../types/bean.ts";
+import type { PngCardConfig } from "../types/pngCardConfig.ts";
 import {
   formatPresetRatio,
   type PresetSlotIndex,
@@ -44,6 +46,10 @@ export interface SimplicityMainPaneProps {
   activeProfileTitle?: string;
   activeDose?: number;
   activeTargetYield?: number;
+  theme?: AppTheme;
+  pngConfig?: PngCardConfig;
+  baristaName?: string | null;
+  customerName?: string | null;
 }
 
 export const SimplicityMainPane: React.FC<SimplicityMainPaneProps> = ({
@@ -61,6 +67,10 @@ export const SimplicityMainPane: React.FC<SimplicityMainPaneProps> = ({
   activeProfileTitle,
   activeDose,
   activeTargetYield,
+  theme = "dark",
+  pngConfig,
+  baristaName,
+  customerName,
 }) => {
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [gatewayLocalIp, setGatewayLocalIp] = useState<string>(() => decaid.getGatewayLocalIp());
@@ -86,6 +96,10 @@ export const SimplicityMainPane: React.FC<SimplicityMainPaneProps> = ({
           shotId: lastShotSummary?.id || decaid.getLatestShotId(),
           visibility: loadGraphVisibility(),
           channelSensitivity: loadChannelSensitivity(),
+          theme,
+          pngConfig,
+          baristaName: baristaName || undefined,
+          customerName: customerName || undefined,
         });
         const url = await QRCode.toDataURL(qrData, {
           margin: 1,
@@ -104,7 +118,7 @@ export const SimplicityMainPane: React.FC<SimplicityMainPaneProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [lastShotSummary?.extractionTime, lastShotSummary?.yieldGrams, gatewayLocalIp]);
+  }, [lastShotSummary?.extractionTime, lastShotSummary?.yieldGrams, lastShotSummary?.id, gatewayLocalIp, theme]);
 
   const isTempReady =
     !isWarmingUp &&

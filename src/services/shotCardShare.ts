@@ -10,6 +10,12 @@ import {
   type ChannelSensitivity,
   type GraphSeriesVisibility,
 } from "../utils/graphAnalytics.ts";
+import { normalizeAppTheme, type AppTheme } from "../utils/themePalette.ts";
+import {
+  encodePngConfigParam,
+  parsePngConfigParam,
+  type PngCardConfig,
+} from "../types/pngCardConfig.ts";
 
 export interface BuildShotCardShareUrlParams {
   hostIp?: string | null;
@@ -20,6 +26,10 @@ export interface BuildShotCardShareUrlParams {
   fallbackHostname?: string | null;
   visibility?: GraphSeriesVisibility;
   channelSensitivity?: ChannelSensitivity;
+  theme?: AppTheme;
+  pngConfig?: PngCardConfig;
+  baristaName?: string | null;
+  customerName?: string | null;
 }
 
 export interface MobileShotCardPayload extends ShotCardOptions {
@@ -27,6 +37,8 @@ export interface MobileShotCardPayload extends ShotCardOptions {
   parsedShot: ShotRecord;
   fileName: string;
   profileSteps?: Array<{ name?: string }>;
+  baristaName?: string;
+  customerName?: string;
 }
 
 export interface CoffeeDetailsSnapshot {
@@ -41,7 +53,7 @@ export interface CoffeeDetailsSnapshot {
   tastingNotes?: string[];
 }
 
-function isLoopbackHost(host?: string | null): boolean {
+export function isLoopbackHost(host?: string | null): boolean {
   if (!host) return true;
   const normalized = host.trim().toLowerCase();
   return (
@@ -269,17 +281,82 @@ export function buildShotCardShareUrl(params: BuildShotCardShareUrlParams): stri
     url.searchParams.set("sens", params.channelSensitivity);
   }
 
+  const effectiveTheme: AppTheme = params.pngConfig
+    ? params.pngConfig.themeMode === "light"
+      ? "light"
+      : "dark"
+    : params.theme === "light"
+    ? "light"
+    : "dark";
+
+  if (effectiveTheme === "light") {
+    url.searchParams.set("theme", "light");
+  }
+
+  if (params.pngConfig) {
+    url.searchParams.set("png", encodePngConfigParam(params.pngConfig));
+    if (params.pngConfig.customHeaderTitle?.trim()) {
+      url.searchParams.set("ht", params.pngConfig.customHeaderTitle.trim().slice(0, 42));
+    }
+    if (params.pngConfig.customFooterTag?.trim()) {
+      url.searchParams.set("ft", params.pngConfig.customFooterTag.trim().slice(0, 48));
+    }
+    if (params.pngConfig.showBaristaName && params.baristaName?.trim()) {
+      url.searchParams.set("bn", params.baristaName.trim().slice(0, 28));
+    }
+    if (params.pngConfig.showCustomerName && params.customerName?.trim()) {
+      url.searchParams.set("cn", params.customerName.trim().slice(0, 28));
+    }
+  } else {
+    if (params.baristaName?.trim()) {
+      url.searchParams.set("bn", params.baristaName.trim().slice(0, 28));
+    }
+    if (params.customerName?.trim()) {
+      url.searchParams.set("cn", params.customerName.trim().slice(0, 28));
+    }
+  }
+
   return url.toString();
+}
+
+export function parseShotCardThemeFromSearch(search: string): AppTheme {
+  const params = new URLSearchParams(search || "");
+  return normalizeAppTheme(params.get("theme"));
 }
 
 export function parseShotCardGraphPrefsFromSearch(search: string): {
   visibility: GraphSeriesVisibility;
   channelSensitivity: ChannelSensitivity;
+  theme: AppTheme;
+  pngConfig?: PngCardConfig;
+  baristaName?: string;
+  customerName?: string;
 } {
   const params = new URLSearchParams(search || "");
+  const visibility = parseGraphVisibilityParam(params.get("lines"));
+  const channelSensitivity = parseChannelSensitivityParam(params.get("sens"));
+  const theme = normalizeAppTheme(params.get("theme"));
+  const rawPng = params.get("png");
+  const headerTitleParam = params.get("ht")?.trim() || undefined;
+  const footerTagParam = params.get("ft")?.trim() || undefined;
+  const pngConfig = rawPng
+    ? parsePngConfigParam(rawPng, {
+        visibility,
+        channelSensitivity,
+        themeMode: theme,
+        ...(headerTitleParam ? { customHeaderTitle: headerTitleParam } : {}),
+        ...(footerTagParam ? { customFooterTag: footerTagParam } : {}),
+      })
+    : undefined;
+  const baristaName = params.get("bn")?.trim() || undefined;
+  const customerName = params.get("cn")?.trim() || undefined;
   return {
-    visibility: parseGraphVisibilityParam(params.get("lines")),
-    channelSensitivity: parseChannelSensitivityParam(params.get("sens")),
+    visibility: pngConfig?.visibility || visibility,
+    channelSensitivity,
+    theme,
+    ...(pngConfig ? { pngConfig } : {}),
+    ...(baristaName ? { baristaName } : {}),
+    ...(customerName ? { customerName } : {}),
   };
 }
 
@@ -449,6 +526,16 @@ export async function fetchDecaidShotForCard(
     parsed.grindSetting ? `@ ${parsed.grindSetting}` : "",
   ].filter(Boolean);
 
+  const extrasObj = rawShot?.workflow?.context?.extras;
+  const baristaName =
+    typeof extrasObj?.baristaName === "string" && extrasObj.baristaName.trim()
+      ? extrasObj.baristaName.trim()
+      : undefined;
+  const customerName =
+    typeof extrasObj?.customerName === "string" && extrasObj.customerName.trim()
+      ? extrasObj.customerName.trim()
+      : undefined;
+
   return {
     shotId: String(rawShot?.id || parsed.id),
     parsedShot: {
@@ -483,5 +570,7 @@ export async function fetchDecaidShotForCard(
     shotTimestamp: parsed.timestamp,
     grinderSummary: grinderParts.join(" · ") || undefined,
     fileName: buildShotCardFilename(bean.name, parsed.timestamp),
+    ...(baristaName ? { baristaName } : {}),
+    ...(customerName ? { customerName } : {}),
   };
 }

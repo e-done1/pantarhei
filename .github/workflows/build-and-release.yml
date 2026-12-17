@@ -33,11 +33,34 @@ jobs:
       - name: Check Decaid API Contract
         run: npm run check:api
 
+      - name: Type Check (TypeScript)
+        run: npm run typecheck
+
       - name: Run Test Suite
         run: npm test
 
       - name: Sync Skin Manifest Version
         run: node scripts/sync-version.mjs
+
+      - name: Setup Java 17 & Gradle for Android Companion APK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Build Android Companion Wrapper APK
+        working-directory: companion-android
+        run: gradle assembleDebug
+
+      - name: Stage Companion APK into Public Downloads
+        run: |
+          mkdir -p public/downloads
+          cp companion-android/app/build/outputs/apk/debug/app-debug.apk public/downloads/pantarhei-companion.apk
 
       - name: Build Skin (Production Vite)
         run: npm run build
@@ -64,6 +87,8 @@ jobs:
           body_path: .github/RELEASE_NOTES.md
           generate_release_notes: true
           make_latest: true
-          files: pantarhei.zip
+          files: |
+            pantarhei.zip
+            public/downloads/pantarhei-companion.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

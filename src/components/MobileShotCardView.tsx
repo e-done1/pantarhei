@@ -1,12 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Download, Share2, RefreshCw, AlertTriangle, ExternalLink, CheckCircle2 } from "lucide-react";
+import { Download, Share2, RefreshCw, AlertTriangle, ExternalLink, CheckCircle2, Sun, Moon } from "lucide-react";
 import { generateShotCardBlob } from "../services/shotCardGenerator.ts";
 import {
   fetchDecaidShotForCard,
   parseShotCardGraphPrefsFromSearch,
+  parseShotCardThemeFromSearch,
   resolveShotCardGatewayBaseUrl,
   type MobileShotCardPayload,
 } from "../services/shotCardShare.ts";
+import { applyThemeToDocument, type AppTheme } from "../utils/themePalette.ts";
+import { createClientForOrigin } from "../services/companionBridge.ts";
+import {
+  PNG_CARD_CONFIG_STORE_KEY,
+  normalizePngCardConfig,
+  type PngCardConfig,
+} from "../types/pngCardConfig.ts";
 
 interface RenderedShotCard {
   payload: MobileShotCardPayload;
@@ -17,12 +25,27 @@ interface RenderedShotCard {
 
 export const MobileShotCardView: React.FC = () => {
   const [rendered, setRendered] = useState<RenderedShotCard | null>(null);
+  const [cardTheme, setCardTheme] = useState<AppTheme>(() => {
+    if (typeof window === "undefined") return "dark";
+    const prefs = parseShotCardGraphPrefsFromSearch(window.location.search);
+    if (prefs.pngConfig?.themeMode === "light" || prefs.pngConfig?.themeMode === "dark") {
+      return prefs.pngConfig.themeMode;
+    }
+    return parseShotCardThemeFromSearch(window.location.search);
+  });
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [autoDownloaded, setAutoDownloaded] = useState(false);
   const [canShareFile, setCanShareFile] = useState(false);
   const objectUrlRef = useRef<string | null>(null);
   const didAutoDownloadRef = useRef(false);
+  const cardThemeRef = useRef<AppTheme>(cardTheme);
+  const remotePngConfigRef = useRef<PngCardConfig | null>(null);
+  cardThemeRef.current = cardTheme;
+
+  useEffect(() => {
+    applyThemeToDocument(cardTheme);
+  }, [cardTheme]);
 
   const triggerDownload = useCallback((url: string, fileName: string) => {
     const link = document.createElement("a");
@@ -33,22 +56,32 @@ export const MobileShotCardView: React.FC = () => {
     document.body.removeChild(link);
   }, []);
 
-  const loadShotCard = useCallback(async (forceAutoDownload = false) => {
-    setIsLoading(true);
-    setError(null);
-
-    try {
+  const renderPayloadCard = useCallback(
+    async (
+      payload: MobileShotCardPayload,
+      themeToRender: AppTheme,
+      shouldAutoDownload: boolean
+    ) => {
       const search = window.location.search;
-      const params = new URLSearchParams(search);
-      const requestedShotId = params.get("shotId");
-      const gatewayBaseUrl = resolveShotCardGatewayBaseUrl(search, window.location.hostname);
-
-      const payload = await fetchDecaidShotForCard(gatewayBaseUrl, requestedShotId);
-      const { visibility, channelSensitivity } = parseShotCardGraphPrefsFromSearch(search);
+      const { visibility, channelSensitivity, pngConfig, baristaName, customerName } =
+        parseShotCardGraphPrefsFromSearch(search);
+      const remoteCfg = remotePngConfigRef.current;
+      const effectivePngConfig =
+        pngConfig || remoteCfg
+          ? normalizePngCardConfig({
+              ...(remoteCfg || {}),
+              ...(pngConfig || {}),
+              themeMode: themeToRender,
+            })
+          : undefined;
       const { dataUrl, blob } = await generateShotCardBlob({
         ...payload,
         visibility,
         channelSensitivity,
+        theme: themeToRender,
+        pngConfig: effectivePngConfig,
+        baristaName: baristaName || payload.baristaName,
+        customerName: customerName || payload.customerName,
       });
 
       if (objectUrlRef.current) {
@@ -67,11 +100,9 @@ export const MobileShotCardView: React.FC = () => {
         shareSupported = false;
       }
       setCanShareFile(shareSupported);
-
       setRendered({ payload, dataUrl, objectUrl, blob });
 
-      if (!didAutoDownloadRef.current || forceAutoDownload) {
-        didAutoDownloadRef.current = true;
+      if (shouldAutoDownload) {
         try {
           triggerDownload(objectUrl, payload.fileName);
           setAutoDownloaded(true);
@@ -79,6 +110,32 @@ export const MobileShotCardView: React.FC = () => {
           setAutoDownloaded(false);
         }
       }
+    },
+    [triggerDownload]
+  );
+
+  const loadShotCard = useCallback(async (forceAutoDownload = false) => {
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      const search = window.location.search;
+      const params = new URLSearchParams(search);
+      const requestedShotId = params.get("shotId");
+      const gatewayBaseUrl = resolveShotCardGatewayBaseUrl(search, window.location.hostname);
+
+      const [payload, remotePngCfg] = await Promise.all([
+        fetchDecaidShotForCard(gatewayBaseUrl, requestedShotId),
+        createClientForOrigin(gatewayBaseUrl)
+          .get<PngCardConfig>(PNG_CARD_CONFIG_STORE_KEY)
+          .catch(() => null),
+      ]);
+      if (remotePngCfg) {
+        remotePngConfigRef.current = normalizePngCardConfig(remotePngCfg);
+      }
+      const shouldDownload = !didAutoDownloadRef.current || forceAutoDownload;
+      didAutoDownloadRef.current = true;
+      await renderPayloadCard(payload, cardThemeRef.current, shouldDownload);
     } catch (err: any) {
       setError(
         err?.message ||
@@ -87,7 +144,15 @@ export const MobileShotCardView: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [triggerDownload]);
+  }, [renderPayloadCard]);
+
+  const handleToggleCardTheme = useCallback(async () => {
+    const nextTheme: AppTheme = cardTheme === "dark" ? "light" : "dark";
+    setCardTheme(nextTheme);
+    if (rendered?.payload) {
+      await renderPayloadCard(rendered.payload, nextTheme, false);
+    }
+  }, [cardTheme, rendered, renderPayloadCard]);
 
   useEffect(() => {
     void loadShotCard(false);
@@ -137,13 +202,29 @@ export const MobileShotCardView: React.FC = () => {
             )}
           </div>
 
-          <a
-            href="./"
-            className="shrink-0 inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 border border-slate-700 transition-colors"
-          >
-            <span>Open Skin</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
+          <div className="flex items-center space-x-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleToggleCardTheme()}
+              title={cardTheme === "dark" ? "Switch Shot Card PNG to Light Theme" : "Switch Shot Card PNG to Dark Theme"}
+              className="inline-flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 border border-slate-700 transition-colors cursor-pointer"
+            >
+              {cardTheme === "dark" ? (
+                <Sun className="w-3.5 h-3.5 text-amber-400" />
+              ) : (
+                <Moon className="w-3.5 h-3.5 text-indigo-400" />
+              )}
+              <span>{cardTheme === "dark" ? "Light PNG" : "Dark PNG"}</span>
+            </button>
+
+            <a
+              href="./"
+              className="shrink-0 inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 border border-slate-700 transition-colors"
+            >
+              <span>Open Skin</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
         </div>
 
         {/* Body */}

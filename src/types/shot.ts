@@ -98,15 +98,20 @@ export function loadShotHistoryFromStorage(): ShotRecord[] {
 }
 
 /**
- * Saves shot history to local storage
+ * Saves shot history to local storage and reports quota/write failures.
  */
-export function saveShotHistoryToStorage(shots: ShotRecord[]): void {
+export function saveShotHistoryToStorage(shots: ShotRecord[]): { ok: boolean; error?: string } {
   try {
     if (typeof window !== "undefined") {
       localStorage.setItem(SHOT_HISTORY_STORAGE_KEY, JSON.stringify(shots));
     }
-  } catch (err) {
+    return { ok: true };
+  } catch (err: any) {
     console.error("[PantaRhei] Failed to save shot history to storage:", err);
+    return {
+      ok: false,
+      error: err?.message || "Failed to persist shot history to local storage",
+    };
   }
 }
 

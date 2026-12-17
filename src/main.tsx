@@ -4,9 +4,12 @@ import ReactDOM from "react-dom/client";
 import "./index.css";
 
 const rootElement = document.getElementById("root");
-const isShotCardView =
-  typeof window !== "undefined" &&
-  new URLSearchParams(window.location.search).get("view") === "shot-card";
+const viewParam =
+  typeof window !== "undefined"
+    ? new URLSearchParams(window.location.search).get("view")
+    : null;
+const isShotCardView = viewParam === "shot-card";
+const isCompanionView = viewParam === "companion";
 
 if (rootElement) {
   if (isShotCardView) {
@@ -14,6 +17,14 @@ if (rootElement) {
       ReactDOM.createRoot(rootElement).render(
         <React.StrictMode>
           <MobileShotCardView />
+        </React.StrictMode>
+      );
+    });
+  } else if (isCompanionView) {
+    import("./components/MobileCompanionView.tsx").then(({ MobileCompanionView }) => {
+      ReactDOM.createRoot(rootElement).render(
+        <React.StrictMode>
+          <MobileCompanionView />
         </React.StrictMode>
       );
     });

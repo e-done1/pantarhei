@@ -18,6 +18,9 @@ import {
   Wrench,
 } from "lucide-react";
 import { formatEquipmentSummary } from "../types/equipment.ts";
+import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
+import type { BaristaAccount } from "../types/barista.ts";
+import type { CustomerProfile } from "../types/customer.ts";
 
 interface ShotHistoryDrawerProps {
   isOpen: boolean;
@@ -28,15 +31,25 @@ interface ShotHistoryDrawerProps {
   onDeleteShot?: (shotId: string) => void;
   onUpdateShot?: (updatedShot: ShotRecord) => void;
   embedded?: boolean;
+  theme?: AppTheme;
+  baristas?: BaristaAccount[];
+  customers?: CustomerProfile[];
+  activeBaristaId?: string | null;
 }
 
 /**
  * Thumbnail canvas displaying a mini pressure & flow curve for each shot card
  */
-const ShotMiniCurve: React.FC<{ telemetry: ShotRecord["telemetry"]; width?: number; height?: number }> = ({
+const ShotMiniCurve: React.FC<{
+  telemetry: ShotRecord["telemetry"];
+  width?: number;
+  height?: number;
+  theme?: AppTheme;
+}> = ({
   telemetry,
   width = 120,
   height = 42,
+  theme = "dark",
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -57,13 +70,14 @@ const ShotMiniCurve: React.FC<{ telemetry: ShotRecord["telemetry"]; width?: numb
 
     ctx.clearRect(0, 0, width, height);
 
+    const pal = getCanvasThemePalette(theme);
     const maxT = Math.max(1, telemetry[telemetry.length - 1]?.timeSeconds || 30);
     const maxP = 12; // bar
     const maxF = 8;  // ml/s
 
-    // Draw Pressure curve (Emerald green)
+    // Draw Pressure curve
     ctx.beginPath();
-    ctx.strokeStyle = "#10b981";
+    ctx.strokeStyle = pal.pressure;
     ctx.lineWidth = 1.6;
     telemetry.forEach((pt, idx) => {
       const x = (pt.timeSeconds / maxT) * width;
@@ -73,9 +87,9 @@ const ShotMiniCurve: React.FC<{ telemetry: ShotRecord["telemetry"]; width?: numb
     });
     ctx.stroke();
 
-    // Draw Flow curve (Cyan)
+    // Draw Flow curve
     ctx.beginPath();
-    ctx.strokeStyle = "#06b6d4";
+    ctx.strokeStyle = pal.waterFlow;
     ctx.lineWidth = 1.4;
     telemetry.forEach((pt, idx) => {
       const x = (pt.timeSeconds / maxT) * width;
@@ -84,9 +98,15 @@ const ShotMiniCurve: React.FC<{ telemetry: ShotRecord["telemetry"]; width?: numb
       else ctx.lineTo(x, y);
     });
     ctx.stroke();
-  }, [telemetry, width, height]);
+  }, [telemetry, width, height, theme]);
 
-  return <canvas ref={canvasRef} style={{ width, height }} className="rounded bg-black/40 border border-white/5" />;
+  return (
+    <canvas
+      ref={canvasRef}
+      style={{ width, height }}
+      className="rounded bg-black/40 border border-white/5"
+    />
+  );
 };
 
 export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
@@ -98,10 +118,16 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
   onDeleteShot,
   onUpdateShot,
   embedded = false,
+  theme = "dark",
+  baristas = [],
+  customers = [],
+  activeBaristaId,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedBean, setSelectedBean] = useState<string | undefined>(undefined);
   const [selectedProfile, setSelectedProfile] = useState<string | undefined>(undefined);
+  const [selectedBaristaFilter, setSelectedBaristaFilter] = useState<string>("all");
+  const [selectedCustomerFilter, setSelectedCustomerFilter] = useState<string>("all");
   const [minRating, setMinRating] = useState<number | undefined>(undefined);
   const [channelFilter, setChannelFilter] = useState<"all" | "channeled" | "clean">("all");
   const [dateRange, setDateRange] = useState<"all" | "today" | "week" | "month">("all");
@@ -362,8 +388,29 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
       dateRange,
       sortBy,
     };
-    return searchShotHistory(shots, searchQuery, filters);
-  }, [shots, searchQuery, selectedBean, selectedProfile, minRating, channelFilter, dateRange, sortBy]);
+    let result = searchShotHistory(shots, searchQuery, filters);
+    if (selectedBaristaFilter === "mine" && activeBaristaId) {
+      result = result.filter((s) => s.extras?.baristaId === activeBaristaId);
+    } else if (selectedBaristaFilter !== "all" && selectedBaristaFilter !== "mine") {
+      result = result.filter((s) => s.extras?.baristaId === selectedBaristaFilter);
+    }
+    if (selectedCustomerFilter !== "all") {
+      result = result.filter((s) => s.extras?.customerId === selectedCustomerFilter);
+    }
+    return result;
+  }, [
+    shots,
+    searchQuery,
+    selectedBean,
+    selectedProfile,
+    minRating,
+    channelFilter,
+    dateRange,
+    sortBy,
+    selectedBaristaFilter,
+    selectedCustomerFilter,
+    activeBaristaId,
+  ]);
 
   // Large Inspection Canvas Renderer
   useEffect(() => {
@@ -402,8 +449,10 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     const maxF = 8;  // ml/s
     const maxW = Math.max(45, inspectingShot.actualYield * 1.15);
 
+    const pal = getCanvasThemePalette(theme);
+
     // Grid lines
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+    ctx.strokeStyle = pal.gridMajor;
     ctx.lineWidth = 1;
     for (let p = 0; p <= maxP; p += 3) {
       const y = padTop + plotH - (p / maxP) * plotH;
@@ -412,7 +461,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
       ctx.lineTo(padLeft + plotW, y);
       ctx.stroke();
 
-      ctx.fillStyle = "rgba(255, 255, 255, 0.4)";
+      ctx.fillStyle = pal.textMuted;
       ctx.font = "9px monospace";
       ctx.fillText(`${p}b`, padLeft - 22, y + 3);
     }
@@ -425,14 +474,14 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
       ctx.lineTo(x, padTop + plotH + 4);
       ctx.stroke();
 
-      ctx.fillStyle = "rgba(255, 255, 255, 0.4)";
+      ctx.fillStyle = pal.textMuted;
       ctx.font = "9px monospace";
       ctx.fillText(`${t}s`, x - 6, padTop + plotH + 16);
     }
 
     // Weight curve (Dark Brown #78350f)
     ctx.beginPath();
-    ctx.strokeStyle = "#78350f";
+    ctx.strokeStyle = pal.weightFlow;
     ctx.lineWidth = 2;
     pts.forEach((pt, idx) => {
       const x = padLeft + (pt.timeSeconds / maxT) * plotW;
@@ -442,10 +491,10 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     });
     ctx.stroke();
 
-    // Flow curve (Cyan #06b6d4)
+    // Flow curve
     if (inspectCanvasTab === "all" || inspectCanvasTab === "flow") {
       ctx.beginPath();
-      ctx.strokeStyle = "#06b6d4";
+      ctx.strokeStyle = pal.waterFlow;
       ctx.lineWidth = 2;
       pts.forEach((pt, idx) => {
         const x = padLeft + (pt.timeSeconds / maxT) * plotW;
@@ -456,10 +505,10 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
       ctx.stroke();
     }
 
-    // Pressure curve (Emerald #10b981)
+    // Pressure curve
     if (inspectCanvasTab === "all" || inspectCanvasTab === "pressure") {
       ctx.beginPath();
-      ctx.strokeStyle = "#10b981";
+      ctx.strokeStyle = pal.pressure;
       ctx.lineWidth = 2.5;
       pts.forEach((pt, idx) => {
         const x = padLeft + (pt.timeSeconds / maxT) * plotW;
@@ -475,13 +524,13 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
       if (pt.channelDetected) {
         const x = padLeft + (pt.timeSeconds / maxT) * plotW;
         const y = padTop + plotH - (pt.pressure / maxP) * plotH;
-        ctx.fillStyle = "#ef4444";
+        ctx.fillStyle = pal.channelFlag;
         ctx.beginPath();
         ctx.arc(x, y, 4, 0, Math.PI * 2);
         ctx.fill();
       }
     });
-  }, [inspectingShot, inspectCanvasTab]);
+  }, [inspectingShot, inspectCanvasTab, theme]);
 
   if (!isOpen) return null;
 
@@ -749,6 +798,47 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
                 )}
               </div>
 
+              {/* Barista & Customer Attribution Filters */}
+              {(baristas.length > 0 || customers.length > 0) && (
+                <div className="flex items-center flex-wrap gap-1.5 pt-0.5 text-[10.5px]">
+                  {baristas.length > 0 && (
+                    <div className="flex items-center space-x-1">
+                      <span className="text-decent-muted">Barista:</span>
+                      <select
+                        value={selectedBaristaFilter}
+                        onChange={(e) => setSelectedBaristaFilter(e.target.value)}
+                        className="bg-decent-dark border border-decent-border rounded px-1.5 py-0.5 text-[10.5px] text-white focus:outline-none"
+                      >
+                        <option value="all">All Baristas</option>
+                        {activeBaristaId && <option value="mine">My Shots</option>}
+                        {baristas.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  {customers.length > 0 && (
+                    <div className="flex items-center space-x-1">
+                      <span className="text-decent-muted">Guest:</span>
+                      <select
+                        value={selectedCustomerFilter}
+                        onChange={(e) => setSelectedCustomerFilter(e.target.value)}
+                        className="bg-decent-dark border border-decent-border rounded px-1.5 py-0.5 text-[10.5px] text-white focus:outline-none"
+                      >
+                        <option value="all">All Drinkers</option>
+                        {customers.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.fullName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Quality & Sort Controls */}
               <div className="flex items-center justify-between pt-0.5 text-[11px] flex-wrap gap-y-1.5">
                 {/* Rating, Channel & Date Filters */}
@@ -849,10 +939,20 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
                           <span className="text-xs font-bold text-white truncate">{shot.beanName}</span>
                           <span className="text-[11px] text-amber-400/90 font-medium">· {shot.roaster}</span>
                         </div>
-                        <div className="text-[10px] text-decent-muted mt-0.5 flex items-center space-x-2">
+                        <div className="text-[10px] text-decent-muted mt-0.5 flex items-center flex-wrap gap-x-2 gap-y-0.5">
                           <span>{shot.dateFormatted}</span>
                           <span>·</span>
                           <span className="text-cyan-300 font-mono">{shot.profileTitle}</span>
+                          {Boolean(shot.extras?.baristaName) && (
+                            <span className="px-1.5 py-0.2 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 font-semibold">
+                              Barista: {String(shot.extras?.baristaName)}
+                            </span>
+                          )}
+                          {Boolean(shot.extras?.customerName) && (
+                            <span className="px-1.5 py-0.2 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-semibold">
+                              Guest: {String(shot.extras?.customerName)}
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -897,7 +997,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
 
                       {/* Mini Curve Canvas */}
                       <div className="shrink-0 ml-2" title="Green: Pressure, Cyan: Flow">
-                        <ShotMiniCurve telemetry={shot.telemetry} width={110} height={38} />
+                        <ShotMiniCurve telemetry={shot.telemetry} width={110} height={38} theme={theme} />
                       </div>
                     </div>
 

@@ -264,11 +264,15 @@ export function parseEquipmentDetails(
 
 export function normalizeProfileTitle(title: string): string {
   if (!title) return "";
-  return title
+  const ascii = title
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/&/g, "and")
     .replace(/[^a-z0-9]/g, "")
     .trim();
+  if (ascii) return ascii;
+  return title.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
 /**
@@ -283,6 +287,10 @@ export function extractBracedBlock(text: string, keyword: string): string | null
   let depth = 1;
   let i = startBrace + 1;
   while (i < text.length && depth > 0) {
+    if (text[i] === "\\") {
+      i += 2;
+      continue;
+    }
     if (text[i] === "{") depth++;
     else if (text[i] === "}") depth--;
     i++;
@@ -301,6 +309,10 @@ export function extractTopLevelBracedItems(block: string): string[] {
   let depth = 0;
   let start = -1;
   for (let i = 0; i < block.length; i++) {
+    if (block[i] === "\\") {
+      i += 1;
+      continue;
+    }
     if (block[i] === "{") {
       if (depth === 0) start = i + 1;
       depth++;
@@ -314,6 +326,8 @@ export function extractTopLevelBracedItems(block: string): string[] {
   }
   return items;
 }
+
+let parsedProfileSeq = 0;
 
 // -------------------------------------------------------------
 // TCL / JSON Profile Parser
@@ -599,16 +613,22 @@ export function parseTclProfile(
           return (m[1] ?? m[2] ?? m[3] ?? def).trim();
         };
 
+        const stepNum = (k: string, def: string): string => {
+          const raw = stepField(k, def);
+          const n = parseFloat(raw);
+          return Number.isFinite(n) ? raw : def;
+        };
+
         const stepName = stepField("name", "Extraction Step").replace(/[{}]/g, "");
         const pump = stepField("pump", "pressure") === "flow" ? "flow" : "pressure";
         const transition = stepField("transition", "smooth") === "fast" ? "fast" : "smooth";
         const sensor = stepField("sensor", "coffee") === "water" ? "water" : "coffee";
-        const pressure = stepField("pressure", "0");
-        const flow = stepField("flow", "0");
-        const temperature = stepField("temperature", targetTempStr || "93.0");
-        const seconds = stepField("seconds", "10");
-        const volume = stepField("volume", "0");
-        const weight = stepField("weight", "0");
+        const pressure = stepNum("pressure", "0");
+        const flow = stepNum("flow", "0");
+        const temperature = stepNum("temperature", Number.isFinite(parseFloat(targetTempStr)) ? targetTempStr : "93.0");
+        const seconds = stepNum("seconds", "10");
+        const volume = stepNum("volume", "0");
+        const weight = stepNum("weight", "0");
 
         steps.push({
           name: stepName,
@@ -625,7 +645,10 @@ export function parseTclProfile(
       }
     }
 
-    const id = `tcl-${normalizeProfileTitle(title)}-${sourceFolder ? sourceFolder + "-" : ""}${Date.now()}`;
+    const parsedTargetTemp = targetTempStr ? parseFloat(targetTempStr) : NaN;
+    const parsedTargetWeight = targetWeightStr ? parseFloat(targetWeightStr) : NaN;
+    const parsedTargetVol = targetVolumeStr ? parseFloat(targetVolumeStr) : NaN;
+    const id = `tcl-${normalizeProfileTitle(title)}-${sourceFolder ? sourceFolder + "-" : ""}${Date.now()}-${++parsedProfileSeq}`;
 
     return {
       id,
@@ -634,9 +657,9 @@ export function parseTclProfile(
       category: beverageType === "filter" ? "filter" : "custom",
       beverage_type: beverageType,
       notes: notes.trim(),
-      target_temperature: targetTempStr ? parseFloat(targetTempStr) : 93.0,
-      target_weight: targetWeightStr ? parseFloat(targetWeightStr) : 36.0,
-      target_volume: targetVolumeStr ? parseFloat(targetVolumeStr) : 0,
+      target_temperature: Number.isFinite(parsedTargetTemp) ? parsedTargetTemp : 93.0,
+      target_weight: Number.isFinite(parsedTargetWeight) ? parsedTargetWeight : 36.0,
+      target_volume: Number.isFinite(parsedTargetVol) ? parsedTargetVol : 0,
       steps: steps.length > 0 ? steps : undefined,
       isCustom: true,
       createdAt: new Date().toISOString(),
@@ -1314,6 +1337,12 @@ export async function syncFromDecaidGateway(
           : undefined;
       const resolvedFarm =
         typeof rb.producer === "string" && rb.producer.trim() ? rb.producer.trim() : undefined;
+      const resolvedBagImage =
+        typeof batch?.extras?.bagImageDataUrl === "string" && batch.extras.bagImageDataUrl.trim()
+          ? batch.extras.bagImageDataUrl.trim()
+          : batchesSummary.find(
+              (b) => typeof b.extras?.bagImageDataUrl === "string" && String(b.extras.bagImageDataUrl).trim()
+            )?.extras?.bagImageDataUrl as string | undefined;
 
       const beanEntry = createNewBeanEntry({
         id: rb.id,
@@ -1336,6 +1365,7 @@ export async function syncFromDecaidGateway(
         frozenDate: resolvedFrozenDate,
         thawedDate: resolvedThawedDate,
         baristaNotes: rb.notes || undefined,
+        ...(resolvedBagImage ? { bagImageDataUrl: resolvedBagImage } : {}),
         archived: Boolean(rb.archived),
         createdAt: rb.createdAt,
         updatedAt: bestUpdatedAt,
@@ -1483,7 +1513,7 @@ export async function syncFromDecaidGateway(
   if (result.shots.length > 0) {
     const latestShot = result.shots[0];
     try {
-      const detailRes = await fetch(`${baseUrl}/api/v1/shots/${latestShot.id}`, {
+      const detailRes = await fetch(`${baseUrl}/api/v1/shots/${encodeURIComponent(latestShot.id)}`, {
         headers: { "Content-Type": "application/json" },
         signal: createTimeoutSignal(5000),
       });
@@ -1533,18 +1563,29 @@ export async function syncFromDecaidGateway(
         if (ctx.targetDoseWeight) latestShot.targetDose = Number(ctx.targetDoseWeight);
         if (ctx.targetYield) latestShot.targetYield = Number(ctx.targetYield);
 
-        const eqParsed = parseEquipmentDetails(ctx.grinderModel, ctx.grinderSetting);
-        latestShot.equipment = {
-          grinder: eqParsed.grinder,
-          burrs: eqParsed.burrs,
-          basket: eqParsed.basket,
-          scale: eqParsed.scale,
-          tampers: eqParsed.tampers,
-          distributors: eqParsed.distributors,
-          wdt: [],
-          rdt: [],
-        };
-        latestShot.grindSetting = eqParsed.grindSetting;
+        if (ctx.grinderModel || ctx.grinderSetting) {
+          const eqParsed = parseEquipmentDetails(ctx.grinderModel, ctx.grinderSetting);
+          latestShot.equipment = {
+            ...(latestShot.equipment || {
+              wdt: [],
+              rdt: [],
+              tampers: [],
+              distributors: [],
+            }),
+            grinder: eqParsed.grinder || latestShot.equipment?.grinder || "",
+            burrs: eqParsed.burrs ?? latestShot.equipment?.burrs ?? "",
+            basket: eqParsed.basket ?? latestShot.equipment?.basket ?? "",
+            scale: eqParsed.scale ?? latestShot.equipment?.scale ?? "",
+            tampers: eqParsed.tampers.length > 0 ? eqParsed.tampers : (latestShot.equipment?.tampers || []),
+            distributors:
+              eqParsed.distributors.length > 0
+                ? eqParsed.distributors
+                : (latestShot.equipment?.distributors || []),
+          };
+          if (eqParsed.grindSetting) {
+            latestShot.grindSetting = eqParsed.grindSetting;
+          }
+        }
 
         // Find active bean
         let matchedBean: PantaBean | undefined = undefined;
@@ -1597,11 +1638,19 @@ export async function syncFromDecaidGateway(
         }
 
         if (matchedBean) {
-          matchedBean.targetDose = latestShot.actualDose || latestShot.targetDose || 18.0;
-          matchedBean.targetYield = latestShot.actualYield || latestShot.targetYield || 36.0;
-          matchedBean.targetGrind = latestShot.grindSetting;
-          matchedBean.preferredProfileId = latestShot.profileTitle;
-          if (latestShot.basket) matchedBean.preferredBasket = latestShot.basket;
+          const nextDose = latestShot.actualDose || latestShot.targetDose;
+          const nextYield = latestShot.actualYield || latestShot.targetYield;
+          if (typeof nextDose === "number" && nextDose > 0) matchedBean.targetDose = nextDose;
+          if (typeof nextYield === "number" && nextYield > 0) matchedBean.targetYield = nextYield;
+          if (latestShot.grindSetting && latestShot.grindSetting.trim()) {
+            matchedBean.targetGrind = latestShot.grindSetting.trim();
+          }
+          if (latestShot.profileTitle && latestShot.profileTitle.trim()) {
+            matchedBean.preferredProfileId = latestShot.profileTitle.trim();
+          }
+          if (latestShot.basket && latestShot.basket.trim()) {
+            matchedBean.preferredBasket = latestShot.basket.trim();
+          }
           result.activeBean = matchedBean;
         }
       }
@@ -1750,20 +1799,29 @@ function toIsoDateTime(dateStr?: string): string | undefined {
 
 function buildExtrasWithSingleDosePortions(
   existingExtras: unknown,
-  singleDosePortions: number | undefined
+  singleDosePortions: number | undefined,
+  bagImageDataUrl?: string
 ): { shouldSend: boolean; extras: Record<string, unknown> | null } {
   const base: Record<string, unknown> =
     existingExtras && typeof existingExtras === "object" && !Array.isArray(existingExtras)
       ? { ...(existingExtras as Record<string, unknown>) }
       : {};
-  if (singleDosePortions !== undefined) {
-    return {
-      shouldSend: true,
-      extras: { ...base, singleDosePortions },
-    };
+  let changed = false;
+  if (bagImageDataUrl && bagImageDataUrl.trim()) {
+    base.bagImageDataUrl = bagImageDataUrl.trim();
+    changed = true;
+  } else if (bagImageDataUrl !== undefined && "bagImageDataUrl" in base) {
+    delete base.bagImageDataUrl;
+    changed = true;
   }
-  if ("singleDosePortions" in base) {
+  if (singleDosePortions !== undefined) {
+    base.singleDosePortions = singleDosePortions;
+    changed = true;
+  } else if ("singleDosePortions" in base) {
     delete base.singleDosePortions;
+    changed = true;
+  }
+  if (changed) {
     return {
       shouldSend: true,
       extras: Object.keys(base).length > 0 ? base : null,
@@ -1945,11 +2003,18 @@ export async function saveBeanToDecaid(
             : bWeight;
         const bRoastDateIso = toIsoDateTime(b.roastDate ?? bean.roastDate);
         const bFrozen = Boolean(b.frozen ?? bean.isFrozen);
-        const bFreezeDateIso = bFrozen ? toIsoDateTime(b.frozenDate ?? bean.frozenDate) : undefined;
+        const bFreezeDateIso = toIsoDateTime(b.frozenDate ?? bean.frozenDate);
         const bUnfreezeDateIso = !bFrozen ? toIsoDateTime(b.thawedDate ?? bean.thawedDate) : undefined;
         const bScaScore = normalizeScaScore(b.qualityScore ?? bean.scaScore);
         const bSingleDose = normalizeSingleDosePortions(b.singleDosePortions);
-        const bExtrasResult = buildExtrasWithSingleDosePortions(b.extras, bSingleDose);
+        const isPrimaryBatch =
+          b.id === bean.batchId ||
+          (!bean.batchId && !b.archived && b === bean.batches.find((x) => !x.archived));
+        const bExtrasResult = buildExtrasWithSingleDosePortions(
+          b.extras,
+          bSingleDose,
+          isPrimaryBatch ? (bean.bagImageDataUrl || "") : ""
+        );
         const bArchived = Boolean(b.archived);
 
         if (b.id && !b.id.startsWith("local-batch-")) {
@@ -2042,7 +2107,7 @@ export async function saveBeanToDecaid(
       ? Math.min(totalWeight, Math.round(bean.remainingGrams * 10) / 10)
       : totalWeight;
   const roastDateIso = toIsoDateTime(bean.roastDate);
-  const freezeDateIso = bean.isFrozen ? toIsoDateTime(bean.frozenDate) : undefined;
+  const freezeDateIso = toIsoDateTime(bean.frozenDate);
   const unfreezeDateIso = !bean.isFrozen ? toIsoDateTime(bean.thawedDate) : undefined;
 
   const scaScore = normalizeScaScore(bean.scaScore);
@@ -2050,7 +2115,11 @@ export async function saveBeanToDecaid(
   const activeBatch =
     bean.batches?.find((b) => b.id === bean.batchId) ||
     bean.batches?.find((b) => !b.archived);
-  const extrasResult = buildExtrasWithSingleDosePortions(activeBatch?.extras, singleDosePortions);
+  const extrasResult = buildExtrasWithSingleDosePortions(
+    activeBatch?.extras,
+    singleDosePortions,
+    bean.bagImageDataUrl || ""
+  );
 
   const batchUpdatePayload = buildDecaidBatchPayload({
     weight: totalWeight,

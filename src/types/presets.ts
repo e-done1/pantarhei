@@ -15,6 +15,9 @@ export interface SimplicityPreset {
   profileTitle: string;
   dose: number;
   output: number;
+  /** Optional linked multi-step Drink Workflow & Combo for Simplicity Mode ([D5=A]) */
+  workflowId?: string;
+  comboId?: string;
 }
 
 export type SimplicityPresetSlots = [
@@ -40,7 +43,9 @@ export function loadSimplicityMode(): boolean {
 
 export function saveSimplicityMode(enabled: boolean): void {
   if (isLocalStorageAvailable()) {
-    localStorage.setItem(SIMPLICITY_MODE_STORAGE_KEY, enabled ? "true" : "false");
+    try {
+      localStorage.setItem(SIMPLICITY_MODE_STORAGE_KEY, enabled ? "true" : "false");
+    } catch {}
   }
 }
 
@@ -76,6 +81,12 @@ export function normalizePreset(
     profileTitle: typeof preset.profileTitle === "string" ? preset.profileTitle : "",
     dose: normalizeDose(preset.dose),
     output: normalizeOutput(preset.output),
+    ...(typeof preset.workflowId === "string" && preset.workflowId.trim()
+      ? { workflowId: preset.workflowId.trim() }
+      : {}),
+    ...(typeof preset.comboId === "string" && preset.comboId.trim()
+      ? { comboId: preset.comboId.trim() }
+      : {}),
   };
 }
 
@@ -103,7 +114,9 @@ export function loadSimplicityPresets(): SimplicityPresetSlots {
 
 export function saveSimplicityPresets(slots: SimplicityPresetSlots): void {
   if (isLocalStorageAvailable()) {
-    localStorage.setItem(SIMPLICITY_PRESETS_STORAGE_KEY, JSON.stringify(slots));
+    try {
+      localStorage.setItem(SIMPLICITY_PRESETS_STORAGE_KEY, JSON.stringify(slots));
+    } catch {}
   }
 }
 

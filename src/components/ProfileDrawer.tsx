@@ -20,6 +20,13 @@ import {
   generateProfileFilename,
 } from "../types/profile.ts";
 import { decaid } from "../services/decaidConnection.ts";
+import { useTabletSearchMode } from "../hooks/useTabletSearchMode.ts";
+import {
+  buildAvailableLetters,
+  isNoteExpandable,
+  matchesInitialLetter,
+  shouldAutoFocusSearch,
+} from "../utils/tabletSearch.ts";
 import {
   Search,
   Flame,
@@ -50,6 +57,10 @@ interface ProfileDrawerProps {
   shots?: ShotRecord[];
   recentProfileUsage?: RecentProfileEntry[];
   onRecentProfileUsageChange?: (entries: RecentProfileEntry[]) => void;
+  hiddenProfileIds?: string[];
+  onHiddenProfileIdsChange?: (ids: string[]) => void;
+  profileUsageCounts?: Record<string, number>;
+  activeBaristaName?: string | null;
   embedded?: boolean;
 }
 
@@ -75,38 +86,70 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
   shots = [],
   recentProfileUsage,
   onRecentProfileUsageChange,
+  hiddenProfileIds: hiddenProfileIdsProp,
+  onHiddenProfileIdsChange,
+  profileUsageCounts = {},
+  activeBaristaName,
   embedded = false,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [selectedLetter, setSelectedLetter] = useState<string | null>(null);
+  const [expandedNoteIds, setExpandedNoteIds] = useState<Set<string>>(() => new Set());
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [sortMode, setSortMode] = useState<"az" | "most_used">("az");
+  const {
+    inputRef: searchInputRef,
+    isSearchFocused,
+    isKeyboardCompactMode,
+    handleFocus: handleSearchFocus,
+    handleBlur: handleSearchBlur,
+    dismissKeyboard,
+    handleSearchKeyDown,
+    handleListTouchMove,
+  } = useTabletSearchMode({ onClearQuery: () => setSearchQuery("") });
+
+  const toggleNoteExpanded = (profileId: string) => {
+    setExpandedNoteIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(profileId)) next.delete(profileId);
+      else next.add(profileId);
+      return next;
+    });
+  };
   const [localRecentUsage, setLocalRecentUsage] = useState<RecentProfileEntry[]>(() =>
     loadRecentProfileUsage()
   );
 
-  // Profile Visibility Control (Eye icon / Hidden Profile IDs) persisted in localStorage
-  const [hiddenProfileIds, setHiddenProfileIds] = useState<Set<string>>(() => {
+  // Profile Visibility Control (Eye icon / Hidden Profile IDs) persisted per-barista or localStorage
+  const [localHiddenProfileIds, setLocalHiddenProfileIds] = useState<Set<string>>(() => {
     try {
       const saved = localStorage.getItem("pantarhei_hidden_profile_ids");
       if (saved) return new Set(JSON.parse(saved));
     } catch {}
     return new Set();
   });
+  const hiddenProfileIds = useMemo(
+    () => (hiddenProfileIdsProp !== undefined ? new Set(hiddenProfileIdsProp) : localHiddenProfileIds),
+    [hiddenProfileIdsProp, localHiddenProfileIds]
+  );
   const [showHidden, setShowHidden] = useState(false);
 
   const toggleProfileVisibility = (profileId: string) => {
-    setHiddenProfileIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(profileId)) {
-        next.delete(profileId);
-      } else {
-        next.add(profileId);
-      }
-      try {
-        localStorage.setItem("pantarhei_hidden_profile_ids", JSON.stringify(Array.from(next)));
-      } catch {}
-      return next;
-    });
+    const next = new Set(hiddenProfileIds);
+    if (next.has(profileId)) {
+      next.delete(profileId);
+    } else {
+      next.add(profileId);
+    }
+    if (onHiddenProfileIdsChange) {
+      onHiddenProfileIdsChange(Array.from(next));
+      return;
+    }
+    setLocalHiddenProfileIds(next);
+    try {
+      localStorage.setItem("pantarhei_hidden_profile_ids", JSON.stringify(Array.from(next)));
+    } catch {}
   };
 
   // Custom Category Tags persisted in localStorage
@@ -235,12 +278,23 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
       result = result.filter((p) => p.category.toLowerCase() === selectedCategory.toLowerCase());
     }
 
+    if (selectedLetter) {
+      result = result.filter((p) => matchesInitialLetter(p.title, selectedLetter));
+    }
+
     if (!searchQuery.trim()) {
+      if (sortMode === "most_used") {
+        return [...result].sort((a, b) => {
+          const countDiff = (profileUsageCounts[b.id] || 0) - (profileUsageCounts[a.id] || 0);
+          if (countDiff !== 0) return countDiff;
+          return compareProfileTitlesAZ(a, b);
+        });
+      }
       return [...result].sort(compareProfileTitlesAZ);
     }
 
     const q = searchQuery.toLowerCase().trim();
-    // Scoring: title startsWith > title includes > notes includes, with natural A-to-Z tie-break
+    // Scoring: title startsWith > title includes > notes includes, with usage/A-to-Z tie-break
     return [...result]
       .filter(
         (p) =>
@@ -253,9 +307,24 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
         const aStart = a.title.toLowerCase().startsWith(q) ? 1 : 0;
         const bStart = b.title.toLowerCase().startsWith(q) ? 1 : 0;
         if (bStart !== aStart) return bStart - aStart;
+        if (sortMode === "most_used") {
+          const countDiff = (profileUsageCounts[b.id] || 0) - (profileUsageCounts[a.id] || 0);
+          if (countDiff !== 0) return countDiff;
+        }
         return compareProfileTitlesAZ(a, b);
       });
-  }, [allProfiles, searchQuery, selectedCategory, showHidden, hiddenProfileIds]);
+  }, [allProfiles, searchQuery, selectedCategory, selectedLetter, showHidden, hiddenProfileIds, sortMode, profileUsageCounts]);
+
+  const availableLetters = useMemo(() => {
+    let base = allProfiles;
+    if (!showHidden) {
+      base = base.filter((p) => !hiddenProfileIds.has(p.id));
+    }
+    if (selectedCategory) {
+      base = base.filter((p) => p.category.toLowerCase() === selectedCategory.toLowerCase());
+    }
+    return buildAvailableLetters(base.map((p) => p.title));
+  }, [allProfiles, showHidden, hiddenProfileIds, selectedCategory]);
 
   // Sorted combined categories (standard + profile categories + custom tags)
   const categories = useMemo(() => {
@@ -476,12 +545,14 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
   const renderProfileCard = (p: ProfileItem, keyPrefix: string) => {
     const isSelected = p.title === activeProfileTitle;
     const isHidden = hiddenProfileIds.has(p.id);
+    const isExpanded = expandedNoteIds.has(p.id);
+    const expandable = Boolean(p.notes && isNoteExpandable(p.notes));
 
     return (
       <div
         key={`${keyPrefix}-${p.id}`}
         onClick={() => handleSelectCard(p)}
-        className={`p-3 rounded-xl border transition-all cursor-pointer group ${
+        className={`${isKeyboardCompactMode ? "p-2" : "p-3"} rounded-xl border transition-all cursor-pointer group ${
           isHidden
             ? "bg-decent-dark/40 border-dashed border-slate-600 opacity-55"
             : isSelected
@@ -499,75 +570,97 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 </span>
               )}
             </div>
-            <div className="flex items-center space-x-2 mt-1 text-[10px] text-decent-muted">
+            <div className="flex items-center space-x-2 mt-0.5 text-[10px] text-decent-muted">
               <span>By {p.author || "Decent"}</span>
               {p.target_temperature && <span>· {p.target_temperature}°C</span>}
               {p.target_weight && <span>· {p.target_weight}g target</span>}
-              {p.steps && <span>· {p.steps.length} steps</span>}
+              {!isKeyboardCompactMode && p.steps && <span>· {p.steps.length} steps</span>}
             </div>
           </div>
 
-          {/* Right Action Icons */}
+          {/* Right Action Icons (compact when touch soft keyboard is open) */}
           <div className="flex items-center space-x-1.5 shrink-0">
             <span className="text-[10px] text-decent-muted uppercase px-2 py-0.5 rounded-full bg-decent-dark border border-decent-border">
               {p.category}
             </span>
 
-            {/* Visibility Control (Eye / EyeOff) */}
-            <button
-              type="button"
-              title={isHidden ? "Unhide profile" : "Hide profile from list"}
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleProfileVisibility(p.id);
-              }}
-              className={`p-1 rounded-lg border transition-colors cursor-pointer ${
-                isHidden
-                  ? "text-rose-400 border-rose-500/50 bg-rose-950/40"
-                  : "text-decent-muted hover:text-amber-300 border-transparent hover:border-slate-500"
-              }`}
-            >
-              {isHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            </button>
+            {!isKeyboardCompactMode && (
+              <>
+                {/* Visibility Control (Eye / EyeOff) */}
+                <button
+                  type="button"
+                  title={isHidden ? "Unhide profile" : "Hide profile from list"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleProfileVisibility(p.id);
+                  }}
+                  className={`p-1 rounded-lg border transition-colors cursor-pointer ${
+                    isHidden
+                      ? "text-rose-400 border-rose-500/50 bg-rose-950/40"
+                      : "text-decent-muted hover:text-amber-300 border-transparent hover:border-slate-500"
+                  }`}
+                >
+                  {isHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
 
-            {/* Edit Button */}
-            <button
-              type="button"
-              title="Edit Profile"
-              onClick={(e) => handleOpenEditForm(e, p)}
-              className="p-1 rounded-lg text-decent-muted hover:text-amber-300 hover:bg-slate-800 border border-transparent hover:border-amber-500/40 transition-colors cursor-pointer"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-            </button>
+                {/* Edit Button */}
+                <button
+                  type="button"
+                  title="Edit Profile"
+                  onClick={(e) => handleOpenEditForm(e, p)}
+                  className="p-1 rounded-lg text-decent-muted hover:text-amber-300 hover:bg-slate-800 border border-transparent hover:border-amber-500/40 transition-colors cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
 
-            {/* Clone Button */}
-            <button
-              type="button"
-              title="Clone as Custom Profile"
-              onClick={(e) => handleClone(e, p)}
-              className="p-1 rounded-lg text-decent-muted hover:text-cyan-300 hover:bg-slate-800 border border-transparent hover:border-cyan-500/40 transition-colors cursor-pointer"
-            >
-              <Copy className="w-3.5 h-3.5" />
-            </button>
+                {/* Clone Button */}
+                <button
+                  type="button"
+                  title="Clone as Custom Profile"
+                  onClick={(e) => handleClone(e, p)}
+                  className="p-1 rounded-lg text-decent-muted hover:text-cyan-300 hover:bg-slate-800 border border-transparent hover:border-cyan-500/40 transition-colors cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
 
-            {/* Export / Download v2 JSON Button */}
-            <button
-              type="button"
-              title="Download Decaid v2 JSON (.json)"
-              onClick={(e) => handleDownloadFile(e, p, "v2")}
-              className="p-1 rounded-lg text-decent-muted hover:text-emerald-300 hover:bg-slate-800 border border-transparent hover:border-emerald-500/40 transition-colors cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-            </button>
+                {/* Export / Download v2 JSON Button */}
+                <button
+                  type="button"
+                  title="Download Decaid v2 JSON (.json)"
+                  onClick={(e) => handleDownloadFile(e, p, "v2")}
+                  className="p-1 rounded-lg text-decent-muted hover:text-emerald-300 hover:bg-slate-800 border border-transparent hover:border-emerald-500/40 transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
 
             {isSelected && <Check className="w-4 h-4 text-emerald-400 ml-1" />}
           </div>
         </div>
 
-        {p.notes && (
-          <p className="text-[11px] text-slate-400 mt-1.5 line-clamp-2 leading-relaxed">
-            {p.notes}
-          </p>
+        {!isKeyboardCompactMode && p.notes && (
+          <div className="mt-1.5">
+            <p
+              className={`text-[11px] text-slate-400 leading-relaxed whitespace-pre-line ${
+                isExpanded ? "" : "line-clamp-2"
+              }`}
+            >
+              {p.notes}
+            </p>
+            {expandable && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleNoteExpanded(p.id);
+                }}
+                className="mt-1 text-[10.5px] font-semibold text-amber-400 hover:text-amber-300 cursor-pointer"
+              >
+                {isExpanded ? "Show less" : "Read more"}
+              </button>
+            )}
+          </div>
         )}
       </div>
     );
@@ -586,6 +679,12 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (isOpen && !isFormOpen && shouldAutoFocusSearch()) {
+      searchInputRef.current?.focus();
+    }
+  }, [isOpen, isFormOpen]);
+
   if (!isOpen) return null;
 
   const drawerContent = (
@@ -599,8 +698,9 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
         {/* VIEW 1: Profiles List View */}
         {!isFormOpen && (
           <>
-            {/* Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-decent-border/60">
+            {/* Header (auto-collapses on touch/short viewports while soft keyboard is open) */}
+            {!isKeyboardCompactMode && (
+            <div className="flex items-center justify-between pb-3 border-b border-decent-border/60 shrink-0">
               <div>
                 <h2 className="text-lg font-bold text-white flex items-center space-x-2">
                   <Flame className="w-4 h-4 text-amber-500" />
@@ -610,6 +710,11 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                   <span className="text-xs text-decent-muted">
                     {allProfiles.length} profiles · {customProfiles.length} custom
                   </span>
+                  {activeBaristaName && (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-amber-300">
+                      Barista: {activeBaristaName}
+                    </span>
+                  )}
                 </div>
               </div>
               <div className="flex items-center space-x-2">
@@ -650,30 +755,66 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 </button>
               </div>
             </div>
+            )}
 
             {/* Save Confirmation Notification Banner */}
-            {saveMessage && (
+            {!isKeyboardCompactMode && saveMessage && (
               <div className="my-2 p-2.5 rounded-xl bg-emerald-950/60 border border-emerald-500/80 text-emerald-300 text-xs flex items-center space-x-2 animate-in fade-in duration-150">
                 <Check className="w-4 h-4 text-emerald-400 shrink-0" />
                 <span className="font-semibold">{saveMessage}</span>
               </div>
             )}
 
-            {/* Reactive Search Input (Auto-Focused) */}
-            <div className="my-3 relative">
-              <Search className="w-4 h-4 absolute left-3 top-3 text-decent-muted" />
+            {/* Reactive Search Input with Tablet Keyboard Controls */}
+            <div className={`${isKeyboardCompactMode ? "mb-2" : "my-3"} relative shrink-0`}>
+              <Search className="w-4 h-4 absolute left-3 top-2.5 text-decent-muted" />
               <input
+                ref={searchInputRef}
                 type="text"
-                autoFocus
+                enterKeyHint="search"
+                autoComplete="off"
+                spellCheck={false}
+                onFocus={handleSearchFocus}
+                onBlur={handleSearchBlur}
+                onKeyDown={handleSearchKeyDown}
                 placeholder="Search profile name, author, or keyword (e.g. Strega, Sey, Bloom)..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-4 py-2 rounded-xl bg-decent-dark border border-decent-border text-xs text-white placeholder-decent-muted focus:outline-none focus:border-amber-500/70"
+                className="w-full pl-9 pr-32 py-2 rounded-xl bg-decent-dark border border-decent-border text-xs text-white placeholder-decent-muted focus:outline-none focus:border-amber-500/70"
               />
+              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center space-x-1.5">
+                {isKeyboardCompactMode && (
+                  <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-amber-300">
+                    {filteredProfiles.length}
+                  </span>
+                )}
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setSearchQuery("")}
+                    aria-label="Clear profile search"
+                    className="p-1 rounded-md text-decent-muted hover:text-white hover:bg-slate-800 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                {isSearchFocused && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={dismissKeyboard}
+                    className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-[10.5px] font-bold text-amber-300 hover:bg-amber-500/30 cursor-pointer"
+                  >
+                    Done
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Category Tags: Wrapped lines with No Scrolling, Add & Remove Tags */}
-            <div className="flex items-center gap-1.5 mb-2.5 overflow-x-auto pb-1 shrink-0 no-scrollbar">
+            {!isKeyboardCompactMode && (
+            <div className="flex items-center gap-1.5 mb-2 overflow-x-auto pb-1 shrink-0 no-scrollbar">
               <button
                 type="button"
                 onClick={() => setSelectedCategory(null)}
@@ -764,10 +905,49 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 </button>
               )}
             </div>
+            )}
+
+            {/* Zero-Keyboard A–Z Quick-Jump Strip */}
+            {!isKeyboardCompactMode && availableLetters.length > 1 && (
+              <div className="flex items-center gap-1 overflow-x-auto pb-1.5 mb-1.5 shrink-0 no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => setSelectedLetter(null)}
+                  className={`px-2 py-0.5 rounded-md border text-[10px] font-bold shrink-0 cursor-pointer transition-colors ${
+                    selectedLetter === null
+                      ? "bg-amber-500/25 border-amber-400 text-amber-300"
+                      : "bg-decent-dark border-decent-border text-decent-muted hover:text-white"
+                  }`}
+                >
+                  A–Z
+                </button>
+                {availableLetters.map((letter) => (
+                  <button
+                    key={letter}
+                    type="button"
+                    onClick={() => setSelectedLetter((prev) => (prev === letter ? null : letter))}
+                    className={`min-w-[24px] px-1.5 py-0.5 rounded-md border text-[10px] font-mono font-bold shrink-0 cursor-pointer transition-colors ${
+                      selectedLetter === letter
+                        ? "bg-amber-500/30 border-amber-400 text-amber-300"
+                        : "bg-decent-dark border-decent-border text-decent-muted hover:text-white"
+                    }`}
+                  >
+                    {letter}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Profiles Scroll Area: Holds Recent Profiles Shelf (full editable cards) & A-Z Profile Library */}
-            <div className="flex-1 overflow-y-auto space-y-3 pr-1 min-h-0">
-              {!searchQuery.trim() && selectedCategory === null && recentProfiles.length > 0 && (
+            <div
+              onTouchMove={handleListTouchMove}
+              className="flex-1 overflow-y-auto space-y-3 pr-1 min-h-0"
+            >
+              {!isKeyboardCompactMode &&
+                !searchQuery.trim() &&
+                selectedCategory === null &&
+                selectedLetter === null &&
+                recentProfiles.length > 0 && (
                 <div className="p-3 rounded-2xl bg-slate-950/90 border border-slate-800 shadow-inner">
                   <div className="text-[11px] font-bold text-amber-400 uppercase tracking-wider flex items-center justify-between mb-2">
                     <span className="flex items-center space-x-1.5">
@@ -784,17 +964,33 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 </div>
               )}
 
-              {/* All / Filtered Profiles (A-Z) */}
+              {/* All / Filtered Profiles (A-Z / Most Used) */}
               <div>
                 <div className="text-[11px] font-bold text-slate-300 uppercase tracking-wider flex items-center justify-between mb-2 px-1">
                   <span>
-                    {searchQuery.trim() || selectedCategory !== null
-                      ? "Matching Profiles"
+                    {searchQuery.trim() || selectedCategory !== null || selectedLetter !== null
+                      ? `Matching Profiles${selectedLetter ? ` · ${selectedLetter}` : ""}`
+                      : sortMode === "most_used"
+                      ? "All Profiles (Most Used)"
                       : "All Profiles (A–Z)"}
                   </span>
-                  <span className="text-[10px] font-mono text-slate-400 font-normal">
-                    {filteredProfiles.length}
-                  </span>
+                  <div className="flex items-center space-x-2">
+                    <button
+                      type="button"
+                      onClick={() => setSortMode((m) => (m === "az" ? "most_used" : "az"))}
+                      className={`px-2 py-0.5 rounded-full border text-[10px] font-bold cursor-pointer transition-colors ${
+                        sortMode === "most_used"
+                          ? "bg-amber-500/20 border-amber-400/60 text-amber-300"
+                          : "bg-slate-900 border-slate-700 text-slate-400 hover:text-white"
+                      }`}
+                      title="Switch between alphabetical A–Z and per-barista Most Used ordering"
+                    >
+                      {sortMode === "most_used" ? "Sort: Most Used" : "Sort: A–Z"}
+                    </button>
+                    <span className="text-[10px] font-mono text-slate-400 font-normal">
+                      {filteredProfiles.length}
+                    </span>
+                  </div>
                 </div>
                 <div className={embedded ? "grid grid-cols-1 md:grid-cols-2 gap-2" : "space-y-2"}>
                   {filteredProfiles.map((p) => renderProfileCard(p, "all"))}

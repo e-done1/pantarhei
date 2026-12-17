@@ -1,8 +1,10 @@
 import React, { useEffect, useRef } from "react";
+import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
 
 interface FluidBackgroundProps {
   isExtractionActive: boolean;
   intensity?: number;
+  theme?: AppTheme;
 }
 
 interface WaterDrop {
@@ -31,6 +33,7 @@ interface Ripple {
 export const FluidBackground: React.FC<FluidBackgroundProps> = ({
   isExtractionActive,
   intensity = 0.65,
+  theme = "dark",
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -119,18 +122,20 @@ export const FluidBackground: React.FC<FluidBackgroundProps> = ({
 
       ctx.clearRect(0, 0, w, h);
 
-      // Deep atmospheric dark slate / ocean base
+      const pal = getCanvasThemePalette(theme);
+
+      // Deep atmospheric dark slate / ocean base OR bright alabaster mist in light mode
       const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-      bgGrad.addColorStop(0, "rgba(8, 11, 16, 0.95)");
-      bgGrad.addColorStop(0.5, "rgba(10, 16, 26, 0.98)");
-      bgGrad.addColorStop(1, "rgba(7, 18, 34, 1)");
+      bgGrad.addColorStop(0, pal.fluidBgStops[0]);
+      bgGrad.addColorStop(0.5, pal.fluidBgStops[1]);
+      bgGrad.addColorStop(1, pal.fluidBgStops[2]);
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, w, h);
 
-      // 1. Render Fluid Waves (Vibrant Aquatic Blue / Cyan)
+      // 1. Render Fluid Waves
       const waveConfigs = [
         {
-          color: "rgba(3, 105, 161, 0.28)", // Deep sky blue
+          color: pal.fluidWaves[0],
           baseY: h * 0.78,
           amplitude: 30 * intensity,
           frequency: 0.003,
@@ -138,7 +143,7 @@ export const FluidBackground: React.FC<FluidBackgroundProps> = ({
           phase: 0,
         },
         {
-          color: "rgba(14, 165, 233, 0.35)", // Electric cyan blue
+          color: pal.fluidWaves[1],
           baseY: h * 0.83,
           amplitude: 22 * intensity,
           frequency: 0.004,
@@ -146,7 +151,7 @@ export const FluidBackground: React.FC<FluidBackgroundProps> = ({
           phase: 2.0,
         },
         {
-          color: "rgba(56, 189, 248, 0.22)", // Bright sky cyan crest
+          color: pal.fluidWaves[2],
           baseY: h * 0.88,
           amplitude: 16 * intensity,
           frequency: 0.005,
@@ -207,9 +212,9 @@ export const FluidBackground: React.FC<FluidBackgroundProps> = ({
         // Droplet tear shape
         ctx.beginPath();
         ctx.arc(d.x, d.y, d.radius, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(56, 189, 248, ${d.alpha * 0.8})`;
-        ctx.shadowColor = "rgba(14, 165, 233, 0.7)";
-        ctx.shadowBlur = 6;
+        ctx.fillStyle = pal.fluidDropletFill;
+        ctx.shadowColor = pal.fluidDropletShadow;
+        ctx.shadowBlur = theme === "light" ? 3 : 6;
         ctx.fill();
         ctx.shadowBlur = 0;
 
@@ -235,9 +240,11 @@ export const FluidBackground: React.FC<FluidBackgroundProps> = ({
         ctx.beginPath();
         // Slightly squished ellipse for 3D perspective
         ctx.ellipse(r.x, r.y, r.radius, r.radius * 0.45, 0, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(56, 189, 248, ${r.alpha * 0.6})`;
+        ctx.strokeStyle = pal.fluidRippleStroke;
+        ctx.globalAlpha = Math.max(0.05, Math.min(1, r.alpha));
         ctx.lineWidth = 1.5;
         ctx.stroke();
+        ctx.globalAlpha = 1;
 
         if (r.radius >= r.maxRadius || r.alpha < 0.05) {
           ripples.splice(i, 1);
@@ -257,7 +264,7 @@ export const FluidBackground: React.FC<FluidBackgroundProps> = ({
       window.removeEventListener("pointerdown", handlePointerMove);
       cancelAnimationFrame(animationFrameId);
     };
-  }, [isExtractionActive, intensity]);
+  }, [isExtractionActive, intensity, theme]);
 
   return (
     <div

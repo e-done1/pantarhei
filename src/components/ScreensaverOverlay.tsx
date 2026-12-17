@@ -203,6 +203,7 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
 
   return (
     <div
+      data-keep-dark="true"
       onClick={dismissAndWake}
       className="fixed inset-0 z-50 overflow-hidden bg-black select-none cursor-pointer animate-in fade-in duration-700"
     >

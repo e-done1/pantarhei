@@ -511,6 +511,39 @@ test("O-Audit: DecaidClient discovery ?connect=false, usb-hds:any guard & savePr
   }
 });
 
+test("O-Audit: silent connectLiveMachine while disconnected skips 'connecting' state & UI jump notifications", async () => {
+  const origFetch = globalThis.fetch;
+  const observedStatuses: string[] = [];
+  decaid.disconnectLiveMachine();
+  assert.equal(decaid.getMachineStatus(), "disconnected");
+
+  const unsub = decaid.addDeviceListener(() => {
+    observedStatuses.push(decaid.getMachineStatus());
+  });
+
+  try {
+    globalThis.fetch = (async () => {
+      throw new Error("ECONNREFUSED");
+    }) as any;
+
+    // Silent background auto-reconnect while already disconnected must NOT flap through "connecting"
+    const silentOk = await decaid.connectLiveMachine("127.0.0.1", 8080, { silent: true });
+    assert.equal(silentOk, false);
+    assert.equal(decaid.getMachineStatus(), "disconnected");
+    assert.deepEqual(observedStatuses, [], "Silent retry while already disconnected emits 0 status-flap events");
+
+    // Manual non-silent connect must still transition through "connecting" -> "disconnected"
+    const manualOk = await decaid.connectLiveMachine("127.0.0.1", 8080);
+    assert.equal(manualOk, false);
+    assert.equal(observedStatuses[0], "connecting");
+    assert.equal(observedStatuses[observedStatuses.length - 1], "disconnected");
+  } finally {
+    unsub();
+    decaid.disconnectLiveMachine();
+    globalThis.fetch = origFetch;
+  }
+});
+
 // ---------------------------------------------------------------------------
 // G1–G14: Backup, Share URL, Step Markers, DYE2 & Simulator Tests
 // ---------------------------------------------------------------------------

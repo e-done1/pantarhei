@@ -5,6 +5,8 @@
  * Visualizer.coffee, Smart Grinder bridge, and custom .reaplugin packages.
  */
 
+import { createTimeoutSignal } from "../utils/timeoutSignal.ts";
+
 export interface DecaidPluginManifest {
   id: string;                         // Unique plugin ID (e.g. "dye2", "visualizer")
   name: string;                       // Display name
@@ -105,7 +107,7 @@ export async function discoverDecaidPlugins(baseUrl: string): Promise<DecaidPlug
     const res = await fetch(`${baseUrl}/api/v1/plugins`, {
       method: "GET",
       headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(3000),
+      signal: createTimeoutSignal(3000),
     });
 
     if (res.ok) {
@@ -138,7 +140,7 @@ export async function setDecaidPluginEnabled(
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(3000),
+        signal: createTimeoutSignal(3000),
       }
     );
     return res.ok;

@@ -105,6 +105,7 @@ class TelemetrySimulatorEngine {
   // Extraction Execution Variables
   private shotStartTime = 0;
   private targetYield = 36.0;
+  private rinseDurationSeconds = 3;
   private currentWeight = 0;
   private currentPressure = 0;
   private currentFlow = 0;
@@ -409,7 +410,7 @@ class TelemetrySimulatorEngine {
     const elapsed = (now - this.shotStartTime) / 1000;
     const targetGroup = this.machine.targetGroupTemp || 93.0;
     const targetSteam = this.machine.targetSteamTemp || 150.0;
-    if (elapsed >= 3.0) {
+    if (elapsed >= this.rinseDurationSeconds) {
       this.stop();
       return {
         timestamp: now,
@@ -473,7 +474,17 @@ class TelemetrySimulatorEngine {
     this.machine.state = "water";
   }
 
-  public startRinse(): void {
+  public setRinseDuration(seconds: number): void {
+    const parsed = Number(seconds);
+    this.rinseDurationSeconds = Number.isFinite(parsed)
+      ? Math.max(1, Math.min(30, parsed))
+      : 3;
+  }
+
+  public startRinse(durationSeconds?: number): void {
+    if (typeof durationSeconds === "number" && Number.isFinite(durationSeconds)) {
+      this.setRinseDuration(durationSeconds);
+    }
     this.shotStartTime = Date.now();
     this.machine.state = "rinse";
   }

@@ -51,6 +51,7 @@ export interface PantaBean {
   preferredProfileId?: string;        // Linked Decaid / DE1 profile hash or title
   preferredBasket?: "CB" | "NB" | string; // Preferred basket geometry
   baristaNotes?: string;              // Custom notes on puck prep, water recipe, or extraction tips
+  bagImageDataUrl?: string;           // Square-cropped bag avatar image captured from tablet/phone camera
   archived?: boolean;                 // Soft-archived when bag is empty
   createdAt: string;                  // ISO timestamp
   updatedAt: string;                  // ISO timestamp
@@ -210,6 +211,7 @@ export function createNewBeanEntry(params: {
   preferredProfileId?: string;
   preferredBasket?: string;
   baristaNotes?: string;
+  bagImageDataUrl?: string;
   archived?: boolean;
   createdAt?: string;
   updatedAt?: string;
@@ -230,8 +232,8 @@ export function createNewBeanEntry(params: {
     batchId: params.batchId,
     batches: params.batches,
     weightTracked: params.weightTracked,
-    name: params.name.trim() || "Untitled Lot",
-    roaster: params.roaster.trim() || "Unknown Roaster",
+    name: (params.name || "").trim() || "Untitled Lot",
+    roaster: (params.roaster || "").trim() || "Unknown Roaster",
     countryOfOrigin: params.countryOfOrigin?.trim() || "Single Origin",
     region: params.region?.trim() || undefined,
     farm: params.farm?.trim() || undefined,
@@ -261,6 +263,7 @@ export function createNewBeanEntry(params: {
     preferredProfileId: params.preferredProfileId,
     preferredBasket: params.preferredBasket,
     baristaNotes: params.baristaNotes,
+    ...(params.bagImageDataUrl ? { bagImageDataUrl: params.bagImageDataUrl } : {}),
     archived: Boolean(params.archived),
     createdAt: params.createdAt || now.toISOString(),
     updatedAt: params.updatedAt || now.toISOString(),
@@ -298,7 +301,7 @@ export function cloneBeanAsNewEntry(source: PantaBean, overrides?: Partial<Panta
     roastDate: overrides?.roastDate ?? todayStr,
     roastProfile: source.roastProfile,
     scaScore: normalizeScaScore(overrides?.scaScore ?? source.scaScore),
-    tastingNotes: [...source.tastingNotes],
+    tastingNotes: Array.isArray(source.tastingNotes) ? [...source.tastingNotes] : [],
     recommendedRestDays: source.recommendedRestDays,
     totalGrams: clonedTotal,
     remainingGrams: overrides?.remainingGrams ?? clonedTotal,
@@ -314,6 +317,7 @@ export function cloneBeanAsNewEntry(source: PantaBean, overrides?: Partial<Panta
     preferredProfileId: source.preferredProfileId,
     preferredBasket: source.preferredBasket,
     baristaNotes: source.baristaNotes,
+    ...(source.bagImageDataUrl ? { bagImageDataUrl: source.bagImageDataUrl } : {}),
     archived: false,
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
@@ -1051,6 +1055,9 @@ function mergeDuplicatePair(a: PantaBean, b: PantaBean): PantaBean {
     altitude: primary.altitude || secondary.altitude,
     cropYear: primary.cropYear || secondary.cropYear,
     baristaNotes: primary.baristaNotes || secondary.baristaNotes,
+    ...(primary.bagImageDataUrl || secondary.bagImageDataUrl
+      ? { bagImageDataUrl: primary.bagImageDataUrl || secondary.bagImageDataUrl }
+      : {}),
     preferredProfileId: primary.preferredProfileId || secondary.preferredProfileId,
     preferredBasket: primary.preferredBasket || secondary.preferredBasket,
     frozenDate: primary.isFrozen ? (primary.frozenDate || secondary.frozenDate) : primary.frozenDate,

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from "react";
+import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import type { PantaBean } from "../types/bean.ts";
 import type { ShotRecord } from "../types/shot.ts";
 import {
@@ -21,6 +21,8 @@ import {
   type FreezerEquipmentItem,
 } from "../types/equipment.ts";
 import { BeanSearchIndex } from "../services/beanSearch.ts";
+import { useTabletSearchMode } from "../hooks/useTabletSearchMode.ts";
+import { buildAvailableLetters, matchesInitialLetter } from "../utils/tabletSearch.ts";
 import {
   Search,
   Copy,
@@ -40,7 +42,9 @@ import {
   Zap,
   Thermometer,
   AlertTriangle,
+  Camera,
 } from "lucide-react";
+import { renderSquareBagAvatar } from "../services/companionBridge.ts";
 
 export interface NewBagFormPayload {
   weight: number;
@@ -100,7 +104,18 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRoaster, setSelectedRoaster] = useState<string | undefined>(undefined);
+  const [selectedLetter, setSelectedLetter] = useState<string | null>(null);
   const [inStockOnly, setInStockOnly] = useState(false);
+  const {
+    inputRef: searchInputRef,
+    isSearchFocused,
+    isKeyboardCompactMode,
+    handleFocus: handleSearchFocus,
+    handleBlur: handleSearchBlur,
+    dismissKeyboard,
+    handleSearchKeyDown,
+    handleListTouchMove,
+  } = useTabletSearchMode({ onClearQuery: () => setSearchQuery("") });
 
   // Add / Edit / Clone / Add New Bag Form State
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -150,6 +165,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
   const [formPreferredBasket, setFormPreferredBasket] = useState("CB");
   const [formPreferredProfileId, setFormPreferredProfileId] = useState("");
   const [formBaristaNotes, setFormBaristaNotes] = useState("");
+  const [formBagImageDataUrl, setFormBagImageDataUrl] = useState("");
   const [formTags, setFormTags] = useState<string[]>(["Floral", "Bergamot", "Stone Fruit"]);
   const [newTagInput, setNewTagInput] = useState("");
   const [isAddingTag, setIsAddingTag] = useState(false);
@@ -171,6 +187,23 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
   const equipmentInv = useMemo(() => loadEquipmentInventory(), [isOpen]);
   const freezersList: FreezerEquipmentItem[] = equipmentInv.freezers;
 
+  const closeFormReset = useCallback(() => {
+    setEditingBeanId(null);
+    setNewBagTargetBeanId(null);
+    setNewBagFallbackBean(null);
+    setIsCloningBean(false);
+    setSingleDoseWarning(null);
+    setNewTagInput("");
+    setIsAddingTag(false);
+    setIsFormOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) {
+      closeFormReset();
+    }
+  }, [isOpen, closeFormReset]);
+
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (ev: KeyboardEvent) => {
@@ -178,19 +211,14 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
       if (singleDoseWarning) {
         setSingleDoseWarning(null);
       } else if (isFormOpen) {
-        setNewBagTargetBeanId(null);
-        setNewBagFallbackBean(null);
-        setIsCloningBean(false);
-        setNewTagInput("");
-        setIsAddingTag(false);
-        setIsFormOpen(false);
+        closeFormReset();
       } else {
         onClose();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, singleDoseWarning, isFormOpen, onClose]);
+  }, [isOpen, singleDoseWarning, isFormOpen, onClose, closeFormReset]);
 
   const POPULAR_TASTING_TAGS = [
     "Floral",
@@ -228,7 +256,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
   const searchIndex = useMemo(() => new BeanSearchIndex(beans), [beans]);
 
   // Filtered beans (prioritize active & in-stock lots above 0g historical lots)
-  const filteredBeans = useMemo(() => {
+  const baseMatchedBeans = useMemo(() => {
     const matched = searchIndex.search(searchQuery, {
       roaster: selectedRoaster,
       inStock: inStockOnly ? true : undefined,
@@ -241,6 +269,20 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
       return bStock - aStock;
     });
   }, [searchIndex, searchQuery, selectedRoaster, inStockOnly, activeBeanId]);
+
+  const availableLetters = useMemo(
+    () => buildAvailableLetters(baseMatchedBeans.flatMap((b) => [b.name, b.roaster])),
+    [baseMatchedBeans]
+  );
+
+  const filteredBeans = useMemo(() => {
+    if (!selectedLetter) return baseMatchedBeans;
+    return baseMatchedBeans.filter(
+      (b) =>
+        matchesInitialLetter(b.name, selectedLetter) ||
+        matchesInitialLetter(b.roaster, selectedLetter)
+    );
+  }, [baseMatchedBeans, selectedLetter]);
 
   const uniqueRoasters = useMemo(() => searchIndex.getUniqueRoasters(), [searchIndex]);
 
@@ -277,6 +319,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     setFormPreferredBasket("CB");
     setFormPreferredProfileId("");
     setFormBaristaNotes("");
+    setFormBagImageDataUrl("");
     setFormTags([]);
     setFormRestDays("14");
     setFormIsFrozen(false);
@@ -324,6 +367,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     setFormPreferredBasket(bean.preferredBasket || "CB");
     setFormPreferredProfileId(bean.preferredProfileId || "");
     setFormBaristaNotes(bean.baristaNotes || "");
+    setFormBagImageDataUrl(bean.bagImageDataUrl || "");
     const tags = bean.tastingNotes && Array.isArray(bean.tastingNotes) ? [...bean.tastingNotes] : [];
     setFormTags(tags);
     setFormRestDays(String(bean.recommendedRestDays ?? 14));
@@ -397,6 +441,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     setFormPreferredBasket(source.preferredBasket || "CB");
     setFormPreferredProfileId(source.preferredProfileId || "");
     setFormBaristaNotes(source.baristaNotes || "");
+    setFormBagImageDataUrl(source.bagImageDataUrl || "");
     const tags = source.tastingNotes && Array.isArray(source.tastingNotes) ? [...source.tastingNotes] : [];
     setFormTags(tags);
     setFormRestDays(String(source.recommendedRestDays ?? 14));
@@ -460,13 +505,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
           freezerTempC: formIsFrozen ? safeFreezerTempNum : undefined,
         });
       }
-      setNewBagTargetBeanId(null);
-      setNewBagFallbackBean(null);
-      setIsCloningBean(false);
-      setSingleDoseWarning(null);
-      setNewTagInput("");
-      setIsAddingTag(false);
-      setIsFormOpen(false);
+      closeFormReset();
       return;
     }
 
@@ -505,6 +544,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
 
         let resolvedTotalGrams = nextTotal;
         let resolvedRemainingGrams = nextRemaining;
+        let resolvedBatchId = existing.batchId;
         let nextBatches = existing.batches
           ? existing.batches.map((b) => ({
               ...b,
@@ -532,6 +572,18 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
               activeBatch.extras = Object.keys(nextExtras).length > 0 ? nextExtras : undefined;
             }
           } else if (activeBatch) {
+            if (Number.isFinite(parsedNumericTotalGrams) && parsedNumericTotalGrams > 0) {
+              const prevActiveTotal = Math.round(
+                unarchivedBatches.reduce((s, b) => s + (b.weight ?? b.weightRemaining ?? 0), 0) * 10
+              ) / 10;
+              const totalDelta = Math.round((nextTotal - prevActiveTotal) * 10) / 10;
+              if (Math.abs(totalDelta) >= 0.1) {
+                activeBatch.weight = Math.max(
+                  activeBatch.weightRemaining ?? 0,
+                  Math.round(((activeBatch.weight ?? 250) + totalDelta) * 10) / 10
+                );
+              }
+            }
             // Distribute weight delta across active bags FIFO rather than dumping onto Bag 1
             let weightDelta = Math.round((nextRemaining - (existing.remainingGrams ?? 0)) * 10) / 10;
             if (weightDelta < 0) {
@@ -602,14 +654,33 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
             activeBatch.roastDate = formRoastDate;
             activeBatch.qualityScore = parsedScaScore;
             activeBatch.frozen = formIsFrozen;
-            activeBatch.frozenDate = formIsFrozen ? resolvedFrozenDate : undefined;
+            activeBatch.frozenDate = formIsFrozen
+              ? resolvedFrozenDate
+              : (activeBatch.frozenDate || existing.frozenDate);
             activeBatch.thawedDate = resolvedThawedDate;
             activeBatch.updatedAt = nowIso;
+          }
+
+          if (!formBagImageDataUrl) {
+            for (const b of nextBatches) {
+              if (b.extras && "bagImageDataUrl" in b.extras) {
+                const nextExtras = { ...b.extras };
+                delete nextExtras.bagImageDataUrl;
+                b.extras = Object.keys(nextExtras).length > 0 ? nextExtras : undefined;
+              }
+            }
+          }
+
+          const currentBatchObj = nextBatches.find((b) => b.id === resolvedBatchId);
+          if (!currentBatchObj || currentBatchObj.archived) {
+            const firstUnarchived = nextBatches.find((b) => !b.archived);
+            if (firstUnarchived) resolvedBatchId = firstUnarchived.id;
           }
         }
 
         const updated: PantaBean = {
           ...existing,
+          batchId: resolvedBatchId,
           name: formName.trim() || "Untitled Lot",
           roaster: formRoaster.trim() || "Unknown Roaster",
           countryOfOrigin: formCountry.trim() || "Single Origin",
@@ -634,6 +705,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
           preferredBasket: formPreferredBasket.trim() || undefined,
           preferredProfileId: formPreferredProfileId.trim() || undefined,
           baristaNotes: formBaristaNotes.trim() || undefined,
+          bagImageDataUrl: formBagImageDataUrl || undefined,
           tastingNotes: notesArray,
           recommendedRestDays: safeRestDays,
           isFrozen: formIsFrozen,
@@ -688,6 +760,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
         preferredBasket: formPreferredBasket,
         preferredProfileId: formPreferredProfileId,
         baristaNotes: formBaristaNotes,
+        ...(formBagImageDataUrl ? { bagImageDataUrl: formBagImageDataUrl } : {}),
         tastingNotes: notesArray,
         recommendedRestDays: safeRestDays,
         isFrozen: formIsFrozen,
@@ -701,13 +774,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
       onSelectBean(newEntry);
     }
 
-    setIsCloningBean(false);
-    setSingleDoseWarning(null);
-    setNewBagTargetBeanId(null);
-    setNewBagFallbackBean(null);
-    setNewTagInput("");
-    setIsAddingTag(false);
-    setIsFormOpen(false);
+    closeFormReset();
   };
 
   // Validate single-dose portion consistency before saving
@@ -764,7 +831,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
           : "w-[520px] h-full bg-decent-surface border-r border-decent-border shadow-2xl flex flex-col p-5 min-h-0 select-none"
       }
     >
-        {/* Header with Total Available Weight */}
+        {/* Header with Total Available Weight (auto-collapses during touch keyboard search) */}
+        {(isFormOpen || !isKeyboardCompactMode) && (
         <div className="flex items-center justify-between pb-3 border-b border-decent-border/60 shrink-0">
           <div>
             <h2 className="text-base font-bold text-white flex items-center space-x-2">
@@ -805,6 +873,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
             </button>
           </div>
         </div>
+        )}
 
         {/* VIEW 1: ADD OR EDIT COFFEE FORM */}
         {isFormOpen ? (
@@ -812,15 +881,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
             <div className="flex items-center justify-between pb-1 border-b border-decent-border/40">
               <button
                 type="button"
-                onClick={() => {
-                  setNewBagTargetBeanId(null);
-                  setNewBagFallbackBean(null);
-                  setIsCloningBean(false);
-                  setSingleDoseWarning(null);
-                  setNewTagInput("");
-                  setIsAddingTag(false);
-                  setIsFormOpen(false);
-                }}
+                onClick={closeFormReset}
                 className="flex items-center space-x-1 text-xs text-decent-muted hover:text-white transition-all cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
@@ -849,6 +910,48 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
 
             {!newBagTargetBean && (
             <>
+            {/* Bag Photo Avatar (Manual camera/file photo crop — zero AI extraction) */}
+            <div className="flex items-center space-x-3 p-2.5 rounded-xl bg-decent-dark/60 border border-decent-border/60">
+              <label className="w-12 h-12 rounded-xl bg-slate-900 border border-dashed border-amber-400/60 flex flex-col items-center justify-center overflow-hidden cursor-pointer shrink-0">
+                {formBagImageDataUrl ? (
+                  <img src={formBagImageDataUrl} alt="Coffee bag" className="w-full h-full object-cover" />
+                ) : (
+                  <>
+                    <Camera className="w-4 h-4 text-amber-400" />
+                    <span className="text-[8px] text-amber-300 mt-0.5">Bag</span>
+                  </>
+                )}
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    try {
+                      const cropped = await renderSquareBagAvatar(file, 224, 0.78);
+                      setFormBagImageDataUrl(cropped);
+                    } catch {}
+                  }}
+                  className="hidden"
+                />
+              </label>
+              <div className="flex-1 min-w-0">
+                <div className="text-[11px] font-semibold text-white">Coffee Bag Photo</div>
+                <div className="text-[10px] text-decent-muted">
+                  Optional square thumbnail shown on your Bean Cellar &amp; Left Pane card.
+                </div>
+              </div>
+              {formBagImageDataUrl && (
+                <button
+                  type="button"
+                  onClick={() => setFormBagImageDataUrl("")}
+                  className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300 cursor-pointer shrink-0"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
             {/* Coffee Name & Roaster */}
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -1672,15 +1775,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
             <div className="pt-2 flex items-center justify-end space-x-2 border-t border-decent-border/50">
               <button
                 type="button"
-                onClick={() => {
-                  setNewBagTargetBeanId(null);
-                  setNewBagFallbackBean(null);
-                  setIsCloningBean(false);
-                  setSingleDoseWarning(null);
-                  setNewTagInput("");
-                  setIsAddingTag(false);
-                  setIsFormOpen(false);
-                }}
+                onClick={closeFormReset}
                 className="px-4 py-2 rounded-xl bg-decent-dark border border-decent-border text-xs font-semibold text-decent-muted hover:text-white transition-all cursor-pointer"
               >
                 Cancel
@@ -1702,19 +1797,55 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
         ) : (
           /* VIEW 2: COFFEE INVENTORY LIST */
           <>
-            {/* Multi-Token Search Bar */}
-            <div className="my-2.5 relative shrink-0">
+            {/* Multi-Token Search Bar with Tablet Keyboard Controls */}
+            <div className={`${isKeyboardCompactMode ? "mb-2" : "my-2.5"} relative shrink-0`}>
               <Search className="w-4 h-4 absolute left-3 top-2.5 text-decent-muted" />
               <input
+                ref={searchInputRef}
                 type="text"
+                enterKeyHint="search"
+                autoComplete="off"
+                spellCheck={false}
+                onFocus={handleSearchFocus}
+                onBlur={handleSearchBlur}
+                onKeyDown={handleSearchKeyDown}
                 placeholder="Search farm, varietal, roaster, origin, altitude..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-4 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-xs text-white placeholder-decent-muted focus:outline-none focus:border-amber-500/70"
+                className="w-full pl-9 pr-32 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-xs text-white placeholder-decent-muted focus:outline-none focus:border-amber-500/70"
               />
+              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center space-x-1.5">
+                {isKeyboardCompactMode && (
+                  <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-amber-300">
+                    {filteredBeans.length}
+                  </span>
+                )}
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setSearchQuery("")}
+                    aria-label="Clear bean search"
+                    className="p-0.5 rounded-md text-decent-muted hover:text-white hover:bg-slate-800 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                {isSearchFocused && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={dismissKeyboard}
+                    className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-[10.5px] font-bold text-amber-300 hover:bg-amber-500/30 cursor-pointer"
+                  >
+                    Done
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Facet Chips */}
+            {!isKeyboardCompactMode && (
             <div className="flex items-center space-x-1.5 overflow-x-auto pb-1.5 mb-1.5 shrink-0">
               <button
                 type="button"
@@ -1742,9 +1873,44 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                 </button>
               ))}
             </div>
+            )}
+
+            {/* Zero-Keyboard A–Z Quick-Jump Strip */}
+            {!isKeyboardCompactMode && availableLetters.length > 1 && (
+              <div className="flex items-center gap-1 overflow-x-auto pb-1.5 mb-1.5 shrink-0 no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => setSelectedLetter(null)}
+                  className={`px-2 py-0.5 rounded-md border text-[10px] font-bold shrink-0 cursor-pointer transition-colors ${
+                    selectedLetter === null
+                      ? "bg-amber-500/25 border-amber-400 text-amber-300"
+                      : "bg-decent-dark border-decent-border text-decent-muted hover:text-white"
+                  }`}
+                >
+                  A–Z
+                </button>
+                {availableLetters.map((letter) => (
+                  <button
+                    key={letter}
+                    type="button"
+                    onClick={() => setSelectedLetter((prev) => (prev === letter ? null : letter))}
+                    className={`min-w-[24px] px-1.5 py-0.5 rounded-md border text-[10px] font-mono font-bold shrink-0 cursor-pointer transition-colors ${
+                      selectedLetter === letter
+                        ? "bg-amber-500/30 border-amber-400 text-amber-300"
+                        : "bg-decent-dark border-decent-border text-decent-muted hover:text-white"
+                    }`}
+                  >
+                    {letter}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Beans List with Available Weight Indicators */}
-            <div className={`flex-1 overflow-y-auto space-y-2.5 pr-1 min-h-0 ${embedded ? "grid grid-cols-1 md:grid-cols-2 gap-2.5 space-y-0" : ""}`}>
+            <div
+              onTouchMove={handleListTouchMove}
+              className={`flex-1 overflow-y-auto space-y-2.5 pr-1 min-h-0 ${embedded ? "grid grid-cols-1 md:grid-cols-2 gap-2.5 space-y-0" : ""}`}
+            >
               {filteredBeans.length === 0 ? (
                 <div className="md:col-span-2 col-span-full h-48 flex flex-col items-center justify-center text-center p-4 rounded-2xl bg-decent-dark/40 border border-decent-border/40">
                   <Coffee className="w-8 h-8 text-decent-muted mb-2 opacity-50" />
@@ -1784,7 +1950,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                           onClose();
                         }
                       }}
-                      className={`p-3.5 rounded-2xl border transition-all cursor-pointer ${
+                      className={`${isKeyboardCompactMode ? "p-2.5" : "p-3.5"} rounded-2xl border transition-all cursor-pointer ${
                         isSelected
                           ? "bg-amber-950/20 border-amber-500/80 shadow-md"
                           : "bg-decent-card border-decent-border/60 hover:border-slate-500"
@@ -1792,8 +1958,17 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                     >
                       {/* Top Row: Roaster, Storage & Days After Roast & Active Badge */}
                       <div className="flex items-center justify-between text-xs mb-1">
-                        <span className="font-semibold text-amber-400">{b.roaster}</span>
-                        <div className="flex items-center space-x-2">
+                        <span className="font-semibold text-amber-400 truncate">{b.roaster}</span>
+                        <div className="flex items-center space-x-2 shrink-0">
+                          {isKeyboardCompactMode ? (
+                            <span
+                              className={`text-[10.5px] font-mono font-bold px-2 py-0.5 rounded-full bg-decent-dark border border-decent-border ${
+                                remainingGrams > 0 ? "text-emerald-400" : "text-slate-400"
+                              }`}
+                            >
+                              {remainingGrams > 0 ? `${remainingGrams}g` : "0g"}
+                            </span>
+                          ) : (
                           <div className="flex items-center flex-wrap gap-1 text-[10px] px-2 py-0.5 rounded-full bg-decent-dark border border-decent-border">
                             <span className="font-mono text-slate-300 font-medium">{rest.roastAgeText}</span>
                             <span className="text-decent-muted">·</span>
@@ -1816,6 +1991,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                               </>
                             )}
                           </div>
+                          )}
                           {isSelected && (
                             <span className="flex items-center text-emerald-400 text-xs font-bold">
                               <Check className="w-3.5 h-3.5 mr-0.5" /> Active
@@ -1825,213 +2001,224 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                       </div>
 
                       {/* Bean Name */}
-                      <div className="flex items-center space-x-1.5">
+                      <div className="flex items-center space-x-2">
+                        {!isKeyboardCompactMode && b.bagImageDataUrl && (
+                          <img
+                            src={b.bagImageDataUrl}
+                            alt={b.name}
+                            className="w-8 h-8 rounded-lg object-cover border border-amber-500/40 shrink-0"
+                          />
+                        )}
                         <div className="text-sm font-bold text-white truncate">{b.name}</div>
                         {b.isFrozen && (
                           <Snowflake className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
                         )}
-                        {b.roastProfile && (
+                        {!isKeyboardCompactMode && b.roastProfile && (
                           <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-mono shrink-0">
                             {b.roastProfile}
                           </span>
                         )}
-                        {typeof b.scaScore === "number" && b.scaScore > 0 && (
+                        {!isKeyboardCompactMode && typeof b.scaScore === "number" && b.scaScore > 0 && (
                           <span className="text-[9.5px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 font-mono font-bold shrink-0">
                             SCA {b.scaScore}
                           </span>
                         )}
                       </div>
 
-                      {/* Origin & Terroir */}
-                      <div className="text-xs text-decent-muted mt-0.5">
-                        {b.countryOfOrigin}
-                        {b.region ? ` · ${b.region}` : ""}
-                        {b.farm ? ` · ${b.farm}` : ""}
-                        {b.altitude ? ` · ${b.altitude}` : ""}
-                        {b.cropYear ? ` · ${b.cropYear}` : ""}
-                      </div>
+                      {!isKeyboardCompactMode && (
+                        <>
+                          {/* Origin & Terroir */}
+                          <div className="text-xs text-decent-muted mt-0.5">
+                            {b.countryOfOrigin}
+                            {b.region ? ` · ${b.region}` : ""}
+                            {b.farm ? ` · ${b.farm}` : ""}
+                            {b.altitude ? ` · ${b.altitude}` : ""}
+                            {b.cropYear ? ` · ${b.cropYear}` : ""}
+                          </div>
 
-                      <div className="text-[11px] text-decent-muted mt-0.5">
-                        Varietals: <span className="text-slate-300 font-medium">{formatVarietals(b.varietal)}</span> · {b.process}
-                      </div>
+                          <div className="text-[11px] text-decent-muted mt-0.5">
+                            Varietals: <span className="text-slate-300 font-medium">{formatVarietals(b.varietal)}</span> · {b.process}
+                          </div>
 
-                      {/* Associated Coffee Tags / Tasting Notes */}
-                      {b.tastingNotes && b.tastingNotes.length > 0 && (
-                        <div className="flex flex-wrap gap-1 mt-1.5">
-                          {b.tastingNotes.map((note) => (
-                            <span
-                              key={note}
-                              className="text-[9.5px] px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/25"
-                            >
-                              {note}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* TOTAL AVAILABLE WEIGHT & PERCENTAGE PROGRESS BAR */}
-                      <div className="mt-2 pt-2 border-t border-decent-border/40">
-                        <div className="flex items-center justify-between text-xs font-mono">
-                          <span className="text-decent-muted flex items-center space-x-1">
-                            <Scale className="w-3 h-3 text-amber-400" />
-                            <span>Available Weight:</span>
-                            {stats.activeBagsCount > 1 && (
-                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                                {stats.activeBagsCount} bags
-                              </span>
-                            )}
-                          </span>
-                          {remainingGrams > 0 ? (
-                            <span className="font-bold text-white flex items-center gap-1.5 flex-wrap justify-end">
-                              <span>
-                                <span className={remainingGrams < 50 ? "text-red-400" : "text-emerald-400"}>
-                                  {remainingGrams}g
-                                </span>{" "}
-                                / {totalLabel}{" "}
-                                <span className="text-[10px] text-decent-muted font-normal">
-                                  ({pctRemaining}%)
-                                </span>
-                              </span>
-                              {typeof b.singleDosePortions === "number" && (
+                          {/* Associated Coffee Tags / Tasting Notes */}
+                          {b.tastingNotes && b.tastingNotes.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-1.5">
+                              {b.tastingNotes.map((note) => (
                                 <span
-                                  className={`text-[10px] px-1.5 py-0.2 rounded border font-bold ${
-                                    b.singleDosePortions > 0
-                                      ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/35"
-                                      : "bg-slate-800/80 text-slate-400 border-slate-700"
-                                  }`}
+                                  key={note}
+                                  className="text-[9.5px] px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/25"
                                 >
-                                  {b.singleDosePortions}{" "}
-                                  {b.singleDosePortions === 1 ? "dose" : "doses"}
+                                  {note}
                                 </span>
-                              )}
-                            </span>
-                          ) : (
-                            <span className="font-semibold text-slate-400 flex items-center gap-1.5">
-                              <span>0g · Finished</span>
-                              {typeof b.singleDosePortions === "number" && (
-                                <span
-                                  className={`text-[10px] px-1.5 py-0.2 rounded border font-bold ${
-                                    b.singleDosePortions > 0
-                                      ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/35"
-                                      : "bg-slate-800/80 text-slate-400 border-slate-700"
-                                  }`}
-                                >
-                                  {b.singleDosePortions}{" "}
-                                  {b.singleDosePortions === 1 ? "dose" : "doses"}
-                                </span>
-                              )}
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Progress bar */}
-                        <div className="w-full bg-decent-dark rounded-full h-1.5 mt-1 overflow-hidden border border-white/5">
-                          <div
-                            className={`h-full rounded-full transition-all ${
-                              pctRemaining > 45 ? "bg-emerald-500" : pctRemaining > 15 ? "bg-amber-500" : "bg-red-500"
-                            }`}
-                            style={{ width: `${Math.min(100, Math.max(0, pctRemaining))}%` }}
-                          />
-                        </div>
-
-                        {/* Active Bag Breakdown by Roast Date when multiple bags are open */}
-                        {(() => {
-                          const activeBags = (b.batches || []).filter(
-                            (batch) => !batch.archived && (batch.weightRemaining ?? batch.weight ?? 0) > 0
-                          );
-                          if (activeBags.length <= 1) return null;
-                          return (
-                            <div className="mt-1.5 flex flex-wrap gap-1">
-                              {activeBags.map((bag, bagIdx) => {
-                                const rem = Math.round((bag.weightRemaining ?? bag.weight ?? 0) * 10) / 10;
-                                const label = bag.roastDate ? bag.roastDate.split("T")[0] : `Bag ${bagIdx + 1}`;
-                                return (
-                                  <span
-                                    key={bag.id}
-                                    className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-decent-dark/80 border border-decent-border/60 text-slate-300"
-                                  >
-                                    {label}: <span className="text-emerald-400 font-semibold">{rem}g</span>
-                                  </span>
-                                );
-                              })}
+                              ))}
                             </div>
-                          );
-                        })()}
+                          )}
 
-                        {/* Lifetime Consumption History */}
-                        {(stats.totalConsumedGrams > 0 || stats.shotCount > 0 || stats.bagsCount > 0) && (
-                          <div className="mt-1.5 text-[10.5px] font-mono text-slate-400 flex items-center flex-wrap gap-x-1.5">
-                            <span className="text-slate-300 font-semibold">Consumed: {consumedLabel}</span>
-                            {stats.bagsCount > 0 && (
-                              <>
-                                <span>·</span>
-                                <span>{stats.bagsCount} {stats.bagsCount === 1 ? "bag" : "bags"}</span>
-                              </>
-                            )}
-                            {stats.shotCount > 0 && (
-                              <>
-                                <span>·</span>
-                                <span>{stats.shotCount} {stats.shotCount === 1 ? "shot" : "shots"}</span>
-                              </>
+                          {/* TOTAL AVAILABLE WEIGHT & PERCENTAGE PROGRESS BAR */}
+                          <div className="mt-2 pt-2 border-t border-decent-border/40">
+                            <div className="flex items-center justify-between text-xs font-mono">
+                              <span className="text-decent-muted flex items-center space-x-1">
+                                <Scale className="w-3 h-3 text-amber-400" />
+                                <span>Available Weight:</span>
+                                {stats.activeBagsCount > 1 && (
+                                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                    {stats.activeBagsCount} bags
+                                  </span>
+                                )}
+                              </span>
+                              {remainingGrams > 0 ? (
+                                <span className="font-bold text-white flex items-center gap-1.5 flex-wrap justify-end">
+                                  <span>
+                                    <span className={remainingGrams < 50 ? "text-red-400" : "text-emerald-400"}>
+                                      {remainingGrams}g
+                                    </span>{" "}
+                                    / {totalLabel}{" "}
+                                    <span className="text-[10px] text-decent-muted font-normal">
+                                      ({pctRemaining}%)
+                                    </span>
+                                  </span>
+                                  {typeof b.singleDosePortions === "number" && (
+                                    <span
+                                      className={`text-[10px] px-1.5 py-0.2 rounded border font-bold ${
+                                        b.singleDosePortions > 0
+                                          ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/35"
+                                          : "bg-slate-800/80 text-slate-400 border-slate-700"
+                                      }`}
+                                    >
+                                      {b.singleDosePortions}{" "}
+                                      {b.singleDosePortions === 1 ? "dose" : "doses"}
+                                    </span>
+                                  )}
+                                </span>
+                              ) : (
+                                <span className="font-semibold text-slate-400 flex items-center gap-1.5">
+                                  <span>0g · Finished</span>
+                                  {typeof b.singleDosePortions === "number" && (
+                                    <span
+                                      className={`text-[10px] px-1.5 py-0.2 rounded border font-bold ${
+                                        b.singleDosePortions > 0
+                                          ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/35"
+                                          : "bg-slate-800/80 text-slate-400 border-slate-700"
+                                      }`}
+                                    >
+                                      {b.singleDosePortions}{" "}
+                                      {b.singleDosePortions === 1 ? "dose" : "doses"}
+                                    </span>
+                                  )}
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Progress bar */}
+                            <div className="w-full bg-decent-dark rounded-full h-1.5 mt-1 overflow-hidden border border-white/5">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  pctRemaining > 45 ? "bg-emerald-500" : pctRemaining > 15 ? "bg-amber-500" : "bg-red-500"
+                                }`}
+                                style={{ width: `${Math.min(100, Math.max(0, pctRemaining))}%` }}
+                              />
+                            </div>
+
+                            {/* Active Bag Breakdown by Roast Date when multiple bags are open */}
+                            {(() => {
+                              const activeBags = (b.batches || []).filter(
+                                (batch) => !batch.archived && (batch.weightRemaining ?? batch.weight ?? 0) > 0
+                              );
+                              if (activeBags.length <= 1) return null;
+                              return (
+                                <div className="mt-1.5 flex flex-wrap gap-1">
+                                  {activeBags.map((bag, bagIdx) => {
+                                    const rem = Math.round((bag.weightRemaining ?? bag.weight ?? 0) * 10) / 10;
+                                    const label = bag.roastDate ? bag.roastDate.split("T")[0] : `Bag ${bagIdx + 1}`;
+                                    return (
+                                      <span
+                                        key={bag.id}
+                                        className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-decent-dark/80 border border-decent-border/60 text-slate-300"
+                                      >
+                                        {label}: <span className="text-emerald-400 font-semibold">{rem}g</span>
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              );
+                            })()}
+
+                            {/* Lifetime Consumption History */}
+                            {(stats.totalConsumedGrams > 0 || stats.shotCount > 0 || stats.bagsCount > 0) && (
+                              <div className="mt-1.5 text-[10.5px] font-mono text-slate-400 flex items-center flex-wrap gap-x-1.5">
+                                <span className="text-slate-300 font-semibold">Consumed: {consumedLabel}</span>
+                                {stats.bagsCount > 0 && (
+                                  <>
+                                    <span>·</span>
+                                    <span>{stats.bagsCount} {stats.bagsCount === 1 ? "bag" : "bags"}</span>
+                                  </>
+                                )}
+                                {stats.shotCount > 0 && (
+                                  <>
+                                    <span>·</span>
+                                    <span>{stats.shotCount} {stats.shotCount === 1 ? "shot" : "shots"}</span>
+                                  </>
+                                )}
+                              </div>
                             )}
                           </div>
-                        )}
-                      </div>
 
-                      {/* Action Bar: Quick -18g dose, + Bag, Edit, Clone */}
-                      <div className="mt-2.5 pt-2 border-t border-decent-border/40 flex items-center justify-between">
-                        {remainingGrams > 0 || (typeof b.singleDosePortions === "number" && b.singleDosePortions > 0) ? (
-                          <button
-                            type="button"
-                            onClick={(e) => handleQuickDeduct(e, b)}
-                            className="text-[10.5px] font-mono text-decent-muted hover:text-white px-2 py-0.5 rounded-md bg-decent-dark hover:bg-slate-800 border border-decent-border transition-all active:scale-95"
-                            title="Deduct single shot dose from bag"
-                          >
-                            {typeof b.singleDosePortions === "number" && b.singleDosePortions > 0
-                              ? `-1 dose (-${Number((b.targetDose || 18.0).toFixed(1))}g)`
-                              : `-${Number((b.targetDose || 18.0).toFixed(1))}g shot`}
-                          </button>
-                        ) : (
-                          <span className="text-[10px] font-mono text-slate-500">Out of stock</span>
-                        )}
+                          {/* Action Bar: Quick -18g dose, + Bag, Edit, Clone */}
+                          <div className="mt-2.5 pt-2 border-t border-decent-border/40 flex items-center justify-between">
+                            {remainingGrams > 0 || (typeof b.singleDosePortions === "number" && b.singleDosePortions > 0) ? (
+                              <button
+                                type="button"
+                                onClick={(e) => handleQuickDeduct(e, b)}
+                                className="text-[10.5px] font-mono text-decent-muted hover:text-white px-2 py-0.5 rounded-md bg-decent-dark hover:bg-slate-800 border border-decent-border transition-all active:scale-95"
+                                title="Deduct single shot dose from bag"
+                              >
+                                {typeof b.singleDosePortions === "number" && b.singleDosePortions > 0
+                                  ? `-1 dose (-${Number((b.targetDose || 18.0).toFixed(1))}g)`
+                                  : `-${Number((b.targetDose || 18.0).toFixed(1))}g shot`}
+                              </button>
+                            ) : (
+                              <span className="text-[10px] font-mono text-slate-500">Out of stock</span>
+                            )}
 
-                        <div className="flex items-center space-x-1.5">
-                          {/* Add New Bag */}
-                          {onAddNewBag && (
-                            <button
-                              type="button"
-                              onClick={(e) => handleOpenNewBagForm(e, b)}
-                              className="text-[11px] font-semibold text-amber-300 hover:text-amber-200 flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-amber-950/30 border border-amber-700/40 hover:bg-amber-900/40 transition-all active:scale-95"
-                              title="Add another bag of this coffee while keeping consumption history"
-                            >
-                              <Plus className="w-3 h-3" />
-                              <span>Bag</span>
-                            </button>
-                          )}
+                            <div className="flex items-center space-x-1.5">
+                              {/* Add New Bag */}
+                              {onAddNewBag && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleOpenNewBagForm(e, b)}
+                                  className="text-[11px] font-semibold text-amber-300 hover:text-amber-200 flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-amber-950/30 border border-amber-700/40 hover:bg-amber-900/40 transition-all active:scale-95"
+                                  title="Add another bag of this coffee while keeping consumption history"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>Bag</span>
+                                </button>
+                              )}
 
-                          {/* Edit Bean */}
-                          <button
-                            type="button"
-                            onClick={(e) => handleOpenEditForm(e, b)}
-                            className="text-[11px] font-semibold text-slate-300 hover:text-white flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-decent-dark hover:bg-slate-800 border border-decent-border transition-all active:scale-95"
-                            title="Edit this coffee's parameters or weight"
-                          >
-                            <Pencil className="w-3 h-3" />
-                            <span>Edit</span>
-                          </button>
+                              {/* Edit Bean */}
+                              <button
+                                type="button"
+                                onClick={(e) => handleOpenEditForm(e, b)}
+                                className="text-[11px] font-semibold text-slate-300 hover:text-white flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-decent-dark hover:bg-slate-800 border border-decent-border transition-all active:scale-95"
+                                title="Edit this coffee's parameters or weight"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>Edit</span>
+                              </button>
 
-                          {/* Clone as New Batch */}
-                          <button
-                            type="button"
-                            onClick={(e) => handleClone(e, b)}
-                            className="text-[11px] font-semibold text-sky-400 hover:text-sky-300 flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-sky-950/40 border border-sky-800/40 hover:bg-sky-900/40 transition-all active:scale-95"
-                            title="Clone as new coffee lot"
-                          >
-                            <Copy className="w-3 h-3" />
-                            <span>Clone</span>
-                          </button>
-                        </div>
-                      </div>
+                              {/* Clone as New Batch */}
+                              <button
+                                type="button"
+                                onClick={(e) => handleClone(e, b)}
+                                className="text-[11px] font-semibold text-sky-400 hover:text-sky-300 flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-sky-950/40 border border-sky-800/40 hover:bg-sky-900/40 transition-all active:scale-95"
+                                title="Clone as new coffee lot"
+                              >
+                                <Copy className="w-3 h-3" />
+                                <span>Clone</span>
+                              </button>
+                            </div>
+                          </div>
+                        </>
+                      )}
                     </div>
                   );
                 })

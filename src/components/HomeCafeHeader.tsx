@@ -11,6 +11,7 @@ import {
   Thermometer,
   CheckCircle2,
   Moon,
+  Sun,
   PowerOff,
   AlertTriangle,
   Droplet,
@@ -18,6 +19,7 @@ import {
   Flame,
 } from "lucide-react";
 import { activityBadgeLabel, type MachineActivity } from "../services/machineActivity.ts";
+import { adaptColorForTheme, type AppTheme } from "../utils/themePalette.ts";
 
 interface HomeCafeHeaderProps {
   config: CafeHeaderConfig;
@@ -38,6 +40,8 @@ interface HomeCafeHeaderProps {
   machineActivity?: MachineActivity;
   isSimplicityMode?: boolean;
   onToggleSimplicityMode?: () => void;
+  theme?: AppTheme;
+  onToggleTheme?: () => void;
 }
 
 export const HomeCafeHeader: React.FC<HomeCafeHeaderProps> = ({
@@ -59,6 +63,8 @@ export const HomeCafeHeader: React.FC<HomeCafeHeaderProps> = ({
   machineActivity,
   isSimplicityMode = false,
   onToggleSimplicityMode,
+  theme = "dark",
+  onToggleTheme,
 }) => {
   const isCompactHeight = typeof window !== "undefined" && window.innerHeight < 650;
   const fit = calculateHeaderFit(config, {
@@ -76,54 +82,62 @@ export const HomeCafeHeader: React.FC<HomeCafeHeaderProps> = ({
         maxHeight: `${Math.max(52, fit.maxAllowedHeight)}px`,
       }}
     >
-      {/* 1. Left Corner: Clock & Saab-Inspired Simplicity Mode Toggle */}
+      {/* 1. Left Corner: Single Target-Mode Clock Toggle + Moon/Sun Theme Toggle */}
       <div className="flex items-center space-x-1.5 shrink-0 z-20">
         {isSimplicityMode ? (
-          <>
-            <div
-              className="flex items-center space-x-1.5 px-2 py-0.5 rounded-xl bg-slate-900 border border-slate-700/90 shadow-sm"
-              title="Simplicity Mode active"
-            >
-              <AnalogClock size={32} muted={false} paletteId={clockPaletteId} />
-              <span className="hidden sm:inline text-[9.5px] font-mono font-bold uppercase tracking-widest text-amber-300/90">
-                Simple
-              </span>
-            </div>
-            {onToggleSimplicityMode && (
-              <button
-                type="button"
-                onClick={onToggleSimplicityMode}
-                aria-pressed={true}
-                aria-label="Switch back to Advanced View"
-                title="Switch back to Advanced View (Standard Telemetry)"
-                className="px-2 py-1 rounded-xl bg-slate-900/50 hover:bg-slate-800/80 border border-slate-800 hover:border-slate-600 opacity-60 hover:opacity-100 grayscale hover:grayscale-0 transition-all cursor-pointer active:scale-95 flex items-center space-x-1.5 focus:outline-none"
-              >
-                <DigitalClock paletteId={clockPaletteId} compact miniMuted />
-                <span className="text-[9.5px] font-mono font-bold uppercase tracking-widest text-slate-400">
-                  Advanced View
-                </span>
-              </button>
-            )}
-          </>
+          <button
+            type="button"
+            onClick={onToggleSimplicityMode}
+            disabled={!onToggleSimplicityMode}
+            aria-pressed={true}
+            aria-label="Switch to Advanced View"
+            title="Switch to Advanced View (Standard Telemetry)"
+            className="px-2 py-0.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/90 hover:border-amber-400/70 shadow-sm transition-all cursor-pointer active:scale-95 flex items-center space-x-1.5 focus:outline-none disabled:cursor-default"
+          >
+            <DigitalClock paletteId={clockPaletteId} compact theme={theme} />
+          </button>
         ) : (
-          <>
-            <DigitalClock paletteId={clockPaletteId} compact />
-            {onToggleSimplicityMode && (
-              <button
-                type="button"
-                onClick={onToggleSimplicityMode}
-                aria-pressed={false}
-                aria-label="Switch to Simplicity Mode"
-                title="Simplicity Mode (Saab Night-Panel view with 4 shot presets)"
-                className="px-2 py-1 rounded-xl bg-slate-900/50 hover:bg-slate-800/80 border border-slate-800 hover:border-slate-600 opacity-55 hover:opacity-100 grayscale hover:grayscale-0 transition-all cursor-pointer active:scale-95 flex items-center space-x-1.5"
-              >
-                <AnalogClock size={24} muted paletteId={clockPaletteId} />
-                <span className="text-[9.5px] font-mono font-bold uppercase tracking-widest text-slate-400">
-                  Simple
+          <button
+            type="button"
+            onClick={onToggleSimplicityMode}
+            disabled={!onToggleSimplicityMode}
+            aria-pressed={false}
+            aria-label="Switch to Simplicity Mode"
+            title="Switch to Simplicity Mode (Saab Night-Panel view with 4 shot presets)"
+            className="px-2 py-0.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/90 hover:border-amber-400/70 shadow-sm transition-all cursor-pointer active:scale-95 flex items-center space-x-1.5 focus:outline-none disabled:cursor-default"
+          >
+            <AnalogClock size={30} muted={false} paletteId={clockPaletteId} theme={theme} />
+            <span className="hidden sm:inline text-[9.5px] font-mono font-bold uppercase tracking-widest text-slate-300">
+              Simple
+            </span>
+          </button>
+        )}
+
+        {onToggleTheme && (
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-pressed={theme === "light"}
+            aria-label={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}
+            title={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}
+            className="px-2.5 h-8 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/90 hover:border-amber-400/70 flex items-center justify-center space-x-1.5 shadow-sm transition-all cursor-pointer active:scale-95 focus:outline-none"
+          >
+            {theme === "dark" ? (
+              <>
+                <Sun className="w-4 h-4 text-amber-400 shrink-0" />
+                <span className="hidden sm:inline text-[9.5px] font-mono font-bold uppercase tracking-widest text-slate-300 whitespace-nowrap">
+                  Light Theme
                 </span>
-              </button>
+              </>
+            ) : (
+              <>
+                <Moon className="w-4 h-4 text-indigo-400 shrink-0" />
+                <span className="hidden sm:inline text-[9.5px] font-mono font-bold uppercase tracking-widest text-slate-300 whitespace-nowrap">
+                  Dark Theme
+                </span>
+              </>
             )}
-          </>
+          </button>
         )}
       </div>
 
@@ -141,9 +155,9 @@ export const HomeCafeHeader: React.FC<HomeCafeHeaderProps> = ({
             style={{
               fontFamily: config.fontFamily || "inherit",
               fontSize: `${Math.min(fit.actualFontSize, 18)}px`,
-              color: config.color || "#f8fafc",
+              color: adaptColorForTheme(config.color || "#f8fafc", theme, "#0f172a"),
               letterSpacing: `${config.letterSpacing || 1.5}px`,
-              textShadow: "0 2px 8px rgba(0,0,0,0.4)",
+              textShadow: theme === "light" ? "none" : "0 2px 8px rgba(0,0,0,0.4)",
             }}
           >
             {config.text}
@@ -153,7 +167,7 @@ export const HomeCafeHeader: React.FC<HomeCafeHeaderProps> = ({
               className="tracking-widest uppercase select-none font-medium truncate max-w-full mt-0.5"
               style={{
                 fontSize: `${Math.max(8.5, Math.round(fit.actualFontSize * 0.45))}px`,
-                color: config.subtitleColor || "#94a3b8",
+                color: adaptColorForTheme(config.subtitleColor || "#94a3b8", theme, "#475569"),
               }}
             >
               {config.subtitleText}

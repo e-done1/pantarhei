@@ -2,9 +2,12 @@ import React, { useState, useEffect, useRef } from "react";
 import type { TelemetryPoint } from "../services/telemetrySimulator.ts";
 import { decaid } from "../services/decaidConnection.ts";
 import type { PantaBean } from "../types/bean.ts";
+import type { CustomerProfile } from "../types/customer.ts";
+import type { PngCardConfig } from "../types/pngCardConfig.ts";
 import { generateShotCardBlob } from "../services/shotCardGenerator.ts";
 import { buildShotCardShareUrl } from "../services/shotCardShare.ts";
 import { loadChannelSensitivity, loadGraphVisibility } from "../utils/graphAnalytics.ts";
+import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
 import QRCode from "qrcode";
 import { Check, Star, Download, ArrowRight, Smartphone, Copy } from "lucide-react";
 
@@ -22,6 +25,14 @@ interface PostShotSummaryModalProps {
   initialTags?: string[];
   onClose: () => void;
   onUpdateShot?: (updated: { tds: number; ey: number; rating: number; tags: string[] }) => void;
+  theme?: AppTheme;
+  pngConfig?: PngCardConfig;
+  baristaName?: string | null;
+  baristaAvatarDataUrl?: string | null;
+  customerName?: string | null;
+  customerId?: string | null;
+  customers?: CustomerProfile[];
+  onCustomerChange?: (customerId: string | null) => void;
 }
 
 export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
@@ -38,6 +49,14 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   initialTags,
   onClose,
   onUpdateShot,
+  theme = "dark",
+  pngConfig,
+  baristaName,
+  baristaAvatarDataUrl,
+  customerName,
+  customerId,
+  customers = [],
+  onCustomerChange,
 }) => {
   const [tds, setTds] = useState<number>(() =>
     typeof initialTds === "number" && Number.isFinite(initialTds) && initialTds > 0 ? initialTds : 0
@@ -55,6 +74,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [downloadUrl, setDownloadUrl] = useState<string>("");
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [cardDataUrl, setCardDataUrl] = useState<string>("");
   const [isGenerating, setIsGenerating] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -75,6 +95,8 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     );
     setSelectedTags(Array.isArray(initialTags) ? [...initialTags] : []);
     setIsDirty(false);
+    setCopied(false);
+    setCopyError(null);
   }, [shotId, shotTimestamp]);
 
   const finalPoint = history.length > 0 ? history[history.length - 1] : null;
@@ -132,11 +154,13 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
 
     ctx.clearRect(0, 0, width, height);
 
-    // Subtle dark grid
-    ctx.fillStyle = "rgba(12, 14, 18, 0.85)";
+    const pal = getCanvasThemePalette(theme);
+
+    // Subtle grid
+    ctx.fillStyle = pal.plotBg;
     ctx.fillRect(0, 0, width, height);
 
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+    ctx.strokeStyle = pal.gridMinor;
     ctx.lineWidth = 1;
     for (let i = 0; i <= 3; i++) {
       const y = (height / 3) * i;
@@ -148,16 +172,30 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
 
     const maxSeconds = Math.max(30, extractionTime + 1);
     const maxWeight = Math.max(45, finalYield * 1.15);
+    const maxPressureAxis = Math.max(
+      9,
+      Math.ceil(
+        history.reduce(
+          (max, pt) =>
+            Math.max(
+              max,
+              Number.isFinite(Number(pt?.pressure)) ? Number(pt.pressure) : 0,
+              Number.isFinite(Number(pt?.targetPressure)) ? Number(pt.targetPressure) : 0
+            ),
+          peakPressure || 0
+        )
+      )
+    );
 
     const getX = (t: number) => (t / maxSeconds) * width;
-    const getYPressure = (p: number) => height - (p / 9) * height; // 0-9 bar
+    const getYPressure = (p: number) => height - (p / maxPressureAxis) * height; // Dynamic >= 9 bar scale
     const getYFlow = (f: number) => height - (f / 8) * height;      // 0-8 ml/s
     const getYWeight = (w: number) => height - (w / maxWeight) * height;
 
     // Target Pressure (dashed)
     ctx.save();
     ctx.setLineDash([3, 3]);
-    ctx.strokeStyle = "rgba(253, 186, 116, 0.4)";
+    ctx.strokeStyle = pal.targetPressure;
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     history.forEach((pt, idx) => {
@@ -169,8 +207,8 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     ctx.stroke();
     ctx.restore();
 
-    // Pressure curve (emerald green)
-    ctx.strokeStyle = "#10b981";
+    // Pressure curve
+    ctx.strokeStyle = pal.pressure;
     ctx.lineWidth = 2.4;
     ctx.beginPath();
     history.forEach((pt, idx) => {
@@ -181,8 +219,8 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     });
     ctx.stroke();
 
-    // Flow curve (sky blue)
-    ctx.strokeStyle = "#38bdf8";
+    // Flow curve
+    ctx.strokeStyle = pal.waterFlow;
     ctx.lineWidth = 2.0;
     ctx.beginPath();
     history.forEach((pt, idx) => {
@@ -193,8 +231,8 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     });
     ctx.stroke();
 
-    // Weight Flow curve (dark espresso brown)
-    ctx.strokeStyle = "#78350f";
+    // Weight Flow curve
+    ctx.strokeStyle = pal.weightFlow;
     ctx.lineWidth = 2.4;
     ctx.beginPath();
     history.forEach((pt, idx) => {
@@ -205,8 +243,8 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     });
     ctx.stroke();
 
-    // Weight accumulation curve (purple)
-    ctx.strokeStyle = "#a855f7";
+    // Weight accumulation curve
+    ctx.strokeStyle = pal.weight;
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     history.forEach((pt, idx) => {
@@ -216,7 +254,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
       else ctx.lineTo(x, y);
     });
     ctx.stroke();
-  }, [history, extractionTime, finalYield]);
+  }, [history, extractionTime, finalYield, theme]);
 
   // Generate the 1200x675 Card and Scannable QR Code pointing directly to latest_shot.png
   useEffect(() => {
@@ -227,10 +265,21 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
       try {
         // 1. Resolve network host IP from Decaid /api/v1/info -> mobile shot card PNG view
         const gwIp = gatewayLocalIp;
-        const port = window.location.port || (gwIp ? String(decaid.getPort()) : "3000");
+        const port =
+          window.location.port ||
+          (window.location.protocol === "https:"
+            ? "443"
+            : window.location.protocol === "http:"
+            ? "80"
+            : gwIp
+            ? String(decaid.getPort())
+            : "3000");
 
         const visibility = loadGraphVisibility();
         const channelSensitivity = loadChannelSensitivity();
+
+        const resolvedCustomerName =
+          (customerId ? customers.find((c) => c.id === customerId)?.fullName : undefined) ?? customerName ?? undefined;
 
         const directPngUrl = buildShotCardShareUrl({
           hostIp: gwIp,
@@ -241,6 +290,10 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
           shotId: shotId || decaid.getLatestShotId(),
           visibility,
           channelSensitivity,
+          theme,
+          pngConfig,
+          baristaName: baristaName || undefined,
+          customerName: resolvedCustomerName,
         });
         if (isCancelled) return;
         setDownloadUrl(directPngUrl);
@@ -264,6 +317,11 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
           grinderSummary,
           visibility,
           channelSensitivity,
+          theme,
+          pngConfig,
+          baristaName: baristaName || undefined,
+          baristaAvatarDataUrl: baristaAvatarDataUrl || undefined,
+          customerName: resolvedCustomerName,
         });
         if (!isCancelled) {
           setCardDataUrl(dataUrl);
@@ -317,6 +375,13 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     shotTimestamp,
     grinderSummary,
     shotId,
+    theme,
+    pngConfig,
+    baristaName,
+    baristaAvatarDataUrl,
+    customerName,
+    customerId,
+    customers,
   ]);
 
   const handleDownloadDirectly = () => {
@@ -329,11 +394,21 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     document.body.removeChild(link);
   };
 
-  const handleCopyLink = () => {
-    if (downloadUrl) {
-      navigator.clipboard.writeText(downloadUrl);
+  const handleCopyLink = async () => {
+    if (!downloadUrl) return;
+    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+      setCopied(false);
+      setCopyError("Clipboard unavailable — select link to copy");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(downloadUrl);
+      setCopyError(null);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+      setCopyError("Clipboard blocked — select link to copy");
     }
   };
 
@@ -349,6 +424,38 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
             <h2 className="text-xl font-bold text-white mt-0.5">
               {bean?.name || "Espresso Extraction"} {bean?.roaster && <span className="text-decent-muted font-normal">· {bean.roaster}</span>}
             </h2>
+            {(baristaName || customerName || customers.length > 0) && (
+              <div className="flex items-center flex-wrap gap-2 mt-1.5">
+                {baristaName && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-amber-300">
+                    Barista: {baristaName}
+                  </span>
+                )}
+                {(customerName || (customers.length > 0 && onCustomerChange)) && (
+                  <div className="flex items-center space-x-1.5 text-[10px]">
+                    <span className="text-decent-muted">Served to:</span>
+                    {onCustomerChange && customers.length > 0 ? (
+                      <select
+                        value={customerId || ""}
+                        onChange={(e) => onCustomerChange(e.target.value || null)}
+                        className="bg-decent-dark border border-cyan-500/40 rounded-full px-2 py-0.5 text-[10px] font-semibold text-cyan-300 focus:outline-none cursor-pointer"
+                      >
+                        <option value="">Self / Walk-in</option>
+                        {customers.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.fullName}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-semibold">
+                        {customerName}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
           <button
             type="button"
@@ -520,19 +627,27 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
                 Point your phone camera at this QR code on local Wi-Fi to immediately download the 1200×675 shot card PNG directly to your device.
               </p>
               <div className="flex items-center space-x-2 mt-2">
-                <span className="font-mono text-[10px] text-sky-400 truncate max-w-[240px]">
-                  {downloadUrl || "/latest_shot.png"}
-                </span>
+                <input
+                  type="text"
+                  readOnly
+                  value={downloadUrl || "/latest_shot.png"}
+                  onFocus={(e) => e.currentTarget.select()}
+                  aria-label="Shot card download link"
+                  className="font-mono text-[10px] text-sky-400 bg-transparent border border-decent-border/50 rounded px-1.5 py-0.5 w-[240px] select-text cursor-text focus:outline-none focus:border-sky-400"
+                />
                 <button
                   type="button"
-                  onClick={handleCopyLink}
-                  className="p-1 rounded bg-decent-card border border-decent-border text-decent-muted hover:text-white text-[10px] flex items-center space-x-1 cursor-pointer"
+                  onClick={() => void handleCopyLink()}
+                  className="p-1 rounded bg-decent-card border border-decent-border text-decent-muted hover:text-white text-[10px] flex items-center space-x-1 cursor-pointer shrink-0"
                   title="Copy direct PNG link"
                 >
                   {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
                   <span>{copied ? "Copied" : "Copy"}</span>
                 </button>
               </div>
+              {copyError && (
+                <div className="text-[10px] text-amber-300 mt-1">{copyError}</div>
+              )}
             </div>
           </div>
 

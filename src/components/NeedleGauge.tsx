@@ -1,4 +1,5 @@
 import React from "react";
+import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
 
 interface NeedleGaugeProps {
   value: number;
@@ -9,6 +10,7 @@ interface NeedleGaugeProps {
   color: string;
   subValue?: string;
   targetValue?: number;
+  theme?: AppTheme;
 }
 
 /**
@@ -26,7 +28,9 @@ export const NeedleGauge: React.FC<NeedleGaugeProps> = ({
   color,
   subValue,
   targetValue,
+  theme = "dark",
 }) => {
+  const pal = getCanvasThemePalette(theme);
   const size = 160;
   const cx = 80;
   const cy = 80;
@@ -115,8 +119,8 @@ export const NeedleGauge: React.FC<NeedleGaugeProps> = ({
             cx={cx}
             cy={cy}
             r={radius + 8}
-            fill="rgba(10, 12, 16, 0.85)"
-            stroke="rgba(255, 255, 255, 0.08)"
+            fill={pal.dialFace}
+            stroke={pal.dialStroke}
             strokeWidth="1.5"
           />
 
@@ -124,7 +128,7 @@ export const NeedleGauge: React.FC<NeedleGaugeProps> = ({
           <path
             d={`M ${trackStartX} ${trackStartY} A ${radius} ${radius} 0 1 1 ${trackEndX} ${trackEndY}`}
             fill="none"
-            stroke="rgba(255, 255, 255, 0.12)"
+            stroke={pal.dialTrack}
             strokeWidth="3.5"
             strokeLinecap="round"
           />
@@ -136,7 +140,7 @@ export const NeedleGauge: React.FC<NeedleGaugeProps> = ({
               y1={cy + (radius + 2) * Math.sin((targetAngle * Math.PI) / 180)}
               x2={cx + (radius - 8) * Math.cos((targetAngle * Math.PI) / 180)}
               y2={cy + (radius - 8) * Math.sin((targetAngle * Math.PI) / 180)}
-              stroke="#fbbf24"
+              stroke={pal.dialTargetTick}
               strokeWidth="2.5"
               strokeLinecap="round"
               strokeDasharray="2 2"
@@ -152,7 +156,7 @@ export const NeedleGauge: React.FC<NeedleGaugeProps> = ({
               strokeWidth="4"
               strokeLinecap="round"
               className="transition-all duration-75"
-              style={{ filter: `drop-shadow(0 0 3px ${color})` }}
+              style={{ filter: theme === "light" ? "none" : `drop-shadow(0 0 3px ${color})` }}
             />
           )}
 
@@ -164,7 +168,7 @@ export const NeedleGauge: React.FC<NeedleGaugeProps> = ({
                 y1={t.y1}
                 x2={t.x2}
                 y2={t.y2}
-                stroke="rgba(255, 255, 255, 0.5)"
+                stroke={pal.dialTick}
                 strokeWidth={t.isMajor ? "1.8" : "1"}
               />
               <text
@@ -172,7 +176,7 @@ export const NeedleGauge: React.FC<NeedleGaugeProps> = ({
                 y={t.ty}
                 textAnchor="middle"
                 dominantBaseline="central"
-                fill="rgba(255, 255, 255, 0.75)"
+                fill={pal.dialNumber}
                 fontSize="9.5"
                 fontFamily="ui-monospace, monospace"
                 fontWeight="bold"
@@ -196,7 +200,7 @@ export const NeedleGauge: React.FC<NeedleGaugeProps> = ({
               y1={cy}
               x2={cx - 12}
               y2={cy}
-              stroke="#64748b"
+              stroke={pal.dialNeedleTail}
               strokeWidth="3.5"
               strokeLinecap="round"
             />
@@ -210,7 +214,7 @@ export const NeedleGauge: React.FC<NeedleGaugeProps> = ({
               strokeWidth="3"
               strokeLinecap="round"
               style={{
-                filter: `drop-shadow(0 0 5px ${color})`,
+                filter: theme === "light" ? "none" : `drop-shadow(0 0 5px ${color})`,
               }}
             />
             {/* Needle Tip Arrowhead */}
@@ -218,7 +222,7 @@ export const NeedleGauge: React.FC<NeedleGaugeProps> = ({
               points={`${cx + (radius - 2)},${cy} ${cx + (radius - 9)},${cy - 3} ${
                 cx + (radius - 9)
               },${cy + 3}`}
-              fill="#ffffff"
+              fill={pal.dialNeedleTip}
             />
           </g>
 
@@ -227,17 +231,22 @@ export const NeedleGauge: React.FC<NeedleGaugeProps> = ({
             cx={cx}
             cy={cy}
             r="9"
-            fill="#1e2229"
-            stroke="#475569"
+            fill={pal.dialHubFill}
+            stroke={pal.dialHubStroke}
             strokeWidth="2.5"
-            style={{ filter: "drop-shadow(0 2px 5px rgba(0,0,0,0.8))" }}
+            style={{
+              filter:
+                theme === "light"
+                  ? "drop-shadow(0 1px 2px rgba(15,23,42,0.18))"
+                  : "drop-shadow(0 2px 5px rgba(0,0,0,0.8))",
+            }}
           />
           <circle cx={cx} cy={cy} r="4" fill={color} />
         </svg>
 
         {/* Digital Numeric Readout in Open Bottom Gap */}
         <div className="absolute bottom-2 flex flex-col items-center">
-          <div className="font-mono text-2xl font-black text-white leading-none tracking-tight">
+          <div className="font-mono text-2xl font-black text-decent-text leading-none tracking-tight">
             {safeVal.toFixed(1)}
           </div>
           <span className="text-[10px] font-mono text-decent-muted leading-none mt-0.5">

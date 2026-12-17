@@ -12,11 +12,21 @@ import {
 } from "lucide-react";
 import type { PantaBean } from "../types/bean.ts";
 import type { ProfileItem } from "../types/profile.ts";
+import type { DrinkWorkflow } from "../types/drinkWorkflow.ts";
 import {
   formatPresetRatio,
   type PresetSlotIndex,
   type SimplicityPreset,
 } from "../types/presets.ts";
+import {
+  DOSE_STEP_STORAGE_KEY,
+  YIELD_STEP_STORAGE_KEY,
+  formatStepScaleLabel,
+  loadRecipeStepScale,
+  saveRecipeStepScale,
+  toggleRecipeStepScale,
+  type RecipeStepScale,
+} from "../utils/recipeStep.ts";
 
 export interface PresetEditorModalProps {
   isOpen: boolean;
@@ -24,6 +34,7 @@ export interface PresetEditorModalProps {
   initialPreset: SimplicityPreset | null;
   beans: PantaBean[];
   profiles: ProfileItem[];
+  workflows?: DrinkWorkflow[];
   currentBean?: PantaBean;
   currentProfileTitle: string;
   currentDose: number;
@@ -39,6 +50,7 @@ export const PresetEditorModal: React.FC<PresetEditorModalProps> = ({
   initialPreset,
   beans,
   profiles,
+  workflows = [],
   currentBean,
   currentProfileTitle,
   currentDose,
@@ -50,10 +62,17 @@ export const PresetEditorModal: React.FC<PresetEditorModalProps> = ({
   const [name, setName] = useState("");
   const [beanId, setBeanId] = useState("");
   const [profileId, setProfileId] = useState("");
+  const [workflowId, setWorkflowId] = useState("");
   const [dose, setDose] = useState(18);
   const [output, setOutput] = useState(36);
   const [doseText, setDoseText] = useState("18.0");
   const [outputText, setOutputText] = useState("36.0");
+  const [doseStep, setDoseStep] = useState<RecipeStepScale>(() =>
+    loadRecipeStepScale(DOSE_STEP_STORAGE_KEY)
+  );
+  const [outputStep, setOutputStep] = useState<RecipeStepScale>(() =>
+    loadRecipeStepScale(YIELD_STEP_STORAGE_KEY)
+  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -84,7 +103,8 @@ export const PresetEditorModal: React.FC<PresetEditorModalProps> = ({
     setOutput(nextOutput);
     setDoseText(nextDose.toFixed(1));
     setOutputText(nextOutput.toFixed(1));
-  }, [isOpen, slotIndex, initialPreset, beans, profiles, currentBean, currentProfileTitle, currentDose, currentOutput]);
+    setWorkflowId(initialPreset?.workflowId ?? "");
+  }, [isOpen, slotIndex]);
 
   if (!isOpen) return null;
 
@@ -157,6 +177,7 @@ export const PresetEditorModal: React.FC<PresetEditorModalProps> = ({
       profileTitle: selectedProfile?.title ?? initialPreset?.profileTitle ?? currentProfileTitle,
       dose: finalDose,
       output: finalOutput,
+      ...(workflowId ? { workflowId } : {}),
     });
     onClose();
   };
@@ -257,13 +278,35 @@ export const PresetEditorModal: React.FC<PresetEditorModalProps> = ({
           {/* Dose & Output Steppers */}
           <div className="grid grid-cols-2 gap-3">
             <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-800">
-              <label htmlFor="preset-dose-input" className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-                Dose (g)
-              </label>
+              <div className="flex items-center justify-between mb-2">
+                <label htmlFor="preset-dose-input" className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Dose (g)
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDoseStep((prev) => {
+                      const next = toggleRecipeStepScale(prev);
+                      saveRecipeStepScale(DOSE_STEP_STORAGE_KEY, next);
+                      return next;
+                    })
+                  }
+                  title={`Step size: ${formatStepScaleLabel(doseStep)} g (tap to switch between ±0.1 and ±1)`}
+                  aria-label={`Preset dose step size ${formatStepScaleLabel(doseStep)} g`}
+                  className={`px-1.5 py-0.5 rounded-md border text-[10px] font-mono font-bold transition-colors cursor-pointer ${
+                    doseStep === 1
+                      ? "bg-amber-500/20 border-amber-400/70 text-amber-300"
+                      : "bg-slate-800 border-slate-700 text-slate-300 hover:text-white"
+                  }`}
+                >
+                  {formatStepScaleLabel(doseStep)}
+                </button>
+              </div>
               <div className="flex items-center justify-between space-x-1.5">
                 <button
                   type="button"
-                  onClick={() => clampDose(dose - 0.1)}
+                  onClick={() => clampDose(dose - doseStep)}
+                  aria-label={`Decrease preset dose by ${doseStep} g`}
                   className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
                 >
                   <Minus className="w-3.5 h-3.5" />
@@ -281,7 +324,8 @@ export const PresetEditorModal: React.FC<PresetEditorModalProps> = ({
                 />
                 <button
                   type="button"
-                  onClick={() => clampDose(dose + 0.1)}
+                  onClick={() => clampDose(dose + doseStep)}
+                  aria-label={`Increase preset dose by ${doseStep} g`}
                   className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -290,13 +334,35 @@ export const PresetEditorModal: React.FC<PresetEditorModalProps> = ({
             </div>
 
             <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-800">
-              <label htmlFor="preset-output-input" className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-                Output (g)
-              </label>
+              <div className="flex items-center justify-between mb-2">
+                <label htmlFor="preset-output-input" className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Output (g)
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOutputStep((prev) => {
+                      const next = toggleRecipeStepScale(prev);
+                      saveRecipeStepScale(YIELD_STEP_STORAGE_KEY, next);
+                      return next;
+                    })
+                  }
+                  title={`Step size: ${formatStepScaleLabel(outputStep)} g/ml (tap to switch between ±0.1 and ±1)`}
+                  aria-label={`Preset output step size ${formatStepScaleLabel(outputStep)} g/ml`}
+                  className={`px-1.5 py-0.5 rounded-md border text-[10px] font-mono font-bold transition-colors cursor-pointer ${
+                    outputStep === 1
+                      ? "bg-amber-500/20 border-amber-400/70 text-amber-300"
+                      : "bg-slate-800 border-slate-700 text-slate-300 hover:text-white"
+                  }`}
+                >
+                  {formatStepScaleLabel(outputStep)}
+                </button>
+              </div>
               <div className="flex items-center justify-between space-x-1.5">
                 <button
                   type="button"
-                  onClick={() => clampOutput(output - 0.1)}
+                  onClick={() => clampOutput(output - outputStep)}
+                  aria-label={`Decrease preset output by ${outputStep} g`}
                   className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
                 >
                   <Minus className="w-3.5 h-3.5" />
@@ -314,7 +380,8 @@ export const PresetEditorModal: React.FC<PresetEditorModalProps> = ({
                 />
                 <button
                   type="button"
-                  onClick={() => clampOutput(output + 0.1)}
+                  onClick={() => clampOutput(output + outputStep)}
+                  aria-label={`Increase preset output by ${outputStep} g`}
                   className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -322,6 +389,26 @@ export const PresetEditorModal: React.FC<PresetEditorModalProps> = ({
               </div>
             </div>
           </div>
+
+          {workflows.length > 0 && (
+            <div>
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
+                Linked Multi-Step Drink Workflow (Optional)
+              </label>
+              <select
+                value={workflowId}
+                onChange={(e) => setWorkflowId(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
+              >
+                <option value="">Espresso Only (Standard Preset)</option>
+                {workflows.map((wf) => (
+                  <option key={wf.id} value={wf.id}>
+                    {wf.name} ({wf.stages.length} steps)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="flex items-center justify-center">
             <span className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-slate-900 border border-slate-700 text-xs font-mono text-slate-300">

@@ -14,15 +14,33 @@ import type {
   ImportExecutionResult,
 } from "../types/backup.ts";
 import {
+  isCompactBackupEnvelope,
   mergeProfiles,
   mergeBeans,
   mergeShots,
   sanitizeBackupSettings,
 } from "../types/backup.ts";
+import type { EquipmentInventory, ActiveEquipmentSelection } from "../types/equipment.ts";
+import type { MachineMaintenanceConfig } from "../types/maintenance.ts";
+import type { AppTheme } from "../utils/themePalette.ts";
+import type { PngCardConfig } from "../types/pngCardConfig.ts";
+import type { DrinkCombo, DrinkWorkflow, SteamTimerPreset } from "../types/drinkWorkflow.ts";
+import type { BaristaAccount, BaristaStartupPolicy } from "../types/barista.ts";
+import type { CafeHeaderConfig } from "../types/header.ts";
+import type { ScreensaverConfig } from "../types/screensaver.ts";
+import type {
+  CoffeeTabConfig,
+  SteamTabConfig,
+  WaterTabConfig,
+  MaintenanceTabConfig,
+} from "../types/cockpitTabs.ts";
 import type { ProfileItem } from "../types/profile.ts";
 import type { PantaBean } from "../types/bean.ts";
 import type { ShotRecord } from "../types/shot.ts";
 import { saveShotHistoryToStorage } from "../types/shot.ts";
+import { scrubBaristasForBackup } from "../types/barista.ts";
+import { anonymizeCustomerForBackup, type CustomerProfile } from "../types/customer.ts";
+import { createTimeoutSignal } from "../utils/timeoutSignal.ts";
 
 export const AUTO_BACKUPS_STORAGE_KEY = "pantarhei_auto_backups_list";
 const MAX_AUTO_BACKUPS = 5;
@@ -39,6 +57,64 @@ export interface AutoBackupEntry {
   envelope: PantaRheiBackupEnvelope;
 }
 
+export function assembleBackupSettingsPayload(params: {
+  theme?: AppTheme;
+  pngCardConfig?: PngCardConfig;
+  headerConfig: CafeHeaderConfig;
+  clockPaletteId: string;
+  fluidEnabled: boolean;
+  screensaverConfig: ScreensaverConfig;
+  cockpitConfigs: {
+    coffee: CoffeeTabConfig;
+    steam: SteamTabConfig;
+    water: WaterTabConfig;
+    maintenance: MaintenanceTabConfig;
+  };
+  scaleConfig?: {
+    autoTareShot: boolean;
+    autoTareCup: boolean;
+  };
+  deviceConfig: {
+    host: string;
+    port: number;
+    dontShowStartupModal: boolean;
+  };
+  equipmentInventory?: EquipmentInventory;
+  activeEquipment?: ActiveEquipmentSelection;
+  machineMaintenanceConfig?: MachineMaintenanceConfig;
+  baristaStartupPolicy?: BaristaStartupPolicy;
+  drinkWorkflows?: DrinkWorkflow[];
+  steamTimerPresets?: SteamTimerPreset[];
+  drinkCombos?: DrinkCombo[];
+  visualizerConfig?: Record<string, any>;
+  dyeConfig?: Record<string, any>;
+}): PantaRheiSettingsPayload {
+  return sanitizeBackupSettings({
+    theme: params.theme,
+    pngCardConfig: params.pngCardConfig,
+    headerConfig: params.headerConfig,
+    clockPaletteId: params.clockPaletteId,
+    fluidEnabled: params.fluidEnabled,
+    screensaverConfig: params.screensaverConfig,
+    cockpitConfigs: params.cockpitConfigs,
+    scaleConfig: params.scaleConfig || { autoTareShot: true, autoTareCup: false },
+    deviceConfig: params.deviceConfig,
+    equipmentInventory: params.equipmentInventory,
+    activeEquipment: params.activeEquipment,
+    machineMaintenanceConfig: params.machineMaintenanceConfig,
+    ...(params.baristaStartupPolicy ? { baristaStartupPolicy: params.baristaStartupPolicy } : {}),
+    ...(params.drinkWorkflows ? { drinkWorkflows: params.drinkWorkflows } : {}),
+    ...(params.steamTimerPresets ? { steamTimerPresets: params.steamTimerPresets } : {}),
+    ...(params.drinkCombos ? { drinkCombos: params.drinkCombos } : {}),
+    pluginSettings: {
+      ...(params.visualizerConfig
+        ? { visualizer: { ...params.visualizerConfig, userToken: "" } }
+        : {}),
+      ...(params.dyeConfig ? { dye2: params.dyeConfig } : {}),
+    },
+  });
+}
+
 /**
  * Creates a structured settings-only or full backup envelope
  */
@@ -48,6 +124,9 @@ export function buildBackupEnvelope(params: {
   profiles?: ProfileItem[];
   beans?: PantaBean[];
   shots?: ShotRecord[];
+  baristas?: BaristaAccount[];
+  customers?: CustomerProfile[];
+  anonymizeCustomerPhones?: boolean;
   sourceMachine?: {
     model?: string;
     serialNumber?: string;
@@ -69,10 +148,18 @@ export function buildBackupEnvelope(params: {
   };
 
   if (params.type === "full") {
+    const safeCustomers = params.customers
+      ? params.anonymizeCustomerPhones
+        ? params.customers.map(anonymizeCustomerForBackup)
+        : params.customers
+      : undefined;
+
     envelope.data = {
       profiles: params.profiles || [],
       beans: params.beans || [],
       shots: params.shots || [],
+      ...(params.baristas ? { baristas: scrubBaristasForBackup(params.baristas) } : {}),
+      ...(safeCustomers ? { customers: safeCustomers } : {}),
     };
   }
 
@@ -113,7 +200,7 @@ export async function pushBackupToNetworkDevice(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(envelope),
-      signal: AbortSignal.timeout(6000),
+      signal: createTimeoutSignal(6000),
     });
 
     if (res.ok) {
@@ -146,6 +233,7 @@ export function saveAutoBackup(envelope: PantaRheiBackupEnvelope): void {
     // Strip heavy shot telemetry curves so rolling auto-backups fit cleanly inside localStorage quota
     const compactEnvelope: PantaRheiBackupEnvelope = {
       ...envelope,
+      compactTelemetry: true,
       settings: sanitizeBackupSettings(envelope.settings),
       ...(envelope.data
         ? {
@@ -171,7 +259,20 @@ export function saveAutoBackup(envelope: PantaRheiBackupEnvelope): void {
     };
 
     const updated = [entry, ...existing.filter((e) => e.id !== entry.id)].slice(0, MAX_AUTO_BACKUPS);
-    localStorage.setItem(AUTO_BACKUPS_STORAGE_KEY, JSON.stringify(updated));
+    const tryPersist = (list: AutoBackupEntry[]): boolean => {
+      try {
+        localStorage.setItem(AUTO_BACKUPS_STORAGE_KEY, JSON.stringify(list));
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    if (!tryPersist(updated)) {
+      for (const maxKeep of [3, 1]) {
+        if (updated.length >= maxKeep && tryPersist(updated.slice(0, maxKeep))) return;
+      }
+      console.warn("[PantaRhei] Auto-backup skipped: storage quota exceeded even after pruning.");
+    }
   } catch (err) {
     console.warn("[PantaRhei] Auto-backup failed:", err);
   }
@@ -203,6 +304,8 @@ export function executeBackupImport(
     profiles: ProfileItem[];
     beans: PantaBean[];
     shots: ShotRecord[];
+    baristas?: BaristaAccount[];
+    customers?: CustomerProfile[];
   },
   strategy: ImportStrategy
 ): ImportExecutionResult {
@@ -223,6 +326,8 @@ export function executeBackupImport(
       importedProfiles: [...current.profiles],
       importedBeans: [...current.beans],
       importedShots: [...current.shots],
+      ...(current.baristas ? { importedBaristas: [...current.baristas] } : {}),
+      ...(current.customers ? { importedCustomers: [...current.customers] } : {}),
       restoredSettings: envelope.settings,
     };
   }
@@ -230,6 +335,7 @@ export function executeBackupImport(
   const hasProfiles = Array.isArray(envelope.data.profiles);
   const hasBeans = Array.isArray(envelope.data.beans);
   const hasShots = Array.isArray(envelope.data.shots);
+  const isCompact = isCompactBackupEnvelope(envelope);
 
   const mergedProfiles = hasProfiles
     ? mergeProfiles(current.profiles, envelope.data.profiles, strategy)
@@ -238,11 +344,149 @@ export function executeBackupImport(
     ? mergeBeans(current.beans, envelope.data.beans, strategy)
     : [...current.beans];
   const mergedShots = hasShots
-    ? mergeShots(current.shots, envelope.data.shots, strategy)
+    ? mergeShots(current.shots, envelope.data.shots, strategy, {
+        preserveExistingTelemetry: isCompact,
+      })
     : [...current.shots];
 
-  // Persist updated shot history to storage
-  saveShotHistoryToStorage(mergedShots);
+  const toEpochMs = (ts: unknown): number => {
+    if (typeof ts === "number" && Number.isFinite(ts)) return ts;
+    if (typeof ts === "string" && ts.trim()) {
+      const parsed = Date.parse(ts);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+    return 0;
+  };
+
+  const mergeBaristas = (
+    cur: BaristaAccount[] = [],
+    inc: BaristaAccount[] = []
+  ): BaristaAccount[] => {
+    if (strategy === "replace_all") {
+      const curById = new Map(cur.map((b) => [b.id, b]));
+      return inc.map((b) => {
+        const prev = curById.get(b.id);
+        return {
+          ...b,
+          ...(!b.pinHash && prev?.pinHash ? { pinHash: prev.pinHash } : {}),
+        };
+      });
+    }
+    const map = new Map<string, BaristaAccount>();
+    for (const item of cur) if (item?.id) map.set(item.id, item);
+    for (const item of inc) {
+      if (!item?.id) continue;
+      const existing = map.get(item.id);
+      if (!existing) {
+        map.set(item.id, item);
+      } else {
+        const preferInc = toEpochMs(item.updatedAt) >= toEpochMs(existing.updatedAt);
+        const primary = preferInc ? item : existing;
+        const secondary = preferInc ? existing : item;
+        map.set(item.id, {
+          ...primary,
+          ...(!primary.pinHash && secondary.pinHash ? { pinHash: secondary.pinHash } : {}),
+          ...(!primary.personId && secondary.personId ? { personId: secondary.personId } : {}),
+          avatar: primary.avatar || secondary.avatar,
+        });
+      }
+    }
+    return Array.from(map.values());
+  };
+
+  const mergeCustomers = (
+    cur: CustomerProfile[] = [],
+    inc: CustomerProfile[] = []
+  ): CustomerProfile[] => {
+    if (strategy === "replace_all") {
+      const curById = new Map(cur.map((c) => [c.id, c]));
+      return inc.map((c) => {
+        const prev = curById.get(c.id);
+        if (!prev) return c;
+        return {
+          ...c,
+          phone: c.phone || prev.phone,
+          phoneDigits: c.phoneDigits || prev.phoneDigits,
+        };
+      });
+    }
+    const map = new Map<string, CustomerProfile>();
+    for (const item of cur) if (item?.id) map.set(item.id, item);
+    for (const item of inc) {
+      if (!item?.id) continue;
+      const existing = map.get(item.id);
+      if (!existing) {
+        map.set(item.id, item);
+      } else {
+        const preferInc = toEpochMs(item.updatedAt) >= toEpochMs(existing.updatedAt);
+        const primary = preferInc ? item : existing;
+        const secondary = preferInc ? existing : item;
+        const firstCandidates = [existing.firstDrinkAt, item.firstDrinkAt].filter(
+          (v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0
+        );
+        const lastCandidates = [existing.lastServedAt, item.lastServedAt].filter(
+          (v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0
+        );
+        const orderA = existing.lastOrderSummary;
+        const orderB = item.lastOrderSummary;
+        const latestOrder =
+          orderA && orderB
+            ? (orderB.timestamp || 0) >= (orderA.timestamp || 0)
+              ? orderB
+              : orderA
+            : orderB || orderA;
+
+        map.set(item.id, {
+          ...primary,
+          phone: primary.phone || secondary.phone,
+          phoneDigits: primary.phoneDigits || secondary.phoneDigits,
+          ...(!primary.personId && secondary.personId ? { personId: secondary.personId } : {}),
+          totalDrinksServed: Math.max(
+            existing.totalDrinksServed || 0,
+            item.totalDrinksServed || 0
+          ),
+          ...(firstCandidates.length > 0 ? { firstDrinkAt: Math.min(...firstCandidates) } : {}),
+          ...(lastCandidates.length > 0 ? { lastServedAt: Math.max(...lastCandidates) } : {}),
+          ...(latestOrder ? { lastOrderSummary: latestOrder } : {}),
+          favoriteShotIds: Array.from(
+            new Set([...(existing.favoriteShotIds || []), ...(item.favoriteShotIds || [])])
+          ),
+          preferredBeanIds: Array.from(
+            new Set([...(existing.preferredBeanIds || []), ...(item.preferredBeanIds || [])])
+          ),
+          preferredProfileIds: Array.from(
+            new Set([...(existing.preferredProfileIds || []), ...(item.preferredProfileIds || [])])
+          ),
+          preferredTerroirTags: Array.from(
+            new Set([...(existing.preferredTerroirTags || []), ...(item.preferredTerroirTags || [])])
+          ),
+          companionDeviceIds: Array.from(
+            new Set([...(existing.companionDeviceIds || []), ...(item.companionDeviceIds || [])])
+          ),
+        });
+      }
+    }
+    return Array.from(map.values());
+  };
+
+  const importedBaristas = Array.isArray(envelope.data.baristas)
+    ? mergeBaristas(current.baristas, envelope.data.baristas)
+    : current.baristas;
+  const importedCustomers = Array.isArray(envelope.data.customers)
+    ? mergeCustomers(current.customers, envelope.data.customers)
+    : current.customers;
+
+  // Persist updated shot history to storage and fail cleanly on quota errors
+  const saveRes = saveShotHistoryToStorage(mergedShots);
+  if (!saveRes.ok) {
+    return {
+      success: false,
+      message: `Restore failed: unable to save shot history (${saveRes.error || "storage quota exceeded"}). Existing history was preserved.`,
+      importedProfiles: [...current.profiles],
+      importedBeans: [...current.beans],
+      importedShots: [...current.shots],
+    };
+  }
 
   const newProfilesAdded = mergedProfiles.length - current.profiles.length;
   const newBeansAdded = mergedBeans.length - current.beans.length;
@@ -258,6 +502,8 @@ export function executeBackupImport(
     importedProfiles: mergedProfiles,
     importedBeans: mergedBeans,
     importedShots: mergedShots,
+    ...(importedBaristas ? { importedBaristas } : {}),
+    ...(importedCustomers ? { importedCustomers } : {}),
     restoredSettings: envelope.settings,
   };
 }

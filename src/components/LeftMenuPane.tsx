@@ -26,9 +26,33 @@ import {
   Check,
   Settings as SettingsIcon,
   Zap,
+  Play,
+  SkipForward,
+  Square,
+  ListChecks,
+  Timer,
 } from "lucide-react";
+import type {
+  ActiveDrinkRun,
+  DecaidSteamRecord,
+  DrinkCombo,
+  DrinkWorkflow,
+  SteamTimerPreset,
+} from "../types/drinkWorkflow.ts";
+import { getStageSummaryLabel } from "../types/drinkWorkflow.ts";
 import type { ActiveEquipmentSelection } from "../types/equipment.ts";
 import { formatEquipmentSummary, loadEquipmentInventory } from "../types/equipment.ts";
+import type { GrindMemoryEntry } from "../services/grindersService.ts";
+import {
+  DOSE_STEP_STORAGE_KEY,
+  YIELD_STEP_STORAGE_KEY,
+  applyRecipeStep,
+  formatStepScaleLabel,
+  loadRecipeStepScale,
+  saveRecipeStepScale,
+  toggleRecipeStepScale,
+  type RecipeStepScale,
+} from "../utils/recipeStep.ts";
 
 interface LeftMenuPaneProps {
   activeTab: CockpitTabId;
@@ -57,6 +81,24 @@ interface LeftMenuPaneProps {
   onOpenEquipmentSelection?: () => void;
   onOpenSettingsEquipment?: () => void;
   activeSection?: "graph" | "beans" | "profiles" | "equipment" | "history";
+  activeGrindSetting?: string;
+  recalledGrindEntry?: GrindMemoryEntry | null;
+  onGrindSettingChange?: (setting: string) => void;
+  connectedGrinderName?: string | null;
+  onSendGrindToConnectedGrinder?: () => Promise<boolean> | void;
+  // Multi-Step Drink Workflows & Steam Timers
+  paneMode?: "manual" | "drink";
+  onPaneModeChange?: (mode: "manual" | "drink") => void;
+  drinkWorkflows?: DrinkWorkflow[];
+  drinkCombos?: DrinkCombo[];
+  activeDrinkRun?: ActiveDrinkRun | null;
+  onStartDrinkWorkflow?: (workflowId: string, comboId?: string) => void;
+  onNextDrinkStep?: () => void;
+  onSkipDrinkStep?: () => void;
+  onAbortDrinkRun?: () => void;
+  steamTimerPresets?: SteamTimerPreset[];
+  onApplySteamTimerPreset?: (preset: SteamTimerPreset) => void;
+  recentSteams?: DecaidSteamRecord[];
 }
 
 export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
@@ -82,6 +124,23 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
   onOpenEquipmentSelection,
   onOpenSettingsEquipment,
   activeSection = "graph",
+  activeGrindSetting = "",
+  recalledGrindEntry,
+  onGrindSettingChange,
+  connectedGrinderName,
+  onSendGrindToConnectedGrinder,
+  paneMode = "manual",
+  onPaneModeChange,
+  drinkWorkflows = [],
+  drinkCombos = [],
+  activeDrinkRun = null,
+  onStartDrinkWorkflow,
+  onNextDrinkStep,
+  onSkipDrinkStep,
+  onAbortDrinkRun,
+  steamTimerPresets = [],
+  onApplySteamTimerPreset,
+  recentSteams = [],
 }) => {
   const equipmentInv = loadEquipmentInventory();
   const rest = activeBean ? calculateRestDays(activeBean, new Date(), equipmentInv.freezers) : null;
@@ -90,7 +149,13 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
   const [steamTempPresets, setSteamTempPresets] = useState<number[]>(() => {
     try {
       const saved = localStorage.getItem("pantarhei_steam_temp_presets");
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const clean = parsed.filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+          if (clean.length > 0) return clean;
+        }
+      }
     } catch {}
     return [145, 150, 155, 160];
   });
@@ -118,7 +183,13 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
   const [waterTempPresets, setWaterTempPresets] = useState<number[]>(() => {
     try {
       const saved = localStorage.getItem("pantarhei_water_temp_presets");
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const clean = parsed.filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+          if (clean.length > 0) return clean;
+        }
+      }
     } catch {}
     return [75, 80, 85, 90, 95];
   });
@@ -146,7 +217,13 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
   const [waterVolPresets, setWaterVolPresets] = useState<number[]>(() => {
     try {
       const saved = localStorage.getItem("pantarhei_water_vol_presets");
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const clean = parsed.filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+          if (clean.length > 0) return clean;
+        }
+      }
     } catch {}
     return [60, 120, 180, 250, 350];
   });
@@ -170,9 +247,32 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
     } catch {}
   };
 
+  const [doseStep, setDoseStep] = useState<RecipeStepScale>(() =>
+    loadRecipeStepScale(DOSE_STEP_STORAGE_KEY)
+  );
+  const [yieldStep, setYieldStep] = useState<RecipeStepScale>(() =>
+    loadRecipeStepScale(YIELD_STEP_STORAGE_KEY)
+  );
+
+  const handleToggleDoseStep = () => {
+    setDoseStep((prev) => {
+      const next = toggleRecipeStepScale(prev);
+      saveRecipeStepScale(DOSE_STEP_STORAGE_KEY, next);
+      return next;
+    });
+  };
+
+  const handleToggleYieldStep = () => {
+    setYieldStep((prev) => {
+      const next = toggleRecipeStepScale(prev);
+      saveRecipeStepScale(YIELD_STEP_STORAGE_KEY, next);
+      return next;
+    });
+  };
+
   // Micro-stepper helpers
   const stepDose = (delta: number) => {
-    const nextDose = Math.max(10.0, Math.min(26.0, Math.round((coffeeConfig.dose + delta) * 10) / 10));
+    const nextDose = applyRecipeStep(coffeeConfig.dose, delta, 10.0, 26.0);
     const ratio = (coffeeConfig.targetYield / nextDose).toFixed(1);
     onCoffeeConfigChange({
       ...coffeeConfig,
@@ -182,7 +282,7 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
   };
 
   const stepYield = (delta: number) => {
-    const nextYield = Math.max(15.0, Math.min(100.0, Math.round((coffeeConfig.targetYield + delta) * 10) / 10));
+    const nextYield = applyRecipeStep(coffeeConfig.targetYield, delta, 15.0, 100.0);
     const ratio = (nextYield / coffeeConfig.dose).toFixed(1);
     onCoffeeConfigChange({
       ...coffeeConfig,
@@ -193,9 +293,42 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
 
   return (
     <aside className="w-[270px] sm:w-[290px] lg:w-[330px] xl:w-[370px] shrink-0 h-full flex flex-col bg-slate-950 border-r border-slate-700/80 p-2 lg:p-3.5 select-none z-20 shadow-xl overflow-hidden">
-      {/* 1. Top 4 Operational Tabs */}
-      <div className="shrink-0 mb-2">
-        <div className="grid grid-cols-[1fr_1fr_1fr_1.2fr] gap-1 p-1 bg-slate-900 rounded-xl border border-slate-700/80 shadow-inner">
+      {/* 0. Compact 28px Manual | Drink Toggle */}
+      {onPaneModeChange && (
+        <div className="shrink-0 mb-1.5 flex items-center justify-between gap-2">
+          <div className="grid grid-cols-2 flex-1 h-7 p-0.5 bg-slate-900 rounded-lg border border-slate-700/80">
+            <button
+              type="button"
+              onClick={() => onPaneModeChange("manual")}
+              className={`rounded-md text-[11px] font-bold flex items-center justify-center space-x-1 cursor-pointer transition-all ${
+                paneMode === "manual"
+                  ? "bg-amber-400 text-slate-950 shadow-sm"
+                  : "text-slate-300 hover:text-white"
+              }`}
+            >
+              <Sliders className="w-3 h-3" />
+              <span>Manual</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onPaneModeChange("drink")}
+              className={`rounded-md text-[11px] font-bold flex items-center justify-center space-x-1 cursor-pointer transition-all ${
+                paneMode === "drink"
+                  ? "bg-emerald-400 text-slate-950 shadow-sm"
+                  : "text-slate-300 hover:text-white"
+              }`}
+            >
+              <ListChecks className="w-3 h-3" />
+              <span>Drink{activeDrinkRun && !activeDrinkRun.completedAt ? " ●" : ""}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 1. Top 4 Operational Tabs (Shown in Manual mode or during active Drink review) */}
+      {paneMode === "manual" && (
+        <div className="shrink-0 mb-2">
+          <div className="grid grid-cols-[1fr_1fr_1fr_1.2fr] gap-1 p-1 bg-slate-900 rounded-xl border border-slate-700/80 shadow-inner">
           <button
             type="button"
             onClick={() => onTabChange("coffee")}
@@ -248,10 +381,176 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
             <span>Clean</span>
           </button>
         </div>
-      </div>
+        </div>
+      )}
 
       {/* 2. Scrollable Middle Content Section */}
       <div className="flex-1 overflow-y-auto min-h-0 space-y-2 pr-0.5">
+        {/* DRINK WORKFLOW RUNNER & COMBOS VIEW */}
+        {paneMode === "drink" ? (
+          <div className="space-y-2.5">
+            {activeDrinkRun ? (
+              <div className="p-3 rounded-xl bg-decent-card border border-emerald-500/40 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-emerald-400 font-bold">
+                      Active Drink Workflow
+                    </div>
+                    <div className="text-sm font-bold text-white">{activeDrinkRun.workflowName}</div>
+                  </div>
+                  {onAbortDrinkRun && (
+                    <button
+                      type="button"
+                      onClick={onAbortDrinkRun}
+                      className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-rose-900/60 border border-slate-700 text-[10px] font-bold text-slate-300 flex items-center space-x-1 cursor-pointer"
+                    >
+                      <Square className="w-2.5 h-2.5" />
+                      <span>Reset</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Stage Checklist */}
+                <div className="space-y-1.5">
+                  {activeDrinkRun.stages.map((st, idx) => {
+                    const status = activeDrinkRun.stageStatuses[idx] || "pending";
+                    const isCurrent = idx === activeDrinkRun.currentStageIndex && !activeDrinkRun.completedAt;
+                    return (
+                      <div
+                        key={st.id}
+                        className={`p-2 rounded-lg border text-xs flex items-center justify-between ${
+                          isCurrent
+                            ? "bg-emerald-950/40 border-emerald-400 text-white"
+                            : status === "completed"
+                            ? "bg-slate-900/70 border-emerald-800/50 text-emerald-300/80"
+                            : status === "skipped"
+                            ? "bg-slate-900/50 border-slate-800 text-slate-500 line-through"
+                            : "bg-slate-950/60 border-slate-800 text-slate-400"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold truncate">
+                            {idx + 1}. {getStageSummaryLabel(st)}
+                          </div>
+                          {isCurrent && st.prompt && (
+                            <div className="text-[10px] text-emerald-300/90 mt-0.5">{st.prompt}</div>
+                          )}
+                        </div>
+                        <span className="text-[10px] font-mono uppercase ml-2 shrink-0">
+                          {status}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {activeDrinkRun.ghcPrompt && (
+                  <div className="p-2 rounded-lg bg-amber-950/50 border border-amber-500/50 text-[11px] text-amber-200">
+                    {activeDrinkRun.ghcPrompt}
+                  </div>
+                )}
+
+                {activeDrinkRun.completedAt ? (
+                  <div className="p-2 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-xs text-emerald-200 font-semibold flex items-center justify-between gap-2">
+                    <span>{activeDrinkRun.aborted ? "Workflow stopped." : "Drink workflow complete!"}</span>
+                    {onAbortDrinkRun && (
+                      <button
+                        type="button"
+                        onClick={onAbortDrinkRun}
+                        className="px-2 py-0.5 rounded-md bg-slate-900/70 hover:bg-slate-800 text-[10px] font-bold text-slate-200 border border-white/10 cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex gap-1.5 pt-1">
+                    {onNextDrinkStep && (
+                      <button
+                        type="button"
+                        onClick={onNextDrinkStep}
+                        className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center space-x-1.5 shadow-md cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>
+                          {activeDrinkRun.stageStatuses[activeDrinkRun.currentStageIndex] === "running"
+                            ? "Stage Running · Advance"
+                            : activeDrinkRun.stageStatuses[activeDrinkRun.currentStageIndex] === "completed"
+                            ? "Next Step"
+                            : activeDrinkRun.currentStageIndex === 0
+                            ? `Start Step 1 (${activeDrinkRun.stages[0]?.label || ""})`
+                            : "Next Step"}
+                        </span>
+                      </button>
+                    )}
+                    {onSkipDrinkStep && (
+                      <button
+                        type="button"
+                        onClick={onSkipDrinkStep}
+                        className="px-2.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-bold flex items-center cursor-pointer"
+                        title="Skip Current Stage"
+                      >
+                        <SkipForward className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            {/* Drink Workflows & Named Combos Launcher */}
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-amber-400 font-bold px-1">
+                Multi-Step Drinks
+              </div>
+              {drinkWorkflows.map((wf) => (
+                <button
+                  key={wf.id}
+                  type="button"
+                  onClick={() => onStartDrinkWorkflow?.(wf.id)}
+                  className="w-full p-2.5 rounded-xl bg-decent-card hover:border-emerald-400/60 border border-decent-border/70 text-left transition-all cursor-pointer flex items-center justify-between"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white truncate">{wf.name}</div>
+                    <div className="text-[10px] text-decent-muted truncate">
+                      {wf.subtitle || `${wf.stages.length} steps`}
+                    </div>
+                  </div>
+                  <span className="px-2 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 text-[10px] font-bold shrink-0">
+                    Load
+                  </span>
+                </button>
+              ))}
+
+              {drinkCombos.length > 0 && (
+                <>
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-sky-400 font-bold px-1 pt-1">
+                    Saved Drink Combos
+                  </div>
+                  {drinkCombos.map((combo) => (
+                    <button
+                      key={combo.id}
+                      type="button"
+                      onClick={() => onStartDrinkWorkflow?.(combo.workflowId, combo.id)}
+                      className="w-full p-2.5 rounded-xl bg-decent-card hover:border-sky-400/60 border border-decent-border/70 text-left transition-all cursor-pointer flex items-center justify-between"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-white truncate">{combo.name}</div>
+                        <div className="text-[10px] text-decent-muted truncate">
+                          {combo.dose ? `${combo.dose}g` : ""}{combo.targetYield ? ` → ${combo.targetYield}g` : ""}
+                        </div>
+                      </div>
+                      <span className="px-2 py-1 rounded-lg bg-sky-500/20 text-sky-300 text-[10px] font-bold shrink-0">
+                        Go
+                      </span>
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+          </div>
+        ) : (
+        <>
         {activeTab === "coffee" && (
           <div className="space-y-2">
             {/* Active Coffee Card (or prompt to add/select) */}
@@ -277,9 +576,18 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                     </div>
                   )}
                 </div>
-                <div className="text-sm lg:text-base font-bold text-white truncate flex items-center justify-between">
-                  <span className="truncate">{activeBean.name}</span>
-                  <ChevronRight className="w-4 h-4 text-decent-muted shrink-0" />
+                <div className="flex items-center gap-2">
+                  {activeBean.bagImageDataUrl && (
+                    <img
+                      src={activeBean.bagImageDataUrl}
+                      alt={activeBean.name}
+                      className="w-8 h-8 rounded-lg object-cover border border-amber-400/40 shrink-0"
+                    />
+                  )}
+                  <div className="text-sm lg:text-base font-bold text-white truncate flex-1 flex items-center justify-between">
+                    <span className="truncate">{activeBean.name}</span>
+                    <ChevronRight className="w-4 h-4 text-decent-muted shrink-0" />
+                  </div>
                 </div>
                 <div className="text-xs text-decent-muted mt-0.5 flex items-center justify-between gap-2">
                   <span className="truncate">
@@ -349,25 +657,40 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
             )}
 
             {/* Dose Stepper */}
-            <div className="p-3 rounded-xl bg-decent-card border border-decent-border/60 flex items-center justify-between">
-              <div>
+            <div className="p-3 rounded-xl bg-decent-card border border-decent-border/60 flex items-center justify-between gap-2">
+              <div className="min-w-0">
                 <span className="text-xs text-decent-muted uppercase font-medium">Dose</span>
                 <div className="text-xl font-bold font-mono text-white mt-0.5">
                   {coffeeConfig.dose.toFixed(1)} <span className="text-xs text-decent-muted font-normal">g</span>
                 </div>
               </div>
-              <div className="flex items-center space-x-2">
+              <div className="shrink-0 flex items-center space-x-1.5">
                 <button
                   type="button"
-                  onClick={() => stepDose(-0.1)}
-                  className="w-9 h-9 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center hover:bg-slate-800 active:scale-95 text-white"
+                  onClick={handleToggleDoseStep}
+                  title={`Step size: ${formatStepScaleLabel(doseStep)} g (tap to switch between ±0.1 and ±1)`}
+                  aria-label={`Dose step size ${formatStepScaleLabel(doseStep)} g`}
+                  className={`h-9 min-w-[44px] px-2 rounded-lg border text-xs font-mono font-bold transition-all active:scale-95 cursor-pointer ${
+                    doseStep === 1
+                      ? "bg-amber-500/20 border-amber-400/70 text-amber-300"
+                      : "bg-decent-dark border-decent-border text-slate-300 hover:bg-slate-800 hover:text-white"
+                  }`}
+                >
+                  {formatStepScaleLabel(doseStep)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stepDose(-doseStep)}
+                  aria-label={`Decrease dose by ${doseStep} g`}
+                  className="w-9 h-9 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center hover:bg-slate-800 active:scale-95 text-white cursor-pointer"
                 >
                   <Minus className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => stepDose(0.1)}
-                  className="w-9 h-9 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center hover:bg-slate-800 active:scale-95 text-white"
+                  onClick={() => stepDose(doseStep)}
+                  aria-label={`Increase dose by ${doseStep} g`}
+                  className="w-9 h-9 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center hover:bg-slate-800 active:scale-95 text-white cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
@@ -387,9 +710,9 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
             </div>
 
             {/* Desired Yield (Target Weight) Stepper */}
-            <div className="p-3 rounded-xl bg-decent-card border border-decent-border/60 flex items-center justify-between">
-              <div>
-                <div className="flex items-center space-x-2">
+            <div className="p-3 rounded-xl bg-decent-card border border-decent-border/60 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-x-1.5">
                   <span className="text-xs text-decent-muted uppercase font-medium">Desired Yield</span>
                   <span className="text-xs text-amber-400 font-mono font-semibold">
                     {coffeeConfig.ratioText}
@@ -399,17 +722,32 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                   {coffeeConfig.targetYield.toFixed(1)} <span className="text-xs text-decent-muted font-normal">g</span>
                 </div>
               </div>
-              <div className="flex items-center space-x-2">
+              <div className="shrink-0 flex items-center space-x-1.5">
                 <button
                   type="button"
-                  onClick={() => stepYield(-0.1)}
+                  onClick={handleToggleYieldStep}
+                  title={`Step size: ${formatStepScaleLabel(yieldStep)} g/ml (tap to switch between ±0.1 and ±1)`}
+                  aria-label={`Desired yield step size ${formatStepScaleLabel(yieldStep)} g/ml`}
+                  className={`h-9 min-w-[44px] px-2 rounded-lg border text-xs font-mono font-bold transition-all active:scale-95 cursor-pointer ${
+                    yieldStep === 1
+                      ? "bg-amber-500/20 border-amber-400/70 text-amber-300"
+                      : "bg-decent-dark border-decent-border text-slate-300 hover:bg-slate-800 hover:text-white"
+                  }`}
+                >
+                  {formatStepScaleLabel(yieldStep)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stepYield(-yieldStep)}
+                  aria-label={`Decrease desired yield by ${yieldStep} g`}
                   className="w-9 h-9 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center hover:bg-slate-800 active:scale-95 text-white cursor-pointer"
                 >
                   <Minus className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => stepYield(0.1)}
+                  onClick={() => stepYield(yieldStep)}
+                  aria-label={`Increase desired yield by ${yieldStep} g`}
                   className="w-9 h-9 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center hover:bg-slate-800 active:scale-95 text-white cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
@@ -450,6 +788,44 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                 <ChevronRight className="w-4 h-4 text-decent-muted group-hover:text-amber-400 group-hover:translate-x-0.5 transition-all shrink-0 ml-1" />
               </div>
             </div>
+
+            {/* Smart Grind Setting & Recall Bar */}
+            {onGrindSettingChange && (
+              <div className="p-2.5 rounded-xl bg-decent-card border border-decent-border/60 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-decent-muted uppercase font-semibold">
+                    Grind Setting
+                  </span>
+                  {recalledGrindEntry && (
+                    <span
+                      className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono truncate max-w-[175px]"
+                      title={`Auto-recalled from memory (${recalledGrindEntry.profileTitle})`}
+                    >
+                      Recalled · {recalledGrindEntry.profileTitle}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center space-x-2">
+                  <input
+                    type="text"
+                    value={activeGrindSetting}
+                    onChange={(e) => onGrindSettingChange(e.target.value)}
+                    placeholder="e.g. 5.2"
+                    className="flex-1 px-2.5 py-1 rounded-lg bg-decent-dark border border-decent-border text-xs font-mono font-bold text-white focus:outline-none focus:border-amber-400"
+                  />
+                  {connectedGrinderName && activeGrindSetting.trim() && onSendGrindToConnectedGrinder && (
+                    <button
+                      type="button"
+                      onClick={() => void onSendGrindToConnectedGrinder()}
+                      className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 text-[10px] font-bold cursor-pointer shrink-0"
+                      title={`Send setting to connected grinder: ${connectedGrinderName}`}
+                    >
+                      Send → {connectedGrinderName}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -510,7 +886,11 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                 step="1"
                 value={steamConfig.temperature}
                 onChange={(e) =>
-                  onSteamConfigChange({ ...steamConfig, temperature: parseInt(e.target.value, 10) })
+                  onSteamConfigChange({
+                    ...steamConfig,
+                    temperature: parseInt(e.target.value, 10),
+                    activePresetId: undefined,
+                  })
                 }
                 className="w-full accent-amber-400 h-1.5 rounded bg-decent-dark mt-1.5 mb-2.5 cursor-pointer"
               />
@@ -662,11 +1042,81 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                 step="1"
                 value={steamConfig.durationSeconds}
                 onChange={(e) =>
-                  onSteamConfigChange({ ...steamConfig, durationSeconds: parseInt(e.target.value, 10) })
+                  onSteamConfigChange({
+                    ...steamConfig,
+                    durationSeconds: parseInt(e.target.value, 10),
+                    activePresetId: undefined,
+                  })
                 }
                 className="w-full accent-amber-400 h-1.5 rounded bg-decent-dark mt-2.5 cursor-pointer"
               />
             </div>
+
+            {/* Named Milk-Pitcher Steam Timers & Stop-at-Temp */}
+            {steamTimerPresets.length > 0 && (
+              <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-amber-400 uppercase font-semibold flex items-center space-x-1.5">
+                    <Timer className="w-3.5 h-3.5" />
+                    <span>Milk Pitcher Timers</span>
+                  </span>
+                  {steamConfig.heaterEnabled === false && (
+                    <div className="px-2.5 py-1.5 rounded-lg bg-amber-950/40 border border-amber-500/40 text-[10px] text-amber-200">
+                      Steam heater is OFF — tapping a pitcher timer enables steam preheat.
+                    </div>
+                  )}
+                  {recentSteams.length > 0 && (
+                    <span className="text-[10px] font-mono text-slate-400">
+                      {recentSteams.length} recent steams
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {steamTimerPresets.map((preset) => {
+                    const isSelected = steamConfig.activePresetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => onApplySteamTimerPreset?.(preset)}
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-all ${
+                          isSelected
+                            ? "bg-amber-400 text-slate-950 border-amber-300 font-bold"
+                            : "bg-decent-dark text-slate-200 border-decent-border hover:border-amber-400/50"
+                        }`}
+                      >
+                        {preset.name} ({preset.durationSeconds}s)
+                      </button>
+                    );
+                  })}
+                </div>
+                <div>
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-decent-muted uppercase">Stop At Milk Temp</span>
+                    <span className="font-mono font-bold text-white">
+                      {steamConfig.stopAtTemperature && steamConfig.stopAtTemperature > 0
+                        ? `${steamConfig.stopAtTemperature}°C`
+                        : "Timer Only"}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="75"
+                    step="1"
+                    value={steamConfig.stopAtTemperature ?? 0}
+                    onChange={(e) =>
+                      onSteamConfigChange({
+                        ...steamConfig,
+                        stopAtTemperature: parseInt(e.target.value, 10),
+                        activePresetId: undefined,
+                      })
+                    }
+                    className="w-full accent-amber-400 h-1.5 rounded bg-decent-dark mt-1.5 cursor-pointer"
+                  />
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -894,31 +1344,47 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
             </div>
 
             <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60">
-              <span className="text-xs text-decent-muted font-semibold uppercase">Cleaning Cycle</span>
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-decent-muted font-semibold uppercase">Cleaning Cycle</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-medium">
+                  GHC / Decaid
+                </span>
+              </div>
               <div className="text-sm font-bold text-white mt-1">
                 {maintenanceConfig.preferredCleaningProfileId || "Cleaning Forward Flush"}
               </div>
               <button
                 type="button"
-                className="w-full mt-2.5 py-2 rounded-lg bg-decent-dark border border-decent-border text-xs font-semibold text-decent-text hover:text-white"
+                disabled
+                title="Run cleaning cycle directly from the DE1 Group Head Controller or Decaid app."
+                className="w-full mt-2.5 py-2 rounded-lg bg-decent-dark/60 border border-decent-border/50 text-xs font-semibold text-decent-muted opacity-55 cursor-not-allowed"
               >
-                Run Backflush Routine
+                Run Backflush Routine (Run on DE1 / Decaid)
               </button>
             </div>
 
             <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60">
-              <span className="text-xs text-decent-muted font-semibold uppercase">Transport Mode</span>
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-decent-muted font-semibold uppercase">Transport Mode</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-medium">
+                  Decaid Only
+                </span>
+              </div>
               <p className="text-[11px] text-decent-muted mt-1">
-                Completely drains thermoblocks & boilers for winter transit or storage.
+                Completely drains thermoblocks & boilers for winter transit or storage via the Decaid app.
               </p>
               <button
                 type="button"
-                className="w-full mt-2 py-1.5 rounded-lg bg-red-950/40 border border-red-800/40 text-xs font-semibold text-red-400 hover:bg-red-900/40"
+                disabled
+                title="Transport drain is not exposed in this skin — use the Decaid app to run transport mode safely."
+                className="w-full mt-2 py-1.5 rounded-lg bg-red-950/30 border border-red-800/30 text-xs font-semibold text-red-400/70 opacity-55 cursor-not-allowed"
               >
-                Drain & Arm Transport
+                Drain & Arm Transport (Use Decaid App)
               </button>
             </div>
           </div>
+        )}
+        </>
         )}
       </div>
 

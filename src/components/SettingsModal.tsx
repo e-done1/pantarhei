@@ -26,6 +26,7 @@ import {
 import {
   loadCustomProfilesFromStorage,
   saveCustomProfilesToStorage,
+  type ProfileItem,
 } from "../types/profile.ts";
 import type { PantaBean } from "../types/bean.ts";
 import {
@@ -60,7 +61,9 @@ import {
   syncFromDecaidGateway,
   type DecaidGatewaySyncResult,
 } from "../services/legacyMigration.ts";
+import { seedBundledProfilesToDecaid } from "../services/profileSeeder.ts";
 import {
+  assembleBackupSettingsPayload,
   buildBackupEnvelope,
   downloadBackupFile,
   pushBackupToNetworkDevice,
@@ -82,6 +85,35 @@ import {
   testVisualizerConnection,
   type VisualizerPluginConfig,
 } from "../services/visualizerBridge.ts";
+import {
+  buildCompanionApkDownloadUrl,
+  buildCompanionShareUrl,
+  buildIosSiriShortcutGuide,
+  ensureCompanionSession,
+  publishCompanionTransferPackage,
+} from "../services/companionBridge.ts";
+import { decaidStore } from "../services/decaidStore.ts";
+import {
+  DRINK_COMBOS_STORE_KEY,
+  DRINK_WORKFLOWS_STORE_KEY,
+  STEAM_TIMER_PRESETS_STORE_KEY,
+  loadDrinkCombosFromStorage,
+  loadDrinkWorkflowsFromStorage,
+  loadSteamTimerPresetsFromStorage,
+  saveDrinkCombosToStorage,
+  saveDrinkWorkflowsToStorage,
+  saveSteamTimerPresetsToStorage,
+} from "../types/drinkWorkflow.ts";
+import {
+  AI_TOOL_LABELS,
+  ALL_SAFE_AI_TOOLS,
+  DEFAULT_AI_CONFIG,
+  normalizeAiConfig,
+  type AiConfig,
+} from "../types/aiConfig.ts";
+import { testGeminiConnection } from "../services/geminiAiService.ts";
+import { generateUUID } from "../types/bean.ts";
+import QRCode from "qrcode";
 import {
   X,
   Sparkles,
@@ -120,6 +152,15 @@ import {
   FolderOpen,
   Snowflake,
   Trash2,
+  Image as ImageIcon,
+  User,
+  Users,
+  Crown,
+  QrCode,
+  Search,
+  Lock,
+  Smartphone,
+  Mic,
 } from "lucide-react";
 import {
   saveScreensaverImages,
@@ -137,10 +178,50 @@ import {
   getMaintenanceStatus,
   formatTimeAgo,
 } from "../types/maintenance.ts";
+import { normalizeAppTheme, type AppTheme } from "../utils/themePalette.ts";
+import { BaristaAvatarBadge, resolveBaristaAvatarDataUrl } from "./BaristaAvatarBadge.tsx";
+import { generateShotCardBlob } from "../services/shotCardGenerator.ts";
+import { CustomerSearchIndex } from "../services/customerSearch.ts";
+import {
+  canMutateGlobalEquipment,
+  effectiveEquipmentForBarista,
+  addBaristaPersonalTool,
+  hideBaristaTool,
+  loadBaristasFromStorage,
+  saveBaristasToStorage,
+  ensureSingleAdminBarista,
+  type BaristaAccount,
+  type BaristaStartupPolicy,
+} from "../types/barista.ts";
+import {
+  computeCustomerDrinkCadence,
+  loadCustomersFromStorage,
+  saveCustomersToStorage,
+  CUSTOMER_DRINK_STYLE_LABELS,
+  type CustomerProfile,
+} from "../types/customer.ts";
+import {
+  loadPngCardConfig,
+  resizeWatermarkLogoFile,
+  savePngCardConfig,
+  type PngCardConfig,
+  type PngGraphicStyle,
+  type PngThemeMode,
+} from "../types/pngCardConfig.ts";
+import type { DecaidGrinder } from "../services/grindersService.ts";
+import {
+  buildIdentityQrFilename,
+  downloadDataUrlPng,
+  generateIdentityQrPng,
+} from "../utils/baristaAvatars.ts";
+import type { ChannelSensitivity, GraphSeriesVisibility } from "../utils/graphAnalytics.ts";
+import type { TelemetryPoint } from "../services/telemetrySimulator.ts";
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  theme?: AppTheme;
+  onThemeChange?: (theme: AppTheme) => void;
   headerConfig: CafeHeaderConfig;
   onHeaderConfigChange: (config: CafeHeaderConfig) => void;
   clockPaletteId: string;
@@ -170,8 +251,35 @@ interface SettingsModalProps {
   maintenanceConfig?: MachineMaintenanceConfig;
   onMaintenanceConfigChange?: (config: MachineMaintenanceConfig) => void;
   onNavigateToMaintenanceContext?: (actionType: "cleaning" | "descale") => void;
-  initialTab?: "appearance" | "screensaver" | "pairing" | "plugins" | "backup" | "equipment";
+  initialTab?: "appearance" | "png_card" | "baristas" | "customers" | "screensaver" | "pairing" | "plugins" | "ai" | "backup" | "equipment";
   onImportData?: (data: any) => void;
+  pngCardConfig?: PngCardConfig;
+  onPngCardConfigChange?: (cfg: PngCardConfig) => void;
+  baristas?: BaristaAccount[];
+  activeBaristaId?: string | null;
+  activeBarista?: BaristaAccount | null;
+  baristaStartupPolicy?: BaristaStartupPolicy;
+  onBaristaStartupPolicyChange?: (policy: BaristaStartupPolicy) => void;
+  onAddBarista?: () => void;
+  onEditBarista?: (barista: BaristaAccount) => void;
+  onDeleteBarista?: (baristaId: string) => void;
+  onSetAdminBarista?: (baristaId: string) => void;
+  onSwitchBarista?: (baristaId: string) => void;
+  onBaristasChange?: (baristas: BaristaAccount[]) => void;
+  onUpdateBaristaToolOverrides?: (
+    baristaId: string,
+    updater: (barista: BaristaAccount) => BaristaAccount
+  ) => void;
+  customers?: CustomerProfile[];
+  activeCustomerId?: string | null;
+  onCustomersChange?: (customers: CustomerProfile[]) => void;
+  onSelectCustomer?: (customerId: string | null) => void;
+  decaidGrinders?: DecaidGrinder[];
+  connectedGrinderName?: string | null;
+  onSyncDecaidGrinders?: () => Promise<void>;
+  onCreateDecaidGrinder?: (model: string) => Promise<void>;
+  aiConfig?: AiConfig;
+  onAiConfigChange?: (cfg: AiConfig) => void;
 }
 
 const FONT_OPTIONS = [
@@ -186,6 +294,8 @@ const FONT_OPTIONS = [
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
+  theme = "dark",
+  onThemeChange,
   headerConfig,
   onHeaderConfigChange,
   clockPaletteId,
@@ -207,9 +317,128 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onNavigateToMaintenanceContext,
   initialTab = "appearance",
   onImportData,
+  pngCardConfig: propsPngCardConfig,
+  onPngCardConfigChange,
+  baristas = [],
+  activeBaristaId,
+  activeBarista,
+  baristaStartupPolicy = { mode: "last_active" },
+  onBaristaStartupPolicyChange,
+  onAddBarista,
+  onEditBarista,
+  onDeleteBarista,
+  onSetAdminBarista,
+  onSwitchBarista,
+  onBaristasChange,
+  onUpdateBaristaToolOverrides,
+  customers = [],
+  activeCustomerId,
+  onCustomersChange,
+  onSelectCustomer,
+  decaidGrinders = [],
+  connectedGrinderName,
+  onSyncDecaidGrinders,
+  onCreateDecaidGrinder,
+  aiConfig: propsAiConfig,
+  onAiConfigChange,
 }) => {
-  // Navigation: Appearance, Screensaver, Pairing, Equipment, Plugins, Backup
-  const [activeTab, setActiveTab] = useState<"appearance" | "screensaver" | "pairing" | "plugins" | "backup" | "equipment">(initialTab);
+  // Navigation: 2-row tabs (Appearance, Shot Card PNG, Baristas, Customers, Screensaver / Equipment, Pairing, Plugins, AI & Voice, Backup)
+  const [activeTab, setActiveTab] = useState<
+    "appearance" | "png_card" | "baristas" | "customers" | "screensaver" | "pairing" | "plugins" | "ai" | "backup" | "equipment"
+  >(initialTab);
+
+  // PNG Card Config & Live Preview
+  const [localPngConfig, setLocalPngConfig] = useState<PngCardConfig>(() =>
+    propsPngCardConfig || loadPngCardConfig()
+  );
+  const [pngPreviewUrl, setPngPreviewUrl] = useState<string | null>(null);
+  const [customerSearchQuery, setCustomerSearchQuery] = useState("");
+  const [anonymizeCustomerPhones, setAnonymizeCustomerPhones] = useState(false);
+
+  useEffect(() => {
+    if (propsPngCardConfig) {
+      setLocalPngConfig(propsPngCardConfig);
+    }
+  }, [propsPngCardConfig]);
+
+  const updatePngConfig = (partial: Partial<PngCardConfig>) => {
+    const next: PngCardConfig = {
+      ...localPngConfig,
+      ...partial,
+      visibility: {
+        ...localPngConfig.visibility,
+        ...(partial.visibility || {}),
+      },
+    };
+    setLocalPngConfig(next);
+    savePngCardConfig(next);
+    onPngCardConfigChange?.(next);
+  };
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== "png_card") return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const latest = shots[0];
+        const sampleHistory: TelemetryPoint[] =
+          latest?.telemetry && latest.telemetry.length >= 2
+            ? latest.telemetry
+            : [
+                { timestamp: 0, timeSeconds: 0, pressure: 0.5, targetPressure: 2.0, flow: 1.0, targetFlow: 2.0, weight: 0, weightFlow: 0, groupTemperature: 93, targetGroupTemp: 93, steamTemperature: 145, puckResistance: 0.5, phase: "preinfusion", channelDetected: false },
+                { timestamp: 5000, timeSeconds: 5, pressure: 2.5, targetPressure: 3.0, flow: 3.4, targetFlow: 3.5, weight: 1.5, weightFlow: 0.3, groupTemperature: 93, targetGroupTemp: 93, steamTemperature: 145, puckResistance: 0.7, phase: "preinfusion", channelDetected: false },
+                { timestamp: 10000, timeSeconds: 10, pressure: 8.8, targetPressure: 9.0, flow: 2.2, targetFlow: 2.2, weight: 9.0, weightFlow: 1.6, groupTemperature: 93, targetGroupTemp: 93, steamTemperature: 145, puckResistance: 4.0, phase: "extraction", channelDetected: false },
+                { timestamp: 18000, timeSeconds: 18, pressure: 8.4, targetPressure: 8.5, flow: 2.3, targetFlow: 2.3, weight: 23.0, weightFlow: 1.9, groupTemperature: 93, targetGroupTemp: 93, steamTemperature: 145, puckResistance: 3.6, phase: "extraction", channelDetected: false },
+                { timestamp: 26000, timeSeconds: 26, pressure: 7.2, targetPressure: 7.5, flow: 2.6, targetFlow: 2.5, weight: 36.2, weightFlow: 2.1, groupTemperature: 93, targetGroupTemp: 93, steamTemperature: 145, puckResistance: 2.8, phase: "extraction", channelDetected: false },
+              ];
+        const baristaPreviewAvatar = activeBarista
+          ? resolveBaristaAvatarDataUrl(activeBarista.avatar)
+          : undefined;
+        const activeGuest = activeCustomerId
+          ? customers.find((c) => c.id === activeCustomerId)
+          : customers[0];
+        const { dataUrl } = await generateShotCardBlob({
+          history: sampleHistory,
+          dose: latest?.actualDose || 18.0,
+          finalYield: latest?.actualYield || 36.2,
+          extractionTime: latest?.durationSeconds || 26.0,
+          peakPressure: latest?.peakPressure || 8.8,
+          avgFlow: latest?.avgFlow || 2.3,
+          tds: latest?.tds || 9.4,
+          eyPercentage: latest?.ey ? String(latest.ey) : "18.9",
+          rating: latest?.rating || 9.2,
+          tags: latest?.tags || ["Sweet", "Balanced", "Clean"],
+          profileTitle: latest?.profileTitle || "Londonium / Strega",
+          shotTimestamp: latest?.timestamp || Date.now(),
+          grinderSummary: latest?.equipment?.grinder || "Lagom P64",
+          visibility: localPngConfig.visibility,
+          channelSensitivity: localPngConfig.channelSensitivity,
+          theme,
+          pngConfig: localPngConfig,
+          baristaName: activeBarista?.name || "Barista Demo",
+          baristaAvatarDataUrl: baristaPreviewAvatar,
+          customerName: activeGuest?.fullName || "Guest Drinker",
+          cafeTagline: headerConfig?.subtitleText,
+        });
+        if (!cancelled) setPngPreviewUrl(dataUrl);
+      } catch {}
+    }, 140);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isOpen, activeTab, localPngConfig, theme, shots, activeBarista, activeCustomerId, customers, headerConfig?.subtitleText]);
+
+  const customerSearchIndex = useMemo(() => new CustomerSearchIndex(customers), [customers]);
+  const filteredSettingsCustomers = useMemo(() => {
+    if (!customerSearchQuery.trim()) return customers;
+    return customerSearchIndex.search(customerSearchQuery);
+  }, [customerSearchIndex, customers, customerSearchQuery]);
+
+  const isGlobalAdmin = useMemo(
+    () => canMutateGlobalEquipment(activeBarista ?? undefined, baristas),
+    [activeBarista, baristas]
+  );
 
   useEffect(() => {
     if (isOpen && initialTab) {
@@ -283,9 +512,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }, [propsEquipmentInventory]);
 
+  const displayedEquipmentInv = useMemo(
+    () => (activeBarista ? effectiveEquipmentForBarista(equipmentInv, activeBarista) : equipmentInv),
+    [equipmentInv, activeBarista]
+  );
+
   const handleAddEquipmentItem = (category: "grinders" | "burrs" | "baskets" | "scales" | "tampers" | "distributors" | "wdt" | "rdt") => {
     const text = (newEquipInput[category] || "").trim();
     if (!text) return;
+    if (!isGlobalAdmin && activeBarista && onUpdateBaristaToolOverrides) {
+      onUpdateBaristaToolOverrides(activeBarista.id, (b) => addBaristaPersonalTool(b, category, text));
+      setNewEquipInput((prev) => ({ ...prev, [category]: "" }));
+      return;
+    }
     if (equipmentInv[category].includes(text)) {
       setNewEquipInput((prev) => ({ ...prev, [category]: "" }));
       return;
@@ -298,9 +537,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     saveEquipmentInventory(updated);
     onEquipmentInventoryChange?.(updated);
     setNewEquipInput((prev) => ({ ...prev, [category]: "" }));
+    if (category === "grinders" && onCreateDecaidGrinder) {
+      void onCreateDecaidGrinder(text);
+    }
   };
 
   const handleRemoveEquipmentItem = (category: "grinders" | "burrs" | "baskets" | "scales" | "tampers" | "distributors" | "wdt" | "rdt", item: string) => {
+    if (!isGlobalAdmin && activeBarista && onUpdateBaristaToolOverrides) {
+      onUpdateBaristaToolOverrides(activeBarista.id, (b) => hideBaristaTool(b, category, item));
+      return;
+    }
     const updated: EquipmentInventory = {
       ...equipmentInv,
       [category]: equipmentInv[category].filter((x) => x !== item),
@@ -455,6 +701,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const [hostInput, setHostInput] = useState<string>(() => decaid.getHost());
   const [portInput, setPortInput] = useState<number>(() => decaid.getPort());
+  const [portInputText, setPortInputText] = useState<string>(() => String(decaid.getPort()));
+  const [copiedFeedbackKey, setCopiedFeedbackKey] = useState<string | null>(null);
+
+  const copyTextWithFeedback = async (key: string, text: string) => {
+    let copied = false;
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {}
+    if (!copied && typeof document !== "undefined") {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {}
+    }
+    if (copied) {
+      setCopiedFeedbackKey(key);
+      setTimeout(() => {
+        setCopiedFeedbackKey((prev) => (prev === key ? null : prev));
+      }, 2000);
+    }
+  };
 
   const [isScanningMachines, setIsScanningMachines] = useState(false);
   const [discoveredMachines, setDiscoveredMachines] = useState<DiscoveredMachine[]>([]);
@@ -464,7 +741,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setHostInput(decaid.getHost());
-      setPortInput(decaid.getPort());
+      const p = decaid.getPort();
+      setPortInput(p);
+      setPortInputText(String(p));
+      setSelectedPluginConfigId(null);
+      setImportPreview(null);
+      setParsedImportEnvelope(null);
+      setPhoneBackupQrUrl("");
+      setPhoneBackupShareUrl("");
+      setAiTestStatus(null);
+      setCopiedFeedbackKey(null);
     }
   }, [isOpen]);
 
@@ -480,7 +766,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [visualizerTestResult, setVisualizerTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [isTestingVisualizer, setIsTestingVisualizer] = useState(false);
   const [showToken, setShowToken] = useState(false);
-  const [visualizerSavedFeedback, setVisualizerSavedFeedback] = useState(false);
+  const [visualizerSavedFeedback, setVisualizerSavedFeedback] = useState<{
+    synced: boolean;
+    message: string;
+  } | null>(null);
 
   const [dyeConfig, setDyeConfig] = useState<DYEPluginConfig>(() => loadDYESettings());
   const [dyeSyncProgress, setDyeSyncProgress] = useState<{ synced: number; total: number } | null>(null);
@@ -493,6 +782,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [networkTargetPort, setNetworkTargetPort] = useState(8080);
   const [isPushingNetwork, setIsPushingNetwork] = useState(false);
   const [networkPushResult, setNetworkPushResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [phoneBackupQrUrl, setPhoneBackupQrUrl] = useState("");
+  const [phoneBackupShareUrl, setPhoneBackupShareUrl] = useState("");
+  const [isGeneratingPhoneBackup, setIsGeneratingPhoneBackup] = useState(false);
+
+  // AI & Voice Configuration State (strictly on-tablet)
+  const aiConfig = propsAiConfig || DEFAULT_AI_CONFIG;
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [aiTestStatus, setAiTestStatus] = useState<{ ok: boolean; message: string } | null>(null);
+  const [isTestingAi, setIsTestingAi] = useState(false);
+  const [apkQrDataUrl, setApkQrDataUrl] = useState("");
+  const [apkDownloadUrl, setApkDownloadUrl] = useState("");
+  const [apkAvailableOnTablet, setApkAvailableOnTablet] = useState<boolean | null>(null);
+  const [siriSessionNonce, setSiriSessionNonce] = useState("");
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== "ai") return;
+    const url = buildCompanionApkDownloadUrl({
+      hostIp:
+        decaid.getGatewayLocalIp() ||
+        (typeof window !== "undefined" ? window.location.hostname : "localhost"),
+      protocol: typeof window !== "undefined" ? window.location.protocol : "http:",
+      fallbackHostname: typeof window !== "undefined" ? window.location.hostname : "localhost",
+      webPort: typeof window !== "undefined" ? window.location.port : 27828,
+      basePath: typeof window !== "undefined" ? window.location.pathname : "/",
+    });
+    setApkDownloadUrl(url);
+    QRCode.toDataURL(url, {
+      margin: 1,
+      width: 152,
+      color: { dark: "#000000", light: "#ffffff" },
+    })
+      .then(setApkQrDataUrl)
+      .catch(() => {});
+
+    void ensureCompanionSession().then((s) => setSiriSessionNonce(s.nonce));
+    if (typeof fetch === "function") {
+      fetch("./downloads/pantarhei-companion.apk", { method: "HEAD" })
+        .then((res) => setApkAvailableOnTablet(res.ok))
+        .catch(() => setApkAvailableOnTablet(false));
+    }
+  }, [isOpen, activeTab]);
 
   const [parsedImportEnvelope, setParsedImportEnvelope] = useState<PantaRheiBackupEnvelope | null>(null);
   const [importPreview, setImportPreview] = useState<ImportPreviewResult | null>(null);
@@ -502,6 +832,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // Decaid Gateway Direct Import State
   const [isSyncingMigrationGateway, setIsSyncingMigrationGateway] = useState(false);
+  const [isSeedingBundledProfiles, setIsSeedingBundledProfiles] = useState(false);
   const [decaidSyncResult, setDecaidSyncResult] = useState<DecaidGatewaySyncResult | null>(null);
   const [migrationToast, setMigrationToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null);
 
@@ -686,8 +1017,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  // Custom profiles cache for backup
-  const currentCustomProfiles = useMemo(() => loadCustomProfilesFromStorage(), [isOpen]);
+  // Custom profiles cache for backup (refreshed on open, tab switch, import, or gateway sync)
+  const [currentCustomProfiles, setCurrentCustomProfiles] = useState<ProfileItem[]>(() =>
+    loadCustomProfilesFromStorage()
+  );
+
+  useEffect(() => {
+    if (isOpen) {
+      setAutoBackups(getAutoBackups());
+      setCurrentCustomProfiles(loadCustomProfilesFromStorage());
+    }
+  }, [isOpen, activeTab]);
 
   if (!isOpen) return null;
 
@@ -748,9 +1088,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Visualizer Handlers
   const handleSaveVisualizer = async () => {
     const baseUrl = `http://${hostInput}:${portInput}`;
-    await persistVisualizerSettings(baseUrl, visualizerConfig);
-    setVisualizerSavedFeedback(true);
-    setTimeout(() => setVisualizerSavedFeedback(false), 3000);
+    const synced = await persistVisualizerSettings(baseUrl, visualizerConfig);
+    setVisualizerSavedFeedback(
+      synced
+        ? { synced: true, message: "✓ Settings saved and synced with Decaid!" }
+        : {
+            synced: false,
+            message: "⚠ Saved locally, but Decaid sync failed. Click Save to retry.",
+          }
+    );
+    setTimeout(() => setVisualizerSavedFeedback(null), 4000);
   };
 
   const handleTestVisualizer = async () => {
@@ -799,30 +1146,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   // Backup & Restore Handlers
-  const assembleCurrentSettingsPayload = (): PantaRheiSettingsPayload => ({
-    headerConfig,
-    clockPaletteId,
-    fluidEnabled,
-    screensaverConfig: screensaver,
-    cockpitConfigs: cockpitConfigs || {
-      coffee: { dose: 18.0, targetYield: 36.0, profileId: "idan-strega-plus", ratioText: "1:2.0" },
-      steam: { temperature: 150, flowRate: 1.2, durationSeconds: 45, autoPurge: true, autoPurgeSeconds: 3 },
-      water: { temperature: 85, flowRate: 4.0, volumeMl: 150, autoStopOnScale: true },
-      maintenance: { flushDurationSeconds: 3, flushVolumeMl: 40, preferredCleaningProfileId: "Clean Thorough Forward Flush", transportArmed: false },
-    },
-    scaleConfig: { autoTareShot: true, autoTareCup: false },
-    deviceConfig: {
-      host: hostInput,
-      port: portInput,
-      dontShowStartupModal: typeof window !== "undefined" && localStorage.getItem("pantarhei_dont_show_startup_connect") === "true",
-    },
-    pluginSettings: {
-      visualizer: { ...visualizerConfig, userToken: "" },
-      dye2: dyeConfig,
-    },
-    equipmentInventory: equipmentInv,
-    machineMaintenanceConfig: maintCfg,
-  });
+  const assembleCurrentSettingsPayload = (): PantaRheiSettingsPayload =>
+    assembleBackupSettingsPayload({
+      theme,
+      pngCardConfig: localPngConfig,
+      headerConfig,
+      clockPaletteId,
+      fluidEnabled,
+      screensaverConfig: screensaver,
+      cockpitConfigs: cockpitConfigs || {
+        coffee: { dose: 18.0, targetYield: 36.0, profileId: "idan-strega-plus", ratioText: "1:2.0" },
+        steam: { temperature: 150, flowRate: 1.2, durationSeconds: 45, autoPurge: true, autoPurgeSeconds: 3 },
+        water: { temperature: 85, flowRate: 4.0, volumeMl: 150, autoStopOnScale: true },
+        maintenance: { flushDurationSeconds: 3, flushVolumeMl: 40, preferredCleaningProfileId: "Clean Thorough Forward Flush", transportArmed: false },
+      },
+      scaleConfig: { autoTareShot: true, autoTareCup: false },
+      deviceConfig: {
+        host: hostInput,
+        port: portInput,
+        dontShowStartupModal: typeof window !== "undefined" && localStorage.getItem("pantarhei_dont_show_startup_connect") === "true",
+      },
+      equipmentInventory: equipmentInv,
+      activeEquipment: loadActiveEquipment(),
+      machineMaintenanceConfig: maintCfg,
+      baristaStartupPolicy,
+      drinkWorkflows: loadDrinkWorkflowsFromStorage(),
+      steamTimerPresets: loadSteamTimerPresetsFromStorage(),
+      drinkCombos: loadDrinkCombosFromStorage(),
+      visualizerConfig,
+      dyeConfig,
+    });
 
   const handleExportSettingsBackup = () => {
     const envelope = buildBackupEnvelope({
@@ -846,6 +1199,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       profiles: currentCustomProfiles,
       beans,
       shots,
+      baristas: baristas.length > 0 ? baristas : loadBaristasFromStorage(),
+      customers: customers.length > 0 ? customers : loadCustomersFromStorage(),
+      anonymizeCustomerPhones,
       sourceMachine: {
         model: machineInfo.model,
         serialNumber: machineInfo.serialNumber,
@@ -867,6 +1223,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         profiles: currentCustomProfiles,
         beans,
         shots,
+        baristas: baristas.length > 0 ? baristas : loadBaristasFromStorage(),
+        customers: customers.length > 0 ? customers : loadCustomersFromStorage(),
+        anonymizeCustomerPhones,
         sourceMachine: {
           model: machineInfo.model,
           serialNumber: machineInfo.serialNumber,
@@ -877,6 +1236,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setNetworkPushResult(res);
     } finally {
       setIsPushingNetwork(false);
+    }
+  };
+
+  const handlePreparePhoneBackupTransfer = async () => {
+    setIsGeneratingPhoneBackup(true);
+    try {
+      const envelope = buildBackupEnvelope({
+        type: "full",
+        settings: assembleCurrentSettingsPayload(),
+        profiles: currentCustomProfiles,
+        beans,
+        shots,
+        baristas: baristas.length > 0 ? baristas : loadBaristasFromStorage(),
+        customers: customers.length > 0 ? customers : loadCustomersFromStorage(),
+        anonymizeCustomerPhones,
+        sourceMachine: {
+          model: machineInfo.model,
+          serialNumber: machineInfo.serialNumber,
+          firmwareVersion: machineInfo.firmwareVersion,
+        },
+      });
+      const shortId = generateUUID().replace(/-/g, "").slice(0, 12);
+      await publishCompanionTransferPackage({
+        id: shortId,
+        kind: "backup",
+        title: `Backup (${beans.length} beans · ${shots.length} shots)`,
+        createdAt: Date.now(),
+        payload: envelope,
+      });
+      const session = await ensureCompanionSession();
+      const shareUrl = buildCompanionShareUrl({
+        hostIp:
+          decaid.getGatewayLocalIp() ||
+          (typeof window !== "undefined" ? window.location.hostname : "localhost"),
+        protocol: typeof window !== "undefined" ? window.location.protocol : "http:",
+        fallbackHostname: typeof window !== "undefined" ? window.location.hostname : "localhost",
+        webPort: typeof window !== "undefined" ? window.location.port : 27828,
+        basePath: typeof window !== "undefined" ? window.location.pathname : "/",
+        gatewayPort: Number(decaid.getPort() || 8080),
+        nonce: session.nonce,
+        tab: "transfer",
+        transferId: shortId,
+      });
+      setPhoneBackupShareUrl(shareUrl);
+      const qr = await QRCode.toDataURL(shareUrl, {
+        margin: 1,
+        width: 148,
+        color: { dark: "#000000", light: "#ffffff" },
+      });
+      setPhoneBackupQrUrl(qr);
+    } finally {
+      setIsGeneratingPhoneBackup(false);
     }
   };
 
@@ -924,6 +1335,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         profiles: currentCustomProfiles,
         beans,
         shots,
+        baristas,
+        customers,
       },
       importStrategy
     );
@@ -931,14 +1344,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (result.success) {
       if (parsedImportEnvelope.type !== "settings") {
         saveCustomProfilesToStorage(result.importedProfiles);
+        setCurrentCustomProfiles(result.importedProfiles);
         if (onBeansChange) onBeansChange(result.importedBeans);
         saveBeansToStorage(result.importedBeans);
         if (onShotsChange) onShotsChange(result.importedShots);
-        saveShotHistoryToStorage(result.importedShots);
+        if (result.importedBaristas) {
+          const normalizedBaristas = ensureSingleAdminBarista(result.importedBaristas);
+          saveBaristasToStorage(normalizedBaristas);
+          onBaristasChange?.(normalizedBaristas);
+        }
+        if (result.importedCustomers) {
+          saveCustomersToStorage(result.importedCustomers);
+          onCustomersChange?.(result.importedCustomers);
+        }
       }
 
       if (result.restoredSettings) {
         const s = result.restoredSettings;
+        if (s.pngCardConfig) {
+          setLocalPngConfig(s.pngCardConfig);
+          savePngCardConfig(s.pngCardConfig);
+          onPngCardConfigChange?.(s.pngCardConfig);
+        }
+        if (s.theme && onThemeChange) onThemeChange(normalizeAppTheme(s.theme));
         if (s.headerConfig) onHeaderConfigChange(s.headerConfig);
         if (s.clockPaletteId) onClockPaletteChange(s.clockPaletteId);
         if (typeof s.fluidEnabled === "boolean") onFluidEnabledChange(s.fluidEnabled);
@@ -960,6 +1388,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           saveMaintenanceConfig(s.machineMaintenanceConfig);
           onMaintenanceConfigChange?.(s.machineMaintenanceConfig);
         }
+        if (s.activeEquipment) {
+          saveActiveEquipment(s.activeEquipment);
+        }
+        if (s.baristaStartupPolicy) {
+          onBaristaStartupPolicyChange?.(s.baristaStartupPolicy);
+        }
+        if (Array.isArray(s.drinkWorkflows)) {
+          saveDrinkWorkflowsToStorage(s.drinkWorkflows);
+          void decaidStore.set(DRINK_WORKFLOWS_STORE_KEY, s.drinkWorkflows);
+        }
+        if (Array.isArray(s.steamTimerPresets)) {
+          saveSteamTimerPresetsToStorage(s.steamTimerPresets);
+          void decaidStore.set(STEAM_TIMER_PRESETS_STORE_KEY, s.steamTimerPresets);
+        }
+        if (Array.isArray(s.drinkCombos)) {
+          saveDrinkCombosToStorage(s.drinkCombos);
+          void decaidStore.set(DRINK_COMBOS_STORE_KEY, s.drinkCombos);
+        }
         if (s.pluginSettings?.visualizer) {
           const restoredVis = {
             ...s.pluginSettings.visualizer,
@@ -977,6 +1423,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setImportToast({ success: true, message: result.message });
       setParsedImportEnvelope(null);
       setImportPreview(null);
+      setAutoBackups(getAutoBackups());
     } else {
       setImportToast({ success: false, message: result.message });
     }
@@ -994,6 +1441,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         const existing = loadCustomProfilesFromStorage();
         const mergedProfs = mergeProfiles([...currentCustomProfiles, ...existing], data.profiles, "merge_deduplicate");
         saveCustomProfilesToStorage(mergedProfs);
+        setCurrentCustomProfiles(mergedProfs);
       }
 
       // 2. Merge and save shots
@@ -1056,6 +1504,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const handleSeedBundledProfilesToDecaid = async () => {
+    setIsSeedingBundledProfiles(true);
+    setMigrationToast(null);
+    try {
+      const gatewayUrl = `http://${decaid.getHost()}:${decaid.getPort()}`;
+      const res = await seedBundledProfilesToDecaid(gatewayUrl, undefined, { force: true });
+      if (res.failed > 0 && res.injected === 0 && res.skippedExisting === 0) {
+        setMigrationToast({
+          type: "error",
+          message: `Could not reach Decaid at ${gatewayUrl} to inject bundled profiles.`,
+        });
+      } else if (res.injected > 0) {
+        setMigrationToast({
+          type: "success",
+          message: `Injected ${res.injected} bundled profiles to Decaid (${res.skippedExisting} already present${res.failed > 0 ? `, ${res.failed} failed` : ""}).`,
+        });
+      } else {
+        setMigrationToast({
+          type: "info",
+          message: `All ${res.skippedExisting} bundled PantaRhei profiles are already stored in Decaid.`,
+        });
+      }
+    } finally {
+      setIsSeedingBundledProfiles(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-6 select-none animate-in fade-in duration-150">
       <div className="w-[860px] max-h-[92vh] rounded-3xl bg-decent-surface border border-decent-border shadow-2xl flex flex-col p-6">
@@ -1087,90 +1562,195 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        {/* 6 Main Settings Tabs */}
-        <div className="grid grid-cols-6 gap-1 p-1 bg-decent-dark/80 rounded-xl border border-decent-border/60 my-3.5 shrink-0 text-xs">
-          <button
-            type="button"
-            onClick={() => { setActiveTab("appearance"); setSelectedPluginConfigId(null); }}
-            className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
-              activeTab === "appearance"
-                ? "bg-amber-500/30 text-amber-300 border border-amber-500/50 shadow-sm"
-                : "text-decent-muted hover:text-white"
-            }`}
-          >
-            <Type className="w-3.5 h-3.5" />
-            <span>Appearance</span>
-          </button>
+        {/* 2-Row Main Settings Tabs */}
+        <div className="space-y-1 p-1.5 bg-decent-dark/80 rounded-2xl border border-decent-border/60 my-3 shrink-0 text-xs">
+          <div className="grid grid-cols-5 gap-1">
+            <button
+              type="button"
+              onClick={() => { setActiveTab("appearance"); setSelectedPluginConfigId(null); }}
+              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
+                activeTab === "appearance"
+                  ? "bg-amber-500/30 text-amber-300 border border-amber-500/50 shadow-sm"
+                  : "text-decent-muted hover:text-white"
+              }`}
+            >
+              <Type className="w-3.5 h-3.5" />
+              <span>Appearance</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => { setActiveTab("screensaver"); setSelectedPluginConfigId(null); }}
-            className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
-              activeTab === "screensaver"
-                ? "bg-amber-500/30 text-amber-300 border border-amber-500/50 shadow-sm"
-                : "text-decent-muted hover:text-white"
-            }`}
-          >
-            <Monitor className="w-3.5 h-3.5" />
-            <span>Screensaver</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => { setActiveTab("png_card"); setSelectedPluginConfigId(null); }}
+              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
+                activeTab === "png_card"
+                  ? "bg-amber-500/30 text-amber-300 border border-amber-500/50 shadow-sm"
+                  : "text-decent-muted hover:text-white"
+              }`}
+            >
+              <ImageIcon className="w-3.5 h-3.5" />
+              <span>Shot Card PNG</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => { setActiveTab("pairing"); setSelectedPluginConfigId(null); }}
-            className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
-              activeTab === "pairing"
-                ? "bg-sky-500/30 text-sky-300 border border-sky-500/50 shadow-sm"
-                : "text-decent-muted hover:text-white"
-            }`}
-          >
-            <Bluetooth className="w-3.5 h-3.5" />
-            <span>Pairing</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => { setActiveTab("baristas"); setSelectedPluginConfigId(null); }}
+              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
+                activeTab === "baristas"
+                  ? "bg-amber-500/30 text-amber-300 border border-amber-500/50 shadow-sm"
+                  : "text-decent-muted hover:text-white"
+              }`}
+            >
+              <User className="w-3.5 h-3.5" />
+              <span>Baristas ({baristas.length})</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => { setActiveTab("equipment"); setSelectedPluginConfigId(null); }}
-            className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
-              activeTab === "equipment"
-                ? "bg-amber-500/30 text-amber-300 border border-amber-500/50 shadow-sm"
-                : "text-decent-muted hover:text-white"
-            }`}
-          >
-            <Wrench className="w-3.5 h-3.5" />
-            <span>Equipment</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => { setActiveTab("customers"); setSelectedPluginConfigId(null); }}
+              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
+                activeTab === "customers"
+                  ? "bg-emerald-500/30 text-emerald-300 border border-emerald-500/50 shadow-sm"
+                  : "text-decent-muted hover:text-white"
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Customers ({customers.length})</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => { setActiveTab("plugins"); setSelectedPluginConfigId(null); }}
-            className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
-              activeTab === "plugins"
-                ? "bg-emerald-500/30 text-emerald-300 border border-emerald-500/50 shadow-sm"
-                : "text-decent-muted hover:text-white"
-            }`}
-          >
-            <Puzzle className="w-3.5 h-3.5" />
-            <span>Plugins</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => { setActiveTab("screensaver"); setSelectedPluginConfigId(null); }}
+              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
+                activeTab === "screensaver"
+                  ? "bg-amber-500/30 text-amber-300 border border-amber-500/50 shadow-sm"
+                  : "text-decent-muted hover:text-white"
+              }`}
+            >
+              <Monitor className="w-3.5 h-3.5" />
+              <span>Screensaver</span>
+            </button>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => { setActiveTab("backup"); setSelectedPluginConfigId(null); }}
-            className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
-              activeTab === "backup"
-                ? "bg-purple-500/30 text-purple-300 border border-purple-500/50 shadow-sm"
-                : "text-decent-muted hover:text-white"
-            }`}
-          >
-            <Database className="w-3.5 h-3.5" />
-            <span>Backup & Sync</span>
-          </button>
+          <div className="grid grid-cols-5 gap-1">
+            <button
+              type="button"
+              onClick={() => { setActiveTab("equipment"); setSelectedPluginConfigId(null); }}
+              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
+                activeTab === "equipment"
+                  ? "bg-amber-500/30 text-amber-300 border border-amber-500/50 shadow-sm"
+                  : "text-decent-muted hover:text-white"
+              }`}
+            >
+              <Wrench className="w-3.5 h-3.5" />
+              <span>Equipment</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setActiveTab("pairing"); setSelectedPluginConfigId(null); }}
+              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
+                activeTab === "pairing"
+                  ? "bg-sky-500/30 text-sky-300 border border-sky-500/50 shadow-sm"
+                  : "text-decent-muted hover:text-white"
+              }`}
+            >
+              <Bluetooth className="w-3.5 h-3.5" />
+              <span>Pairing</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setActiveTab("plugins"); setSelectedPluginConfigId(null); }}
+              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
+                activeTab === "plugins"
+                  ? "bg-emerald-500/30 text-emerald-300 border border-emerald-500/50 shadow-sm"
+                  : "text-decent-muted hover:text-white"
+              }`}
+            >
+              <Puzzle className="w-3.5 h-3.5" />
+              <span>Plugins</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setActiveTab("ai"); setSelectedPluginConfigId(null); }}
+              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
+                activeTab === "ai"
+                  ? "bg-sky-500/30 text-sky-300 border border-sky-500/50 shadow-sm"
+                  : "text-decent-muted hover:text-white"
+              }`}
+            >
+              <Mic className="w-3.5 h-3.5" />
+              <span>AI &amp; Voice</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setActiveTab("backup"); setSelectedPluginConfigId(null); }}
+              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
+                activeTab === "backup"
+                  ? "bg-purple-500/30 text-purple-300 border border-purple-500/50 shadow-sm"
+                  : "text-decent-muted hover:text-white"
+              }`}
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>Backup &amp; Sync</span>
+            </button>
+          </div>
         </div>
 
-        {/* TAB 1: APPEARANCE (Home Cafe Header, Clock Palettes & Fluid Background) */}
+        {/* TAB 1: APPEARANCE (Theme, Home Cafe Header, Clock Palettes & Fluid Background) */}
         {activeTab === "appearance" && (
           <div className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs">
+            {/* Dark / Light UI & Exported PNG Theme */}
+            {onThemeChange && (
+              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 flex items-center justify-between gap-4">
+                <div className="flex items-center space-x-3">
+                  <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center shrink-0">
+                    {theme === "dark" ? (
+                      <Moon className="w-5 h-5 text-indigo-300" />
+                    ) : (
+                      <Sun className="w-5 h-5 text-amber-500" />
+                    )}
+                  </div>
+                  <div>
+                    <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                      Cockpit Theme
+                    </h4>
+                    <p className="text-[11px] text-decent-muted">
+                      Switch the tablet cockpit between Dark Obsidian and White Alabaster across UI, live graphs, and gauges. Exported Shot Card PNG theme is configured separately in Shot Card PNG.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-1.5 bg-decent-dark p-1 rounded-xl border border-decent-border shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onThemeChange("dark")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer ${
+                      theme === "dark"
+                        ? "bg-indigo-600 text-white shadow"
+                        : "text-decent-muted hover:text-decent-text"
+                    }`}
+                  >
+                    <Moon className="w-3.5 h-3.5" />
+                    <span>Dark</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onThemeChange("light")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer ${
+                      theme === "light"
+                        ? "bg-amber-400 text-slate-950 shadow"
+                        : "text-decent-muted hover:text-decent-text"
+                    }`}
+                  >
+                    <Sun className="w-3.5 h-3.5" />
+                    <span>Light</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Home Cafe Header */}
             <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60">
               <div className="flex items-center justify-between mb-3">
@@ -1257,12 +1837,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         max="48"
                         step="1"
                         value={headerConfig.fontSize || 28}
-                        onChange={(e) =>
-                          onHeaderConfigChange({
-                            ...headerConfig,
-                            fontSize: parseInt(e.target.value, 10),
-                          })
-                        }
+                        onChange={(e) => {
+                          const v = parseInt(e.target.value, 10);
+                          if (Number.isFinite(v)) {
+                            onHeaderConfigChange({ ...headerConfig, fontSize: v });
+                          }
+                        }}
                         className="w-full accent-amber-500 h-1.5 rounded bg-decent-dark cursor-pointer"
                       />
                     </div>
@@ -1278,12 +1858,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         max="8"
                         step="1"
                         value={headerConfig.letterSpacing ?? 2}
-                        onChange={(e) =>
-                          onHeaderConfigChange({
-                            ...headerConfig,
-                            letterSpacing: parseInt(e.target.value, 10),
-                          })
-                        }
+                        onChange={(e) => {
+                          const v = parseInt(e.target.value, 10);
+                          if (Number.isFinite(v)) {
+                            onHeaderConfigChange({ ...headerConfig, letterSpacing: v });
+                          }
+                        }}
                         className="w-full accent-amber-500 h-1.5 rounded bg-decent-dark cursor-pointer"
                       />
                     </div>
@@ -1557,9 +2137,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         max="60"
                         step="5"
                         value={screensaver.slideshowIntervalSeconds}
-                        onChange={(e) =>
-                          updateScreensaver({ slideshowIntervalSeconds: parseInt(e.target.value, 10) })
-                        }
+                        onChange={(e) => {
+                          const v = parseInt(e.target.value, 10);
+                          if (Number.isFinite(v)) updateScreensaver({ slideshowIntervalSeconds: v });
+                        }}
                         className="w-48 accent-amber-400 h-1.5 rounded bg-decent-dark cursor-pointer"
                       />
                     </div>
@@ -1577,7 +2158,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         max="1.0"
                         step="0.05"
                         value={screensaver.dimmingLevel}
-                        onChange={(e) => updateScreensaver({ dimmingLevel: parseFloat(e.target.value) })}
+                        onChange={(e) => {
+                          const v = parseFloat(e.target.value);
+                          if (Number.isFinite(v)) updateScreensaver({ dimmingLevel: v });
+                        }}
                         className="w-full accent-amber-400 h-1.5 rounded bg-decent-dark mt-2 cursor-pointer"
                       />
                     </div>
@@ -1775,9 +2359,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     Port
                   </label>
                   <input
-                    type="number"
-                    value={portInput}
-                    onChange={(e) => setPortInput(parseInt(e.target.value, 10) || 8080)}
+                    type="text"
+                    inputMode="numeric"
+                    value={portInputText}
+                    onChange={(e) => {
+                      const raw = e.target.value.replace(/[^0-9]/g, "");
+                      setPortInputText(raw);
+                      const parsed = parseInt(raw, 10);
+                      if (Number.isFinite(parsed) && parsed > 0 && parsed <= 65535) {
+                        setPortInput(parsed);
+                      }
+                    }}
+                    onBlur={() => {
+                      const parsed = parseInt(portInputText, 10);
+                      const valid = Number.isFinite(parsed) && parsed > 0 && parsed <= 65535 ? parsed : 8080;
+                      setPortInput(valid);
+                      setPortInputText(String(valid));
+                    }}
                     className="w-full px-2.5 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-white text-xs font-mono focus:outline-none focus:border-amber-400"
                   />
                 </div>
@@ -2442,25 +3040,650 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         )}
 
+        {/* TAB: SHOT CARD PNG CUSTOMIZER */}
+        {activeTab === "png_card" && (
+          <div className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Left Column: Controls */}
+              <div className="space-y-3">
+                <div className="p-3.5 rounded-2xl bg-decent-card border border-decent-border/70 space-y-2.5">
+                  <div className="text-[11px] font-bold text-amber-400 uppercase tracking-wider">
+                    Card Theme & Graphic Style
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-decent-muted uppercase block mb-0.5">
+                      Shot Card PNG Theme (Independent of Cockpit)
+                    </label>
+                    <p className="text-[10px] text-decent-muted mb-1.5">
+                      Applies only to exported PNG shot cards and QR links — does not change your cockpit theme.
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          { id: "dark", label: "Dark PNG" },
+                          { id: "light", label: "Light PNG" },
+                        ] as Array<{ id: PngThemeMode; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updatePngConfig({ themeMode: opt.id })}
+                          className={`py-2 px-3 rounded-xl border text-[11px] font-bold flex items-center justify-center space-x-1.5 cursor-pointer transition-all ${
+                            localPngConfig.themeMode === opt.id
+                              ? opt.id === "light"
+                                ? "bg-amber-400/25 border-amber-400 text-amber-200 shadow-sm"
+                                : "bg-indigo-500/30 border-indigo-400 text-indigo-200 shadow-sm"
+                              : "bg-decent-dark border-decent-border text-decent-muted hover:text-white"
+                          }`}
+                        >
+                          {opt.id === "dark" ? (
+                            <Moon className="w-3.5 h-3.5" />
+                          ) : (
+                            <Sun className="w-3.5 h-3.5" />
+                          )}
+                          <span>{opt.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] text-decent-muted uppercase block mb-1">Graphic Overlay</label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { id: "minimal", label: "Minimal" },
+                          { id: "coffee_emblem", label: "Coffee Emblem" },
+                          { id: "telemetry_grid", label: "Telemetry Grid" },
+                          { id: "cafe_banner", label: "Cafe Banner" },
+                        ] as Array<{ id: PngGraphicStyle; label: string }>
+                      ).map((g) => (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() => updatePngConfig({ graphicStyle: g.id })}
+                          className={`py-1.5 px-2.5 rounded-xl border text-[11px] font-semibold cursor-pointer ${
+                            localPngConfig.graphicStyle === g.id
+                              ? "bg-amber-500/25 border-amber-400 text-amber-300"
+                              : "bg-decent-dark border-decent-border text-decent-muted hover:text-white"
+                          }`}
+                        >
+                          {g.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-decent-card border border-decent-border/70 space-y-2.5">
+                  <div className="text-[11px] font-bold text-amber-400 uppercase tracking-wider">
+                    Branding, Top Banner &amp; Bottom-Right Watermark
+                  </div>
+                  <label className="flex items-center justify-between p-2 rounded-xl bg-decent-dark border border-decent-border/60 cursor-pointer">
+                    <span>Show &quot;PantaRhei&quot; Text</span>
+                    <input
+                      type="checkbox"
+                      checked={localPngConfig.showPantaRheiBrand !== false}
+                      onChange={(e) => updatePngConfig({ showPantaRheiBrand: e.target.checked })}
+                      className="accent-amber-500 w-4 h-4"
+                    />
+                  </label>
+                  <div>
+                    <label className="text-[10px] text-decent-muted uppercase block mb-1">
+                      Top Banner Custom Text (Right of/Replacing Brand)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={42}
+                      value={localPngConfig.customHeaderTitle || ""}
+                      onChange={(e) => updatePngConfig({ customHeaderTitle: e.target.value })}
+                      placeholder="e.g. Caffè Idan · Home Espresso Bar"
+                      className="w-full px-3 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-white text-xs focus:outline-none focus:border-amber-400"
+                    />
+                  </div>
+
+                  <div className="pt-1 border-t border-decent-border/40 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <span className="text-[11px] font-semibold text-white block">
+                          Bottom-Right Logo Watermark
+                        </span>
+                        <span className="text-[10px] text-decent-muted">
+                          Auto-sized in footer strip (max 136×56px) so graph curves stay clear.
+                        </span>
+                      </div>
+                      <label className="px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-[11px] font-bold cursor-pointer flex items-center space-x-1 shrink-0">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{localPngConfig.watermarkLogoDataUrl ? "Replace Logo" : "Upload Logo"}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!file) return;
+                            try {
+                              const resized = await resizeWatermarkLogoFile(file);
+                              updatePngConfig({ watermarkLogoDataUrl: resized });
+                            } catch {}
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+
+                    {localPngConfig.watermarkLogoDataUrl && (
+                      <div className="p-2.5 rounded-xl bg-decent-dark border border-decent-border/60 flex items-center justify-between gap-3">
+                        <div className="flex items-center space-x-3">
+                          <img
+                            src={localPngConfig.watermarkLogoDataUrl}
+                            alt="Watermark preview"
+                            className="h-9 max-w-[96px] object-contain rounded bg-white/5 p-1"
+                          />
+                          <div>
+                            <div className="text-[10px] text-decent-muted">
+                              Opacity ({Math.round(localPngConfig.watermarkOpacity * 100)}%)
+                            </div>
+                            <input
+                              type="range"
+                              min={0.15}
+                              max={1}
+                              step={0.05}
+                              value={localPngConfig.watermarkOpacity}
+                              onChange={(e) => {
+                                const v = parseFloat(e.target.value);
+                                if (Number.isFinite(v)) updatePngConfig({ watermarkOpacity: v });
+                              }}
+                              className="w-28 accent-amber-400"
+                            />
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => updatePngConfig({ watermarkLogoDataUrl: undefined })}
+                          className="p-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/50 border border-rose-500/30 text-rose-300 cursor-pointer"
+                          title="Remove logo watermark"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-decent-card border border-decent-border/70 space-y-2.5">
+                  <div className="text-[11px] font-bold text-cyan-400 uppercase tracking-wider">
+                    Identity Badges (Phone Never Exported)
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="flex items-center justify-between p-2 rounded-xl bg-decent-dark border border-decent-border/60 cursor-pointer">
+                      <span>Show Barista Name ("Extracted by")</span>
+                      <input
+                        type="checkbox"
+                        checked={localPngConfig.showBaristaName}
+                        onChange={(e) => updatePngConfig({ showBaristaName: e.target.checked })}
+                        className="accent-amber-500 w-4 h-4"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between p-2 rounded-xl bg-decent-dark border border-decent-border/60 cursor-pointer">
+                      <span>Show Barista Avatar Badge</span>
+                      <input
+                        type="checkbox"
+                        checked={localPngConfig.showBaristaAvatar}
+                        onChange={(e) => updatePngConfig({ showBaristaAvatar: e.target.checked })}
+                        className="accent-amber-500 w-4 h-4"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between p-2 rounded-xl bg-decent-dark border border-decent-border/60 cursor-pointer">
+                      <span>Show Drinker Name ("Prepared for")</span>
+                      <input
+                        type="checkbox"
+                        checked={localPngConfig.showCustomerName}
+                        onChange={(e) => updatePngConfig({ showCustomerName: e.target.checked })}
+                        className="accent-emerald-500 w-4 h-4"
+                      />
+                    </label>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] text-decent-muted uppercase block mb-1">
+                      Custom Footer Tagline
+                    </label>
+                    <input
+                      type="text"
+                      value={localPngConfig.customFooterTag || ""}
+                      onChange={(e) => updatePngConfig({ customFooterTag: e.target.value })}
+                      placeholder="e.g. Dialed at Home Espresso Bar"
+                      className="w-full px-3 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-white text-xs focus:outline-none focus:border-amber-400"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-decent-card border border-decent-border/70 space-y-2">
+                  <div className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">
+                    Exported Graph Lines & Channeling
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { key: "pressure", label: "Pressure (bar)" },
+                        { key: "waterFlow", label: "Water Flow (ml/s)" },
+                        { key: "weightFlow", label: "Weight Flow (g/s)" },
+                        { key: "weight", label: "Yield Weight (g)" },
+                        { key: "dRdt", label: "dR/dt Derivative" },
+                        { key: "channelFlags", label: "Channeling Flags" },
+                      ] as Array<{ key: keyof GraphSeriesVisibility; label: string }>
+                    ).map((line) => (
+                      <label
+                        key={line.key}
+                        className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-decent-dark border border-decent-border/60 cursor-pointer"
+                      >
+                        <span className="text-[11px]">{line.label}</span>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(localPngConfig.visibility[line.key])}
+                          onChange={(e) =>
+                            updatePngConfig({
+                              visibility: {
+                                ...localPngConfig.visibility,
+                                [line.key]: e.target.checked,
+                              },
+                            })
+                          }
+                          className="accent-amber-500"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <div className="pt-1 flex items-center justify-between">
+                    <span className="text-[11px] text-decent-muted">Channeling Sensitivity</span>
+                    <select
+                      value={localPngConfig.channelSensitivity}
+                      onChange={(e) =>
+                        updatePngConfig({ channelSensitivity: e.target.value as ChannelSensitivity })
+                      }
+                      className="px-2.5 py-1 rounded-xl bg-decent-dark border border-decent-border text-white text-[11px]"
+                    >
+                      <option value="sensitive">Sensitive</option>
+                      <option value="moderate">Moderate</option>
+                      <option value="low">Low</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right Column: Live Shot Card Preview */}
+              <div className="p-3.5 rounded-2xl bg-decent-card border border-decent-border/70 flex flex-col space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-white uppercase tracking-wider">
+                    Live 1200×675 Shot Card Preview
+                  </span>
+                  <span className="text-[10px] text-decent-muted">Synced to QR downloads</span>
+                </div>
+                <div className="rounded-xl overflow-hidden border border-decent-border bg-black/50 aspect-video flex items-center justify-center">
+                  {pngPreviewUrl ? (
+                    <img src={pngPreviewUrl} alt="Shot card PNG preview" className="w-full h-full object-contain" />
+                  ) : (
+                    <span className="text-[11px] text-decent-muted">Rendering preview...</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB: BARISTAS MANAGEMENT */}
+        {activeTab === "baristas" && (
+          <div className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs">
+            <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-xs font-bold text-white uppercase tracking-wider">
+                  Barista Accounts & Startup Policy
+                </h3>
+                <p className="text-[11px] text-decent-muted mt-0.5">
+                  Per-barista theme, presets, visible profiles, tool overrides, and downloadable QR badges.
+                </p>
+              </div>
+              <div className="flex items-center space-x-2 shrink-0">
+                <select
+                  value={baristaStartupPolicy.mode}
+                  onChange={(e) => {
+                    const mode = e.target.value === "fixed" ? "fixed" : "last_active";
+                    onBaristaStartupPolicyChange?.(
+                      mode === "fixed"
+                        ? {
+                            mode: "fixed",
+                            fixedBaristaId:
+                              baristaStartupPolicy.fixedBaristaId ||
+                              baristas.find((b) => b.isAdmin)?.id ||
+                              baristas[0]?.id,
+                          }
+                        : { mode: "last_active" }
+                    );
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-white text-[11px]"
+                >
+                  <option value="last_active">Startup: Remember Last</option>
+                  <option value="fixed">Startup: Fixed Barista</option>
+                </select>
+                {baristaStartupPolicy.mode === "fixed" && baristas.length > 0 && (
+                  <select
+                    value={baristaStartupPolicy.fixedBaristaId || ""}
+                    onChange={(e) =>
+                      onBaristaStartupPolicyChange?.({
+                        mode: "fixed",
+                        fixedBaristaId: e.target.value || undefined,
+                      })
+                    }
+                    className="px-2 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-amber-300 text-[11px]"
+                  >
+                    {baristas.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {onAddBarista && (
+                  <button
+                    type="button"
+                    onClick={onAddBarista}
+                    className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-xs flex items-center space-x-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Barista</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {baristas.length === 0 ? (
+              <div className="p-8 rounded-2xl bg-decent-card border border-decent-border text-center text-decent-muted">
+                No baristas configured yet. Click Add Barista to create the first Administrator barista.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {baristas.map((b) => {
+                  const isCurrent = b.id === activeBaristaId;
+                  return (
+                    <div
+                      key={b.id}
+                      className={`p-3 rounded-2xl border flex items-center justify-between gap-3 ${
+                        isCurrent
+                          ? "bg-amber-500/10 border-amber-400/60"
+                          : "bg-decent-card border-decent-border/70"
+                      }`}
+                    >
+                      <div className="flex items-center space-x-3 min-w-0">
+                        <BaristaAvatarBadge
+                          name={b.name}
+                          initials={b.initials}
+                          avatar={b.avatar}
+                          accentColor={b.accentColor}
+                          isAdmin={b.isAdmin}
+                          sizePx={42}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center space-x-1.5 flex-wrap">
+                            <span className="font-bold text-white truncate">{b.name}</span>
+                            {b.isAdmin && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[9.5px] font-bold flex items-center space-x-0.5">
+                                <Crown className="w-2.5 h-2.5" />
+                                <span>Admin</span>
+                              </span>
+                            )}
+                            {b.pinHash && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[9.5px] flex items-center space-x-0.5">
+                                <Lock className="w-2.5 h-2.5" />
+                                <span>PIN</span>
+                              </span>
+                            )}
+                            {isCurrent && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9.5px] font-bold">
+                                Active
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10.5px] text-decent-muted">
+                            {b.usageCount} switches · {(b.profileState?.hiddenProfileIds || []).length} hidden profiles · {(b.defaults?.applyDefaultsOnSwitch ? "Auto-push defaults" : "UI prefs only")}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center space-x-1.5 shrink-0">
+                        {!isCurrent && onSwitchBarista && (
+                          <button
+                            type="button"
+                            onClick={() => onSwitchBarista(b.id)}
+                            className="px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-semibold cursor-pointer"
+                          >
+                            Switch
+                          </button>
+                        )}
+                        {!b.isAdmin && onSetAdminBarista && (
+                          <button
+                            type="button"
+                            onClick={() => onSetAdminBarista(b.id)}
+                            title="Make Administrator Barista"
+                            className="px-2 py-1.5 rounded-xl bg-decent-dark hover:bg-slate-800 border border-decent-border text-amber-300 cursor-pointer flex items-center space-x-1"
+                          >
+                            <Crown className="w-3.5 h-3.5" />
+                            <span>Make Admin</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const qr = await generateIdentityQrPng({
+                              role: "barista",
+                              name: b.name,
+                              qrToken: b.qrToken,
+                              subtitle: b.isAdmin ? "Administrator Barista" : "Barista ID",
+                              avatarDataUrl: resolveBaristaAvatarDataUrl(b.avatar),
+                              initials: b.initials,
+                              accentColor: b.accentColor,
+                            });
+                            downloadDataUrlPng(qr.dataUrl, buildIdentityQrFilename(b.name));
+                          }}
+                          title={`Download ${buildIdentityQrFilename(b.name)}`}
+                          className="p-1.5 rounded-xl bg-decent-dark hover:bg-slate-800 border border-decent-border text-cyan-300 cursor-pointer"
+                        >
+                          <QrCode className="w-3.5 h-3.5" />
+                        </button>
+                        {onEditBarista && (
+                          <button
+                            type="button"
+                            onClick={() => onEditBarista(b)}
+                            className="px-2.5 py-1.5 rounded-xl bg-decent-dark hover:bg-slate-800 border border-decent-border text-white cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                        )}
+                        {onDeleteBarista && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteBarista(b.id)}
+                            className="p-1.5 rounded-xl bg-rose-950/30 hover:bg-rose-900/50 border border-rose-500/30 text-rose-300 cursor-pointer"
+                            title="Delete Barista"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB: CUSTOMERS MANAGEMENT */}
+        {activeTab === "customers" && (
+          <div className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs">
+            <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-xs font-bold text-white uppercase tracking-wider">
+                  Customer Directory & Drink Cadence
+                </h3>
+                <p className="text-[11px] text-decent-muted mt-0.5">
+                  Search by phone number or full name. Phone numbers are never shared on PNG Shot Cards or QR exports.
+                </p>
+              </div>
+              <div className="relative w-60">
+                <Search className="w-3.5 h-3.5 text-decent-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={customerSearchQuery}
+                  onChange={(e) => setCustomerSearchQuery(e.target.value)}
+                  placeholder="Phone or full name..."
+                  className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-white text-xs focus:outline-none focus:border-emerald-400"
+                />
+              </div>
+            </div>
+
+            {filteredSettingsCustomers.length === 0 ? (
+              <div className="p-8 rounded-2xl bg-decent-card border border-decent-border text-center text-decent-muted">
+                No matching customers. Open Customers from the cockpit to add guests or scan QR check-ins.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {filteredSettingsCustomers.map((c) => {
+                  const cadence = computeCustomerDrinkCadence(c);
+                  const isServing = c.id === activeCustomerId;
+                  return (
+                    <div
+                      key={c.id}
+                      className={`p-3 rounded-2xl border flex items-center justify-between gap-3 ${
+                        isServing
+                          ? "bg-emerald-500/10 border-emerald-400/60"
+                          : "bg-decent-card border-decent-border/70"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center space-x-2">
+                          <span className="font-bold text-white truncate">{c.fullName}</span>
+                          <span className="px-2 py-0.2 rounded-full bg-slate-800 text-cyan-300 text-[10px]">
+                            {CUSTOMER_DRINK_STYLE_LABELS[c.defaultDrinkStyle] || c.defaultDrinkStyle}
+                          </span>
+                          {isServing && (
+                            <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 text-[9.5px] font-bold">
+                              Serving
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10.5px] text-decent-muted mt-0.5 flex items-center space-x-2">
+                          <span>{c.phone || "No phone"}</span>
+                          <span>·</span>
+                          <span>{c.totalDrinksServed} cups</span>
+                          {cadence && (
+                            <>
+                              <span>·</span>
+                              <span className="text-emerald-300 font-mono">{cadence.label}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center space-x-1.5 shrink-0">
+                        {onSelectCustomer && (
+                          <button
+                            type="button"
+                            onClick={() => onSelectCustomer(isServing ? null : c.id)}
+                            className={`px-2.5 py-1.5 rounded-xl border font-semibold cursor-pointer ${
+                              isServing
+                                ? "bg-slate-800 border-slate-600 text-slate-200"
+                                : "bg-emerald-500/20 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30"
+                            }`}
+                          >
+                            {isServing ? "Clear" : "Serve"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const qr = await generateIdentityQrPng({
+                              role: "customer",
+                              name: c.fullName,
+                              qrToken: c.qrToken,
+                              subtitle: CUSTOMER_DRINK_STYLE_LABELS[c.defaultDrinkStyle] || "Guest Drinker",
+                              accentColor: "#059669",
+                            });
+                            downloadDataUrlPng(qr.dataUrl, buildIdentityQrFilename(c.fullName));
+                          }}
+                          title={`Download ${buildIdentityQrFilename(c.fullName)}`}
+                          className="p-1.5 rounded-xl bg-decent-dark hover:bg-slate-800 border border-decent-border text-cyan-300 cursor-pointer"
+                        >
+                          <QrCode className="w-3.5 h-3.5" />
+                        </button>
+                        {onCustomersChange && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = customers.filter((x) => x.id !== c.id);
+                              saveCustomersToStorage(next);
+                              onCustomersChange(next);
+                              if (isServing) onSelectCustomer?.(null);
+                            }}
+                            className="p-1.5 rounded-xl bg-rose-950/30 hover:bg-rose-900/50 border border-rose-500/30 text-rose-300 cursor-pointer"
+                            title="Remove Customer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* TAB 4: EQUIPMENT (Hardware Gear Inventory, Puck Prep & Shot Assignment Catalog) */}
         {activeTab === "equipment" && (
           <div className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs">
             <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between">
-              <div className="flex items-center space-x-2.5">
-                <Wrench className="w-5 h-5 text-amber-400 shrink-0" />
-                <div>
-                  <h3 className="text-xs font-bold text-white uppercase tracking-wider">
-                    Equipment & Puck Prep Catalog
-                  </h3>
-                  <div className="text-[11px] text-decent-muted mt-0.5">
-                    Manage coffee gear inventory: Grinders, Burrs, Baskets, Scales, Tampers, Distributors, WDT, and RDT.
+                <div className="flex items-center space-x-2.5">
+                  <Wrench className="w-5 h-5 text-amber-400 shrink-0" />
+                  <div>
+                    <h3 className="text-xs font-bold text-white uppercase tracking-wider">
+                      Equipment & Puck Prep Catalog
+                    </h3>
+                    <div className="text-[11px] text-decent-muted mt-0.5">
+                      {!isGlobalAdmin && activeBarista
+                        ? `Personal Tool View for ${activeBarista.name}: additions & removals only affect your own DYE2/shot list. Only the Administrator barista can remove global tools.`
+                        : "Manage global coffee gear inventory: Grinders, Burrs, Baskets, Scales, Tampers, Distributors, WDT, and RDT."}
+                    </div>
                   </div>
                 </div>
-              </div>
               <span className="text-[10px] px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 font-mono font-semibold border border-amber-500/30">
                 9 Categories Active (Gear & Cold Storage)
               </span>
             </div>
+
+            {/* Decaid Native Grinders Sync Strip (/api/v1/grinders) */}
+            {(decaidGrinders.length > 0 || connectedGrinderName || onSyncDecaidGrinders) && (
+              <div className="p-3 rounded-2xl bg-decent-card border border-decent-border/70 flex items-center justify-between gap-3">
+                <div className="text-[11px]">
+                  <span className="font-bold text-white">Decaid Native Grinders Sync: </span>
+                  <span className="text-decent-muted">
+                    {decaidGrinders.filter((g) => !g.archived).length} synced in Gateway
+                    {connectedGrinderName ? ` · Connected BLE Grinder: ${connectedGrinderName}` : ""}
+                  </span>
+                </div>
+                {onSyncDecaidGrinders && (
+                  <button
+                    type="button"
+                    onClick={() => void onSyncDecaidGrinders()}
+                    className="px-2.5 py-1 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-[11px] font-bold flex items-center space-x-1 cursor-pointer shrink-0"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Sync Grinders</span>
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Cold Storage & Freezers Section */}
             <div className="p-4 rounded-2xl bg-cyan-950/20 border border-cyan-500/40 space-y-3">
@@ -2582,7 +3805,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 { key: "wdt" as const, title: "WDT Tool(s)", subtitle: "Multi-choice puck prep", placeholder: "e.g. AutoComb, 0.25mm Needle...", singleSelectRule: false },
                 { key: "rdt" as const, title: "RDT Preparation(s)", subtitle: "Multi-choice puck prep", placeholder: "e.g. 2 Sprays Distilled Mist...", singleSelectRule: false },
               ].map((cat) => {
-                const items = equipmentInv[cat.key];
+                const items = displayedEquipmentInv[cat.key];
                 return (
                   <div
                     key={cat.key}
@@ -2810,8 +4033,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   <div className="flex items-center justify-between pt-3 border-t border-decent-border/40">
-                    <span className="text-[11px] text-emerald-400 font-semibold">
-                      {visualizerSavedFeedback ? "✓ Settings saved and synced with Decaid!" : ""}
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        visualizerSavedFeedback?.synced === false ? "text-amber-300" : "text-emerald-400"
+                      }`}
+                    >
+                      {visualizerSavedFeedback?.message || ""}
                     </span>
                     <button
                       type="button"
@@ -3050,6 +4277,391 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         )}
 
+        {/* TAB: AI & VOICE HUB, ANDROID APK QR & IPHONE SIRI SHORTCUT */}
+        {activeTab === "ai" && (
+          <div className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs">
+            {/* 1. Tablet-Only Gemini Key & Provider */}
+            <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center space-x-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center shrink-0">
+                    <Mic className="w-4 h-4 text-sky-400" />
+                  </div>
+                  <div>
+                    <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                      Tablet-Only Gemini / AI Hub
+                    </h4>
+                    <p className="text-[11px] text-decent-muted">
+                      Key stays strictly on this tablet (never sent to phone Companion or backups). Supports Voice Cockpit Control &amp; Coffee Bag Label Scanning.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAiConfigChange?.(
+                      normalizeAiConfig({ ...aiConfig, enabled: !aiConfig.enabled })
+                    )
+                  }
+                  className={`px-3 py-1.5 rounded-xl font-bold text-xs cursor-pointer shrink-0 ${
+                    aiConfig.enabled
+                      ? "bg-emerald-500 text-slate-950"
+                      : "bg-slate-800 text-slate-300 border border-slate-700"
+                  }`}
+                >
+                  {aiConfig.enabled ? "Enabled" : "Disabled"}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] text-decent-muted uppercase block mb-1">
+                    AI Engine Provider
+                  </label>
+                  <select
+                    value={aiConfig.provider}
+                    onChange={(e) =>
+                      onAiConfigChange?.(
+                        normalizeAiConfig({
+                          ...aiConfig,
+                          provider: e.target.value as AiConfig["provider"],
+                        })
+                      )
+                    }
+                    className="w-full px-3 py-2 rounded-xl bg-decent-dark border border-decent-border text-white text-xs"
+                  >
+                    <option value="gemini">Google Gemini Direct API (gemini-2.5-flash)</option>
+                    <option value="openai_compatible">Custom / Local OpenAI-Compatible Endpoint</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] text-decent-muted uppercase block mb-1">
+                    {aiConfig.provider === "openai_compatible"
+                      ? "Optional API / Bearer Key"
+                      : "Gemini API Key"}
+                  </label>
+                  <div className="flex gap-1.5">
+                    <input
+                      type={showGeminiKey ? "text" : "password"}
+                      value={aiConfig.geminiApiKey}
+                      onChange={(e) =>
+                        onAiConfigChange?.(
+                          normalizeAiConfig({ ...aiConfig, geminiApiKey: e.target.value })
+                        )
+                      }
+                      placeholder={aiConfig.provider === "openai_compatible" ? "Optional Bearer Token" : "AIza..."}
+                      className="flex-1 px-3 py-2 rounded-xl bg-decent-dark border border-decent-border text-white font-mono focus:outline-none focus:border-sky-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowGeminiKey((v) => !v)}
+                      className="px-2.5 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold cursor-pointer"
+                    >
+                      {showGeminiKey ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {aiConfig.provider === "openai_compatible" && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-3 rounded-xl bg-decent-dark/70 border border-sky-500/30">
+                  <div>
+                    <label className="text-[10px] text-sky-300 uppercase block mb-1">
+                      Custom Base URL (OpenAI v1)
+                    </label>
+                    <input
+                      type="text"
+                      value={aiConfig.customBaseUrl || ""}
+                      onChange={(e) =>
+                        onAiConfigChange?.(
+                          normalizeAiConfig({ ...aiConfig, customBaseUrl: e.target.value })
+                        )
+                      }
+                      placeholder="http://192.168.1.50:1234/v1"
+                      className="w-full px-3 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-white font-mono text-xs focus:outline-none focus:border-sky-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-sky-300 uppercase block mb-1">
+                      Custom Model Identifier
+                    </label>
+                    <input
+                      type="text"
+                      value={aiConfig.customModel || ""}
+                      onChange={(e) =>
+                        onAiConfigChange?.(
+                          normalizeAiConfig({ ...aiConfig, customModel: e.target.value })
+                        )
+                      }
+                      placeholder="qwen2.5-coder-14b-instruct"
+                      className="w-full px-3 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-white font-mono text-xs focus:outline-none focus:border-sky-400"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isTestingAi}
+                    onClick={async () => {
+                      setIsTestingAi(true);
+                      setAiTestStatus(null);
+                      const res = await testGeminiConnection(aiConfig);
+                      setAiTestStatus(res);
+                      setIsTestingAi(false);
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {isTestingAi
+                      ? "Testing…"
+                      : aiConfig.provider === "openai_compatible"
+                      ? "Test Endpoint"
+                      : "Test Gemini Key"}
+                  </button>
+                  {aiTestStatus && (
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        aiTestStatus.ok ? "text-emerald-400" : "text-rose-400"
+                      }`}
+                    >
+                      {aiTestStatus.message}
+                    </span>
+                  )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="text-[10px] text-decent-muted uppercase block mb-1">
+                    Voice Model
+                  </label>
+                  <select
+                    value={aiConfig.geminiModel}
+                    onChange={(e) =>
+                      onAiConfigChange?.(
+                        normalizeAiConfig({
+                          ...aiConfig,
+                          geminiModel: e.target.value as AiConfig["geminiModel"],
+                        })
+                      )
+                    }
+                    className="w-full px-2.5 py-2 rounded-xl bg-decent-dark border border-decent-border text-white"
+                  >
+                    <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite (Fast)</option>
+                    <option value="gemini-2.5-flash">gemini-2.5-flash (Rich)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] text-decent-muted uppercase block mb-1">
+                    Bag Label Vision Model
+                  </label>
+                  <select
+                    value={aiConfig.visionModel}
+                    onChange={(e) =>
+                      onAiConfigChange?.(
+                        normalizeAiConfig({
+                          ...aiConfig,
+                          visionModel: e.target.value as AiConfig["visionModel"],
+                        })
+                      )
+                    }
+                    className="w-full px-2.5 py-2 rounded-xl bg-decent-dark border border-decent-border text-white"
+                  >
+                    <option value="gemini-2.5-flash">gemini-2.5-flash (Accurate)</option>
+                    <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite (Lite)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] text-decent-muted uppercase block mb-1">
+                    Phone Mic Capture Mode
+                  </label>
+                  <select
+                    value={aiConfig.voiceInputMode}
+                    onChange={(e) =>
+                      onAiConfigChange?.(
+                        normalizeAiConfig({
+                          ...aiConfig,
+                          voiceInputMode: e.target.value as AiConfig["voiceInputMode"],
+                        })
+                      )
+                    }
+                    className="w-full px-2.5 py-2 rounded-xl bg-decent-dark border border-decent-border text-white"
+                  >
+                    <option value="audio_direct">Direct Audio -&gt; Gemini Multimodal</option>
+                    <option value="stt_text">Phone STT -&gt; Gemini Text</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Tool Permissions & Quotas */}
+            <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider flex items-center space-x-1.5">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                    <span>Exposed Cockpit Tools &amp; Access Control</span>
+                  </h4>
+                  <p className="text-[11px] text-decent-muted mt-0.5">
+                    Hardware safety lock: brew, steam, hot water &amp; flush triggers can NEVER be invoked by AI.
+                  </p>
+                </div>
+                <div className="flex items-center space-x-1.5">
+                  <span className="text-[10px] text-decent-muted">Daily Limit:</span>
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="Unlimited"
+                    value={aiConfig.dailyRequestLimit ?? ""}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10);
+                      onAiConfigChange?.(
+                        normalizeAiConfig({
+                          ...aiConfig,
+                          dailyRequestLimit: Number.isFinite(val) && val > 0 ? val : undefined,
+                        })
+                      );
+                    }}
+                    className="w-20 px-2 py-1 rounded-lg bg-decent-dark border border-decent-border text-white font-mono text-[11px]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {ALL_SAFE_AI_TOOLS.map((toolKey) => {
+                  const checked = aiConfig.allowedTools[toolKey] !== false;
+                  return (
+                    <label
+                      key={toolKey}
+                      className={`p-2 rounded-xl border flex items-center space-x-2 cursor-pointer ${
+                        checked
+                          ? "bg-emerald-950/30 border-emerald-500/40 text-white"
+                          : "bg-decent-dark border-decent-border text-decent-muted"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          onAiConfigChange?.(
+                            normalizeAiConfig({
+                              ...aiConfig,
+                              allowedTools: {
+                                ...aiConfig.allowedTools,
+                                [toolKey]: e.target.checked,
+                              },
+                            })
+                          )
+                        }
+                        className="rounded accent-emerald-400"
+                      />
+                      <span className="text-[11px] font-medium truncate">
+                        {AI_TOOL_LABELS[toolKey]}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 3. Android Companion APK Download QR + iPhone Siri Shortcut Guide */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {/* Android Wrapper APK QR */}
+              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-2.5">
+                <div className="flex items-center space-x-2">
+                  <Smartphone className="w-4 h-4 text-amber-400" />
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Android Companion Wrapper APK
+                  </h4>
+                </div>
+                <p className="text-[11px] text-decent-muted leading-snug">
+                  Scan QR on your Android phone to download the tiny LAN WebView wrapper (native Mic &amp; Camera over plain HTTP, zero HTTPS certs).
+                </p>
+                <div className="flex items-center gap-3">
+                  <div className="w-28 h-28 rounded-xl bg-white p-1.5 shrink-0 flex items-center justify-center">
+                    {apkQrDataUrl ? (
+                      <img src={apkQrDataUrl} alt="Android APK Download QR" className="w-full h-full" />
+                    ) : (
+                      <span className="text-[10px] text-slate-500">Generating…</span>
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="text-[10px] font-mono text-slate-300 truncate bg-decent-dark border border-decent-border rounded-lg px-2 py-1">
+                      {apkDownloadUrl}
+                    </div>
+                    <a
+                      href="./downloads/pantarhei-companion.apk"
+                      download="pantarhei-companion.apk"
+                      className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px]"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download APK</span>
+                    </a>
+                    {apkAvailableOnTablet === false && (
+                      <div className="text-[10px] text-amber-300">
+                        Build APK via GitHub Actions or <code>scripts/build-companion-apk.ps1</code> to host it locally.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* iPhone Siri Shortcut Setup Card */}
+              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-2">
+                <div className="flex items-center space-x-2">
+                  <Mic className="w-4 h-4 text-sky-400" />
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    iPhone Siri &amp; Safari Setup (Plain LAN HTTP)
+                  </h4>
+                </div>
+                <p className="text-[11px] text-decent-muted leading-snug">
+                  Safari already supports bag scanning &amp; keyboard dictation. For hands-free <strong>&quot;Hey Siri&quot;</strong> over LAN Wi-Fi:
+                </p>
+                {(() => {
+                  const guide = buildIosSiriShortcutGuide({
+                    hostIp:
+                      decaid.getGatewayLocalIp() ||
+                      (typeof window !== "undefined" ? window.location.hostname : "localhost"),
+                    protocol: typeof window !== "undefined" ? window.location.protocol : "http:",
+                    fallbackHostname:
+                      typeof window !== "undefined" ? window.location.hostname : "localhost",
+                    gatewayPort: Number(decaid.getPort() || 8080),
+                    nonce: siriSessionNonce,
+                  });
+                  return (
+                    <div className="space-y-1.5">
+                      <ol className="list-decimal list-inside text-[10.5px] text-slate-300 space-y-0.5">
+                        {guide.steps.map((s, i) => (
+                          <li key={i}>{s}</li>
+                        ))}
+                      </ol>
+                      <div className="flex gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => void copyTextWithFeedback("siri-url", guide.inboxEndpoint)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-sky-300 cursor-pointer"
+                        >
+                          {copiedFeedbackKey === "siri-url" ? "Copied!" : "Copy Inbox URL"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void copyTextWithFeedback("siri-json", guide.sampleBodyJson)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-emerald-300 cursor-pointer"
+                        >
+                          {copiedFeedbackKey === "siri-json" ? "Copied!" : "Copy JSON Template"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* TAB 5: BACKUP & SYNC */}
         {activeTab === "backup" && (
           <div className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs">
@@ -3079,8 +4691,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </h4>
               </div>
               <p className="text-[11px] text-decent-muted">
-                Export files directly to your device or external drive for safekeeping or migration to another machine.
+                Export files directly to your device or external drive for safekeeping or migration to another machine. Barista PIN hashes are always excluded from exports.
               </p>
+
+              <label className="flex items-center space-x-2 p-2.5 rounded-xl bg-decent-dark/80 border border-decent-border/70 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={anonymizeCustomerPhones}
+                  onChange={(e) => setAnonymizeCustomerPhones(e.target.checked)}
+                  className="accent-purple-400 w-4 h-4"
+                />
+                <span className="text-[11px] text-slate-200">
+                  Anonymize customer phone numbers in exported backup JSON
+                </span>
+              </label>
 
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <button
@@ -3172,6 +4796,69 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
             </div>
 
+            {/* 2b. Send Backup to Phone (LAN Link / Mail) */}
+            <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/80 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center space-x-2">
+                  <Smartphone className="w-4 h-4 text-amber-400" />
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Send Backup to Phone (LAN Link / Mail)
+                  </h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handlePreparePhoneBackupTransfer()}
+                  disabled={isGeneratingPhoneBackup}
+                  className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer disabled:opacity-50"
+                >
+                  {isGeneratingPhoneBackup ? "Preparing…" : "Generate Phone Backup Link"}
+                </button>
+              </div>
+              <p className="text-[11px] text-decent-muted">
+                Stages a full backup on your local Wi-Fi Companion Transfer tab so you can save or email it from your phone.
+              </p>
+
+              {phoneBackupQrUrl && phoneBackupShareUrl && (
+                <div className="flex items-center gap-4 pt-1">
+                  <div className="w-28 h-28 rounded-xl bg-white p-1.5 shrink-0">
+                    <img src={phoneBackupQrUrl} alt="Phone backup transfer QR" className="w-full h-full" />
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="text-[10px] font-mono text-slate-300 truncate bg-decent-dark border border-decent-border rounded-lg px-2.5 py-1.5">
+                      {phoneBackupShareUrl}
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          try {
+                            navigator.clipboard?.writeText(phoneBackupShareUrl);
+                          } catch {}
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white cursor-pointer"
+                      >
+                        Copy LAN Link
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleExportFullBackup();
+                          const subject = encodeURIComponent("PantaRhei Full Backup");
+                          const body = encodeURIComponent(
+                            `Open Companion Backup Transfer on your local Wi-Fi:\n${phoneBackupShareUrl}`
+                          );
+                          window.location.href = `mailto:?subject=${subject}&body=${body}`;
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-bold text-white cursor-pointer"
+                      >
+                        Email Backup
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* 3. Import & Recovery Tool (with Deduplication) */}
             <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/80 space-y-3">
               <div className="flex items-center space-x-2">
@@ -3255,6 +4942,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   {/* Strategy Choice */}
+                  {importPreview.isCompact && (
+                    <div className="p-2.5 rounded-xl bg-sky-500/10 border border-sky-400/30 text-[10.5px] text-sky-200">
+                      Compact rolling snapshot (curves omitted to fit quota) — matching existing shot telemetry curves will be preserved on restore.
+                    </div>
+                  )}
                   <div className="space-y-1.5 pt-1">
                     <label className="text-[10px] text-decent-muted block uppercase tracking-wider font-semibold">
                       Import Mode
@@ -3338,15 +5030,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Directly import your past espresso shots, custom profiles, coffees, and hardware equipment (grinders, burrs, baskets, tampers) from the Decaid Gateway. All data is automatically indexed, tagged, and deduplicated.
               </p>
 
-              <button
-                type="button"
-                onClick={handleSyncMigrationGateway}
-                disabled={isSyncingMigrationGateway}
-                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-sky-600 via-indigo-600 to-purple-600 hover:from-sky-500 hover:to-purple-500 text-white font-bold text-xs flex items-center justify-center space-x-2 cursor-pointer transition-all active:scale-98 shadow-md disabled:opacity-60"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingMigrationGateway ? "animate-spin" : ""}`} />
-                <span>{isSyncingMigrationGateway ? "Importing from Decaid..." : "Import History & Profiles from Decaid Gateway"}</span>
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleSyncMigrationGateway}
+                  disabled={isSyncingMigrationGateway || isSeedingBundledProfiles}
+                  className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-sky-600 via-indigo-600 to-purple-600 hover:from-sky-500 hover:to-purple-500 text-white font-bold text-xs flex items-center justify-center space-x-2 cursor-pointer transition-all active:scale-98 shadow-md disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingMigrationGateway ? "animate-spin" : ""}`} />
+                  <span>{isSyncingMigrationGateway ? "Importing from Decaid..." : "Import from Decaid Gateway"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSeedBundledProfilesToDecaid}
+                  disabled={isSeedingBundledProfiles || isSyncingMigrationGateway}
+                  className="w-full py-2.5 px-4 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-200 font-bold text-xs flex items-center justify-center space-x-2 cursor-pointer transition-all active:scale-98 shadow-md disabled:opacity-60"
+                  title="Inject Sey, Peony, Push, Tanat/Kawa, Filter3, Niche & HMC profiles into Decaid storage"
+                >
+                  <Upload className={`w-3.5 h-3.5 ${isSeedingBundledProfiles ? "animate-pulse" : ""}`} />
+                  <span>{isSeedingBundledProfiles ? "Pushing Profiles..." : "Sync Bundled Profiles to Decaid"}</span>
+                </button>
+              </div>
 
               {migrationToast && (
                 <div className={`p-2.5 rounded-xl text-xs flex items-center space-x-2 animate-in fade-in duration-150 ${
@@ -3434,6 +5139,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <span className="text-[9.5px] uppercase px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 font-sans">
                             {b.type}
                           </span>
+                          {b.envelope.compactTelemetry && (
+                            <span className="text-[9.5px] px-1.5 py-0.2 rounded bg-sky-500/20 text-sky-300 font-sans">
+                              Compact · No Curves
+                            </span>
+                          )}
                         </div>
                         <div className="text-[10px] text-decent-muted mt-0.5">
                           {new Date(b.createdAt).toLocaleString()} · {b.itemCounts.profiles} profiles, {b.itemCounts.beans} coffees, {b.itemCounts.shots} shots

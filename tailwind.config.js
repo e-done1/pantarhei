@@ -8,13 +8,13 @@ export default {
     extend: {
       colors: {
         decent: {
-          dark: "#0b0c0e",
-          surface: "#141619",
-          card: "#1a1d22",
-          border: "#262a32",
-          borderLight: "#373c47",
-          text: "#f1f3f7",
-          muted: "#8c94a4",
+          dark: "rgb(var(--pr-dark) / <alpha-value>)",
+          surface: "rgb(var(--pr-surface) / <alpha-value>)",
+          card: "rgb(var(--pr-card) / <alpha-value>)",
+          border: "rgb(var(--pr-border) / <alpha-value>)",
+          borderLight: "rgb(var(--pr-border-light) / <alpha-value>)",
+          text: "rgb(var(--pr-text) / <alpha-value>)",
+          muted: "rgb(var(--pr-muted) / <alpha-value>)",
         },
         telemetry: {
           pressure: "#f97316",      // Warm orange

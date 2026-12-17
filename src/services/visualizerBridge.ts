@@ -6,6 +6,7 @@
  */
 
 import type { ShotRecord } from "../types/shot.ts";
+import { createTimeoutSignal } from "../utils/timeoutSignal.ts";
 
 export interface VisualizerPluginConfig {
   userToken: string;                 // Visualizer.coffee private API token
@@ -51,7 +52,7 @@ export const VISUALIZER_PLUGIN_ID = "visualizer.reaplugin";
 export async function fetchVisualizerSettings(baseUrl: string): Promise<VisualizerPluginConfig> {
   try {
     const res = await fetch(`${baseUrl}/api/v1/plugins/${VISUALIZER_PLUGIN_ID}/settings`, {
-      signal: AbortSignal.timeout(3000),
+      signal: createTimeoutSignal(3000),
     });
     if (res.ok) {
       const data = await res.json();
@@ -78,7 +79,7 @@ export async function persistVisualizerSettings(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(cfg),
-      signal: AbortSignal.timeout(3000),
+      signal: createTimeoutSignal(3000),
     });
     return res.ok;
   } catch {
@@ -112,7 +113,7 @@ export async function testVisualizerConnection(
       headers: {
         Authorization: `Bearer ${trimmed}`,
       },
-      signal: AbortSignal.timeout(4000),
+      signal: createTimeoutSignal(4000),
     });
 
     if (res.ok) {
@@ -171,7 +172,7 @@ export async function uploadShotToVisualizer(
         ...(shot.equipment?.scale ? { scale: shot.equipment.scale } : {}),
         ...(cfg.uploadNotes && shot.baristaNotes ? { notes: shot.baristaNotes } : {}),
       }),
-      signal: AbortSignal.timeout(5000),
+      signal: createTimeoutSignal(5000),
     });
 
     if (res.ok) {

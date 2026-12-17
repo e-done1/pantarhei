@@ -1,4 +1,5 @@
 import type { TelemetryPoint } from "../services/telemetrySimulator.ts";
+import { getCanvasThemePalette, type AppTheme } from "./themePalette.ts";
 
 export interface StepMarker {
   timeSeconds: number;
@@ -303,14 +304,14 @@ export function calculateStepLayout(params: {
  */
 export function drawStepTransitionLines(
   ctx: CanvasRenderingContext2D,
-  layout: StepLayoutResult
+  layout: StepLayoutResult,
+  theme: AppTheme = "dark"
 ): void {
+  const pal = getCanvasThemePalette(theme);
   layout.transitions.forEach((item) => {
     ctx.save();
     ctx.setLineDash([4, 3]);
-    ctx.strokeStyle = item.isActive
-      ? "rgba(251, 191, 36, 0.55)"
-      : "rgba(255, 255, 255, 0.32)";
+    ctx.strokeStyle = item.isActive ? pal.stepLineActive : pal.stepLine;
     ctx.lineWidth = item.isActive ? 1.4 : 1.2;
     ctx.beginPath();
     ctx.moveTo(item.lineX, item.lineStartY);
@@ -326,9 +327,11 @@ export function drawStepTransitionLines(
 export function drawStepBadges(
   ctx: CanvasRenderingContext2D,
   layout: StepLayoutResult,
-  padLeft: number
+  padLeft: number,
+  theme: AppTheme = "dark"
 ): void {
   const { firstStep, transitions, badgeH } = layout;
+  const pal = getCanvasThemePalette(theme);
 
   if (firstStep) {
     const firstBoxX = firstStep.badgeX - firstStep.badgeW / 2;
@@ -341,7 +344,7 @@ export function drawStepBadges(
 
       ctx.save();
       ctx.setLineDash([2, 3]);
-      ctx.strokeStyle = "rgba(251, 191, 36, 0.4)";
+      ctx.strokeStyle = pal.stepFirstGuide;
       ctx.lineWidth = 1;
 
       if (firstBoxX - (x0 + 4) > 6) {
@@ -359,17 +362,17 @@ export function drawStepBadges(
       ctx.restore();
     }
 
-    ctx.fillStyle = "rgba(15, 20, 28, 0.94)";
+    ctx.fillStyle = pal.stepBadgeBg;
     ctx.strokeStyle = firstStep.isActive
-      ? "rgba(251, 191, 36, 0.9)"
-      : "rgba(251, 191, 36, 0.55)";
+      ? pal.stepBadgeBorderActive
+      : pal.stepFirstGuide;
     ctx.lineWidth = 1;
     ctx.beginPath();
     drawRoundRect(ctx, firstBoxX, firstBoxY, firstStep.badgeW, badgeH, 4);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = "#fde68a";
+    ctx.fillStyle = pal.stepBadgeTextActive;
     ctx.font = "bold 9px ui-monospace, monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -381,7 +384,7 @@ export function drawStepBadges(
     const boxY = item.badgeY;
 
     // Metallic anchor dot connecting line to badge
-    ctx.fillStyle = "#fbbf24";
+    ctx.fillStyle = pal.stepDot;
     ctx.beginPath();
     ctx.arc(item.lineX, item.lineStartY, 2, 0, Math.PI * 2);
     ctx.fill();
@@ -389,7 +392,7 @@ export function drawStepBadges(
     // If line is offset due to plot-edge clamping, draw connecting bridge
     if (Math.abs(item.lineX - item.badgeX) > 1) {
       ctx.save();
-      ctx.strokeStyle = "rgba(251, 191, 36, 0.5)";
+      ctx.strokeStyle = pal.stepFirstGuide;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(item.lineX, item.lineStartY);
@@ -399,17 +402,17 @@ export function drawStepBadges(
     }
 
     // Pill badge glued right on top of the vertical line
-    ctx.fillStyle = "rgba(15, 20, 28, 0.94)";
+    ctx.fillStyle = pal.stepBadgeBg;
     ctx.strokeStyle = item.isActive
-      ? "rgba(251, 191, 36, 0.9)"
-      : "rgba(255, 255, 255, 0.30)";
+      ? pal.stepBadgeBorderActive
+      : pal.stepBadgeBorder;
     ctx.lineWidth = 1;
     ctx.beginPath();
     drawRoundRect(ctx, boxX, boxY, item.width, badgeH, 4);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = item.isActive ? "#fde68a" : "#fbbf24";
+    ctx.fillStyle = item.isActive ? pal.stepBadgeTextActive : pal.stepBadgeText;
     ctx.font = "bold 9px ui-monospace, monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";

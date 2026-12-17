@@ -18,10 +18,17 @@ import { deduplicateBeans, type PantaBean, type BeanBatchSummary } from "./bean.
 import type { ShotRecord } from "./shot.ts";
 import type { EquipmentInventory, ActiveEquipmentSelection } from "./equipment.ts";
 import type { MachineMaintenanceConfig } from "./maintenance.ts";
+import type { AppTheme } from "../utils/themePalette.ts";
+import type { BaristaAccount, BaristaStartupPolicy } from "./barista.ts";
+import type { CustomerProfile } from "./customer.ts";
+import type { PngCardConfig } from "./pngCardConfig.ts";
+import type { DrinkCombo, DrinkWorkflow, SteamTimerPreset } from "./drinkWorkflow.ts";
 
 export type BackupType = "full" | "settings";
 
 export interface PantaRheiSettingsPayload {
+  theme?: AppTheme;
+  pngCardConfig?: PngCardConfig;
   headerConfig: CafeHeaderConfig;
   clockPaletteId: string;
   fluidEnabled: boolean;
@@ -45,6 +52,10 @@ export interface PantaRheiSettingsPayload {
   equipmentInventory?: EquipmentInventory;
   activeEquipment?: ActiveEquipmentSelection;
   machineMaintenanceConfig?: MachineMaintenanceConfig;
+  baristaStartupPolicy?: BaristaStartupPolicy;
+  drinkWorkflows?: DrinkWorkflow[];
+  steamTimerPresets?: SteamTimerPreset[];
+  drinkCombos?: DrinkCombo[];
 }
 
 export interface PantaRheiBackupEnvelope {
@@ -54,6 +65,7 @@ export interface PantaRheiBackupEnvelope {
   type: BackupType;
   createdAt: string; // ISO 8601
   appVersion: string;
+  compactTelemetry?: boolean;
   sourceMachine?: {
     model?: string;
     serialNumber?: string;
@@ -64,6 +76,8 @@ export interface PantaRheiBackupEnvelope {
     profiles: ProfileItem[];
     beans: PantaBean[];
     shots: ShotRecord[];
+    baristas?: BaristaAccount[];
+    customers?: CustomerProfile[];
   };
 }
 
@@ -73,6 +87,7 @@ export interface ImportPreviewResult {
   type: BackupType;
   createdAt: string;
   sourceMachine?: string;
+  isCompact?: boolean;
   profilesDiff: {
     incomingCount: number;
     newCount: number;
@@ -99,6 +114,8 @@ export interface ImportExecutionResult {
   importedProfiles: ProfileItem[];
   importedBeans: PantaBean[];
   importedShots: ShotRecord[];
+  importedBaristas?: BaristaAccount[];
+  importedCustomers?: CustomerProfile[];
   restoredSettings?: PantaRheiSettingsPayload;
 }
 
@@ -398,13 +415,40 @@ export function mergeBeans(
   return deduplicateBeans(merged);
 }
 
+export function isCompactBackupEnvelope(envelope: Partial<PantaRheiBackupEnvelope> | null | undefined): boolean {
+  if (!envelope) return false;
+  if (envelope.compactTelemetry) return true;
+  const shots = envelope.data?.shots;
+  return Array.isArray(shots) && shots.length > 0 && shots.every((s) => !s?.telemetry || s.telemetry.length === 0);
+}
+
 export function mergeShots(
   current: ShotRecord[],
   incoming: ShotRecord[],
-  strategy: ImportStrategy
+  strategy: ImportStrategy,
+  options?: { preserveExistingTelemetry?: boolean }
 ): ShotRecord[] {
   if (strategy === "replace_all") {
-    return [...incoming];
+    if (!options?.preserveExistingTelemetry) {
+      return [...incoming];
+    }
+    const existingCurveById = new Map<string, ShotRecord["telemetry"]>();
+    const existingCurveByKey = new Map<string, ShotRecord["telemetry"]>();
+    for (const s of current) {
+      if (Array.isArray(s?.telemetry) && s.telemetry.length > 0) {
+        if (s.id) existingCurveById.set(s.id, s.telemetry);
+        existingCurveByKey.set(normalizeShotKey(s), s.telemetry);
+      }
+    }
+    return incoming.map((item) => {
+      if (Array.isArray(item.telemetry) && item.telemetry.length > 0) {
+        return item;
+      }
+      const preserved =
+        (item.id ? existingCurveById.get(item.id) : undefined) ??
+        existingCurveByKey.get(normalizeShotKey(item));
+      return preserved ? { ...item, telemetry: preserved } : item;
+    });
   }
 
   const existingKeys = new Set<string>();
@@ -415,17 +459,25 @@ export function mergeShots(
 
   const merged = [...current];
   const byIdIndex = new Map<string, number>();
+  const byKeyIndex = new Map<string, number>();
   merged.forEach((s, idx) => {
     if (s.id) byIdIndex.set(s.id, idx);
+    byKeyIndex.set(normalizeShotKey(s), idx);
   });
 
   for (const item of incoming) {
     const key = normalizeShotKey(item);
-    const existingIdx = item.id ? byIdIndex.get(item.id) : undefined;
+    const existingIdx =
+      (item.id ? byIdIndex.get(item.id) : undefined) ?? byKeyIndex.get(key);
     if (existingIdx !== undefined) {
       const existing = merged[existingIdx];
+      const shouldBackfillTelemetry =
+        (!existing.telemetry || existing.telemetry.length === 0) &&
+        Array.isArray(item.telemetry) &&
+        item.telemetry.length > 0;
       merged[existingIdx] = {
         ...existing,
+        ...(shouldBackfillTelemetry ? { telemetry: item.telemetry } : {}),
         rating: item.rating > 0 ? item.rating : existing.rating,
         tds: item.tds !== undefined && item.tds > 0 ? item.tds : existing.tds,
         ey: item.ey !== undefined && item.ey > 0 ? item.ey : existing.ey,
@@ -437,6 +489,7 @@ export function mergeShots(
     if (!existingKeys.has(key) && (!item.id || !existingKeys.has(item.id))) {
       merged.push(item);
       existingKeys.add(key);
+      byKeyIndex.set(key, merged.length - 1);
       if (item.id) {
         existingKeys.add(item.id);
         byIdIndex.set(item.id, merged.length - 1);
@@ -523,6 +576,7 @@ export function previewBackupImport(
     isValid: true,
     type: envelope.type,
     createdAt: envelope.createdAt,
+    isCompact: isCompactBackupEnvelope(envelope),
     sourceMachine: envelope.sourceMachine?.model
       ? `${envelope.sourceMachine.model} (${envelope.sourceMachine.serialNumber || "No S/N"})`
       : undefined,

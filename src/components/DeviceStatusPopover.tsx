@@ -25,17 +25,22 @@ import type {
   PairedScaleInfo,
   ScaleConnectionStatus,
 } from "../types/device.ts";
+import type { AppTheme } from "../utils/themePalette.ts";
 
 interface DeviceStatusPopoverProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenConnectionSettings: () => void;
+  theme?: AppTheme;
+  onToggleTheme?: () => void;
 }
 
 export const DeviceStatusPopover: React.FC<DeviceStatusPopoverProps> = ({
   isOpen,
   onClose,
   onOpenConnectionSettings,
+  theme = "dark",
+  onToggleTheme,
 }) => {
   const [machineStatus, setMachineStatus] = useState<MachineConnectionStatus>(() =>
     decaid.getMachineStatus()
@@ -137,14 +142,31 @@ export const DeviceStatusPopover: React.FC<DeviceStatusPopoverProps> = ({
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close hardware status"
-            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center space-x-1">
+            {onToggleTheme && (
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                aria-label={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}
+                title={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}
+                className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                {theme === "dark" ? (
+                  <Sun className="w-4 h-4 text-amber-400" />
+                ) : (
+                  <Moon className="w-4 h-4 text-indigo-400" />
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close hardware status"
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Decaid ConnectionManager Ambiguity / Error Banner */}

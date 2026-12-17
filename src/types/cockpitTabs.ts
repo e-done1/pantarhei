@@ -18,6 +18,8 @@ export interface SteamTabConfig {
   temperature: number;             // 140°C - 170°C (default 150°C / 160°C)
   flowRate: number;                // 0.8 - 2.5 ml/s
   durationSeconds: number;         // 10-120s cutoff
+  stopAtTemperature?: number;      // Optional target milk temp °C (0 = disabled, duration cutoff only)
+  activePresetId?: string;         // Optional selected Milk-Pitcher Steam Timer preset ID
   autoPurge: boolean;              // Auto purge after steam
   autoPurgeSeconds?: number;       // Auto purge timeout duration in seconds (1 - 10s)
   heaterEnabled?: boolean;         // Overriding toggle: if false, steam element is kept cold/unheated (target 0°C)
@@ -27,6 +29,7 @@ export const DEFAULT_STEAM_CONFIG: SteamTabConfig = {
   temperature: 150,
   flowRate: 1.2,
   durationSeconds: 45,
+  stopAtTemperature: 0,
   autoPurge: true,
   autoPurgeSeconds: 3,
   heaterEnabled: true,
@@ -74,7 +77,11 @@ export interface MachineTelemetryState {
   targetGroupTemp: number;         // Target group setpoint in °C
   steamTemperature: number;        // Current steam thermoblock temp in °C
   targetSteamTemp: number;         // Target steam setpoint in °C
-  waterLevelMl: number;            // Current tank level in ml (never percentage!)
+  waterLevelMl: number;            // Current tank level in ml
+  waterLevelMm?: number;           // Corrected tank level in mm
+  waterRefillLevelMm?: number;     // Corrected refill threshold in mm
+  hasRefillKit?: boolean;          // Plumbed refill kit active
+  isLiveConnected?: boolean;       // Live Decaid connection vs offline simulator
 }
 
 export interface GoButtonViewModel {

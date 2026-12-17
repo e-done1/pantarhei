@@ -19,6 +19,12 @@ import {
   drawStepTransitionLines,
   drawStepBadges,
 } from "../utils/stepMarkers.ts";
+import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
+import {
+  computeWatermarkRect,
+  normalizePngCardConfig,
+  type PngCardConfig,
+} from "../types/pngCardConfig.ts";
 
 export interface ShotCardOptions {
   bean?: PantaBean;
@@ -38,6 +44,12 @@ export interface ShotCardOptions {
   grinderSummary?: string;
   visibility?: Partial<GraphSeriesVisibility>;
   channelSensitivity?: ChannelSensitivity;
+  theme?: AppTheme;
+  pngConfig?: Partial<PngCardConfig>;
+  baristaName?: string;
+  baristaAvatarDataUrl?: string;
+  customerName?: string;
+  cafeTagline?: string;
 }
 
 export async function generateShotCardBlob(
@@ -45,6 +57,13 @@ export async function generateShotCardBlob(
 ): Promise<{ dataUrl: string; blob: Blob }> {
   const width = 1200;
   const height = 675;
+  const resolvedPngCfg = normalizePngCardConfig(options.pngConfig);
+  const theme: AppTheme = options.pngConfig
+    ? resolvedPngCfg.themeMode
+    : options.theme === "light"
+    ? "light"
+    : "dark";
+  const pal = getCanvasThemePalette(theme);
 
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -54,35 +73,162 @@ export async function generateShotCardBlob(
     throw new Error("Could not get 2D canvas context");
   }
 
-  // 1. Background with rich dark coffee gradient
+  // 1. Background (dark obsidian gradient or white/alabaster editorial backdrop)
   const bgGrad = ctx.createLinearGradient(0, 0, width, height);
-  bgGrad.addColorStop(0, "#0b0d12");
-  bgGrad.addColorStop(0.5, "#121620");
-  bgGrad.addColorStop(1, "#0a0c10");
+  bgGrad.addColorStop(0, pal.cardBgStart);
+  bgGrad.addColorStop(0.5, pal.cardBgMid);
+  bgGrad.addColorStop(1, pal.cardBgEnd);
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, width, height);
 
   // Decorative border
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+  ctx.strokeStyle = pal.cardBorder;
   ctx.lineWidth = 2;
   ctx.strokeRect(16, 16, width - 32, height - 32);
 
-  // Top header glow accent
+  // Optional Special Graphics Frame Overlays
+  if (resolvedPngCfg.graphicStyle === "telemetry_grid") {
+    ctx.strokeStyle = theme === "light" ? "rgba(2, 132, 199, 0.28)" : "rgba(56, 189, 248, 0.25)";
+    ctx.lineWidth = 1.5;
+    // Tech corner brackets
+    ctx.strokeRect(24, 24, width - 48, height - 48);
+  } else if (resolvedPngCfg.graphicStyle === "cafe_banner") {
+    ctx.fillStyle = theme === "light" ? "rgba(217, 119, 6, 0.08)" : "rgba(245, 158, 11, 0.09)";
+    ctx.fillRect(18, 18, width - 36, 70);
+  }
+
+  // Top header accent bar
   const glowGrad = ctx.createLinearGradient(40, 40, width - 40, 40);
-  glowGrad.addColorStop(0, "rgba(245, 158, 11, 0.4)");
-  glowGrad.addColorStop(0.5, "rgba(6, 182, 212, 0.4)");
-  glowGrad.addColorStop(1, "rgba(244, 63, 94, 0.4)");
+  glowGrad.addColorStop(0, theme === "light" ? "rgba(180, 83, 9, 0.55)" : "rgba(245, 158, 11, 0.4)");
+  glowGrad.addColorStop(0.5, theme === "light" ? "rgba(2, 132, 199, 0.55)" : "rgba(6, 182, 212, 0.4)");
+  glowGrad.addColorStop(1, theme === "light" ? "rgba(225, 29, 72, 0.55)" : "rgba(244, 63, 94, 0.4)");
   ctx.fillStyle = glowGrad;
   ctx.fillRect(40, 36, width - 80, 2);
 
-  // 2. Header text
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 26px system-ui, -apple-system, sans-serif";
-  ctx.fillText("PantaRhei", 44, 76);
+  // 2. Header text (+ Coffee Emblem / Banner customization)
+  let titleOffsetX = 44;
+  if (resolvedPngCfg.graphicStyle === "coffee_emblem") {
+    // Minimal espresso cup crest
+    ctx.strokeStyle = pal.accentTitle;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(44, 54, 20, 18);
+    ctx.beginPath();
+    ctx.moveTo(64, 58);
+    ctx.lineTo(69, 58);
+    ctx.lineTo(69, 67);
+    ctx.lineTo(64, 67);
+    ctx.stroke();
+    titleOffsetX = 78;
+  }
 
-  ctx.fillStyle = "#94a3b8";
-  ctx.font = "14px ui-monospace, monospace";
-  ctx.fillText("DECENT DE1 ESPRESSO TELEMETRY", 185, 74);
+  const showBrand = resolvedPngCfg.showPantaRheiBrand !== false;
+  const customBannerText = resolvedPngCfg.customHeaderTitle?.trim().slice(0, 42) || "";
+  let titleEndX = titleOffsetX;
+
+  if (showBrand) {
+    ctx.fillStyle = pal.textPrimary;
+    ctx.font = "bold 26px system-ui, -apple-system, sans-serif";
+    ctx.fillText("PantaRhei", titleOffsetX, 76);
+    const brandWidth = Math.max(126, ctx.measureText("PantaRhei").width);
+    titleEndX = titleOffsetX + brandWidth;
+
+    if (customBannerText) {
+      ctx.fillStyle = pal.textSecondary;
+      ctx.font = "bold 16px system-ui, -apple-system, sans-serif";
+      ctx.fillText(customBannerText, titleEndX + 14, 75);
+      titleEndX = titleEndX + 14 + ctx.measureText(customBannerText).width;
+    } else {
+      ctx.fillStyle = pal.textMuted;
+      ctx.font = "14px ui-monospace, monospace";
+      const subHeader =
+        resolvedPngCfg.graphicStyle === "cafe_banner" && options.cafeTagline?.trim()
+          ? options.cafeTagline.trim().toUpperCase().slice(0, 36)
+          : "DECENT DE1 ESPRESSO TELEMETRY";
+      ctx.fillText(subHeader, titleEndX + 14, 74);
+      titleEndX = titleEndX + 14 + ctx.measureText(subHeader).width;
+    }
+  } else if (customBannerText) {
+    ctx.fillStyle = pal.textPrimary;
+    ctx.font = "bold 26px system-ui, -apple-system, sans-serif";
+    ctx.fillText(customBannerText, titleOffsetX, 76);
+    titleEndX = titleOffsetX + ctx.measureText(customBannerText).width;
+  }
+
+  // Optional Barista & Customer attribution pills in top header center-right (never shows phone!)
+  const safeBaristaName =
+    resolvedPngCfg.showBaristaName && options.baristaName?.trim()
+      ? options.baristaName.trim().slice(0, 22)
+      : "";
+  const safeCustomerName =
+    resolvedPngCfg.showCustomerName && options.customerName?.trim()
+      ? options.customerName.trim().slice(0, 24)
+      : "";
+
+  let chipX = Math.max(520, Math.round(titleEndX + 18));
+  const chipsRightLimit = width - 256;
+  const clipChipText = (raw: string, maxW: number): string => {
+    if (maxW <= 12) return "";
+    if (ctx.measureText(raw).width <= maxW) return raw;
+    let out = raw;
+    while (out.length > 1 && ctx.measureText(`${out}…`).width > maxW) {
+      out = out.slice(0, -1);
+    }
+    return `${out}…`;
+  };
+  if (safeBaristaName && chipX + 48 < chipsRightLimit) {
+    ctx.font = "bold 11px ui-monospace, monospace";
+    const hasAvatar =
+      resolvedPngCfg.showBaristaAvatar &&
+      Boolean(options.baristaAvatarDataUrl) &&
+      typeof Image !== "undefined";
+    const chromeW = hasAvatar ? 36 : 18;
+    const label = clipChipText(`Barista: ${safeBaristaName}`, chipsRightLimit - chipX - chromeW);
+    if (label) {
+      const textW = ctx.measureText(label).width;
+      const chipW = textW + chromeW;
+      ctx.fillStyle = pal.tagBg;
+      ctx.fillRect(chipX, 55, chipW, 24);
+      ctx.strokeStyle = pal.tagBorder;
+      ctx.strokeRect(chipX, 55, chipW, 24);
+
+      if (hasAvatar && options.baristaAvatarDataUrl) {
+        try {
+          const avatarImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+            const el = new Image();
+            el.onload = () => resolve(el);
+            el.onerror = reject;
+            el.src = options.baristaAvatarDataUrl!;
+          });
+          ctx.save();
+          if (typeof ctx.arc === "function" && typeof ctx.clip === "function") {
+            ctx.beginPath();
+            ctx.arc(chipX + 14, 67, 8, 0, Math.PI * 2);
+            ctx.clip();
+          }
+          ctx.drawImage(avatarImg, chipX + 6, 59, 16, 16);
+          ctx.restore();
+        } catch {}
+      }
+
+      ctx.fillStyle = pal.tagText;
+      ctx.fillText(label, chipX + (hasAvatar ? 28 : 9), 71);
+      chipX += chipW + 10;
+    }
+  }
+
+  if (safeCustomerName && chipX + 48 < chipsRightLimit) {
+    ctx.font = "bold 11px ui-monospace, monospace";
+    const label = clipChipText(`For: ${safeCustomerName}`, chipsRightLimit - chipX - 18);
+    if (label) {
+      const chipW = ctx.measureText(label).width + 18;
+      ctx.fillStyle = theme === "light" ? "rgba(21, 128, 61, 0.10)" : "rgba(16, 185, 129, 0.16)";
+      ctx.fillRect(chipX, 55, chipW, 24);
+      ctx.strokeStyle = theme === "light" ? "rgba(21, 128, 61, 0.35)" : "rgba(16, 185, 129, 0.45)";
+      ctx.strokeRect(chipX, 55, chipW, 24);
+      ctx.fillStyle = pal.pressure;
+      ctx.fillText(label, chipX + 9, 71);
+    }
+  }
 
   const dateSource = options.shotTimestamp ? new Date(options.shotTimestamp) : new Date();
   const dateStr = dateSource.toLocaleDateString("en-US", {
@@ -93,23 +239,23 @@ export async function generateShotCardBlob(
     hour: "2-digit",
     minute: "2-digit",
   });
-  ctx.fillStyle = "#64748b";
+  ctx.fillStyle = pal.textMuted;
   ctx.font = "14px ui-monospace, monospace";
   ctx.textAlign = "right";
   ctx.fillText(dateStr, width - 44, 74);
   ctx.textAlign = "left";
 
   // 3. Coffee Information Box
-  ctx.fillStyle = "rgba(255, 255, 255, 0.03)";
+  ctx.fillStyle = pal.boxBg;
   ctx.fillRect(40, 96, 420, 150);
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+  ctx.strokeStyle = pal.boxBorder;
   ctx.strokeRect(40, 96, 420, 150);
 
-  ctx.fillStyle = "#f59e0b";
+  ctx.fillStyle = pal.accentTitle;
   ctx.font = "bold 11px ui-monospace, monospace";
   ctx.fillText("COFFEE INVENTORY", 56, 120);
 
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = pal.textPrimary;
   ctx.font = "bold 24px system-ui, sans-serif";
   const coffeeTitle = options.bean?.name || "Espresso Shot";
   ctx.fillText(
@@ -126,7 +272,7 @@ export async function generateShotCardBlob(
     .filter(Boolean)
     .join(" · ");
   if (originLine) {
-    ctx.fillStyle = "#cbd5e1";
+    ctx.fillStyle = pal.textSecondary;
     ctx.font = "15px system-ui, sans-serif";
     ctx.fillText(
       originLine.length > 44 ? `${originLine.slice(0, 43)}…` : originLine,
@@ -152,7 +298,7 @@ export async function generateShotCardBlob(
     .filter(Boolean)
     .join(" · ");
   if (terroirLine) {
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = pal.textMuted;
     ctx.font = "13px ui-monospace, monospace";
     ctx.fillText(
       terroirLine.length > 44 ? `${terroirLine.slice(0, 43)}…` : terroirLine,
@@ -168,7 +314,7 @@ export async function generateShotCardBlob(
     .filter(Boolean)
     .join(" · ");
   if (profileGrinderLine) {
-    ctx.fillStyle = "#38bdf8";
+    ctx.fillStyle = pal.accentInfo;
     ctx.font = "12px ui-monospace, monospace";
     const clipped =
       profileGrinderLine.length > 46
@@ -178,26 +324,36 @@ export async function generateShotCardBlob(
   }
 
   // 4. Metrics Cards Grid (Right of Coffee Box)
+  const finiteOr = (v: unknown, def = 0): number =>
+    typeof v === "number" && Number.isFinite(v) ? v : def;
+  const safeExtTime = Math.max(0, finiteOr(options.extractionTime, 0));
+  const safeFinalYield = Math.max(0, finiteOr(options.finalYield, 0));
+  const safeDose = finiteOr(options.dose, 18) > 0 ? finiteOr(options.dose, 18) : 18;
+  const safePeakP = Math.max(0, finiteOr(options.peakPressure, 0));
+  const safeAvgF = Math.max(0, finiteOr(options.avgFlow, 0));
+  const safeTds = Math.max(0, finiteOr(options.tds, 0));
+  const safeRating = Math.max(0, finiteOr(options.rating, 0));
+
   const metrics = [
-    { label: "TIME", val: `${options.extractionTime.toFixed(1)}s`, color: "#ffffff" },
+    { label: "TIME", val: `${safeExtTime.toFixed(1)}s`, color: pal.textPrimary },
     {
       label: "YIELD",
-      val: `${options.finalYield.toFixed(1)}g`,
-      sub: `1:${(options.finalYield / (options.dose || 18)).toFixed(1)}`,
-      color: "#fbbf24",
+      val: `${safeFinalYield.toFixed(1)}g`,
+      sub: `1:${(safeFinalYield / safeDose).toFixed(1)}`,
+      color: pal.accentWarning,
     },
-    { label: "PEAK PRESSURE", val: `${options.peakPressure.toFixed(1)} bar`, color: "#10b981" },
-    { label: "AVG FLOW", val: `${options.avgFlow.toFixed(1)} ml/s`, color: "#38bdf8" },
+    { label: "PEAK PRESSURE", val: `${safePeakP.toFixed(1)} bar`, color: pal.pressure },
+    { label: "AVG FLOW", val: `${safeAvgF.toFixed(1)} ml/s`, color: pal.waterFlow },
     {
       label: "EXTR. YIELD (EY%)",
-      val: options.eyPercentage === "—" ? "—" : `${options.eyPercentage}%`,
-      sub: options.tds > 0 ? `TDS: ${options.tds.toFixed(1)}%` : "TDS: —",
-      color: "#06b6d4",
+      val: options.eyPercentage === "—" || !options.eyPercentage ? "—" : `${options.eyPercentage}%`,
+      sub: safeTds > 0 ? `TDS: ${safeTds.toFixed(1)}%` : "TDS: —",
+      color: pal.accentInfo,
     },
     {
       label: "RATING",
-      val: options.rating > 0 ? `★ ${options.rating.toFixed(1)} / 10` : "Unrated",
-      color: "#f43f5e",
+      val: safeRating > 0 ? `★ ${safeRating.toFixed(1)} / 10` : "Unrated",
+      color: pal.dRdt,
     },
   ];
 
@@ -214,12 +370,12 @@ export async function generateShotCardBlob(
     const x = mStartX + col * (mCardW + mGapX);
     const y = mStartY + row * (mCardH + mGapY);
 
-    ctx.fillStyle = "rgba(255, 255, 255, 0.03)";
+    ctx.fillStyle = pal.boxBg;
     ctx.fillRect(x, y, mCardW, mCardH);
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+    ctx.strokeStyle = pal.boxBorder;
     ctx.strokeRect(x, y, mCardW, mCardH);
 
-    ctx.fillStyle = "#64748b";
+    ctx.fillStyle = pal.textMuted;
     ctx.font = "bold 10px ui-monospace, monospace";
     ctx.fillText(m.label, x + 14, y + 20);
 
@@ -228,7 +384,7 @@ export async function generateShotCardBlob(
     ctx.fillText(m.val, x + 14, y + 46);
 
     if (m.sub) {
-      ctx.fillStyle = "#94a3b8";
+      ctx.fillStyle = pal.textSecondary;
       ctx.font = "11px ui-monospace, monospace";
       ctx.fillText(m.sub, x + 120, y + 46);
     }
@@ -236,25 +392,27 @@ export async function generateShotCardBlob(
 
   const vis: GraphSeriesVisibility = {
     ...DEFAULT_GRAPH_VISIBILITY,
+    ...resolvedPngCfg.visibility,
     ...(options.visibility || {}),
   };
-  const sens: ChannelSensitivity = options.channelSensitivity || "moderate";
+  const sens: ChannelSensitivity =
+    options.channelSensitivity || resolvedPngCfg.channelSensitivity || "moderate";
 
   // 5. Legend Bar (cleanly positioned above the plot box, showing only enabled series)
   const legY = 260;
   const legends = [
-    ...(vis.pressure ? [{ label: "Pressure (bar)", color: "#10b981" }] : []),
-    ...(vis.waterFlow ? [{ label: "Water Flow (ml/s)", color: "#38bdf8" }] : []),
-    ...(vis.weightFlow ? [{ label: "Weight Flow (g/s)", color: "#78350f" }] : []),
-    ...(vis.weight ? [{ label: "Weight (g)", color: "#a855f7" }] : []),
-    ...(vis.dRdt ? [{ label: "dR/dt", color: "#f43f5e" }] : []),
-    ...(vis.channelFlags ? [{ label: "Channel Flags", color: "#ef4444" }] : []),
+    ...(vis.pressure ? [{ label: "Pressure (bar)", color: pal.pressure }] : []),
+    ...(vis.waterFlow ? [{ label: "Water Flow (ml/s)", color: pal.waterFlow }] : []),
+    ...(vis.weightFlow ? [{ label: "Weight Flow (g/s)", color: pal.weightFlow }] : []),
+    ...(vis.weight ? [{ label: "Weight (g)", color: pal.weight }] : []),
+    ...(vis.dRdt ? [{ label: "dR/dt", color: pal.dRdt }] : []),
+    ...(vis.channelFlags ? [{ label: "Channel Flags", color: pal.channelFlag }] : []),
   ];
   let curLegX = 44;
   legends.forEach((leg) => {
     ctx.fillStyle = leg.color;
     ctx.fillRect(curLegX, legY - 7, 12, 4);
-    ctx.fillStyle = "#cbd5e1";
+    ctx.fillStyle = pal.textSecondary;
     ctx.font = "11px ui-monospace, monospace";
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
@@ -268,9 +426,9 @@ export async function generateShotCardBlob(
   const graphW = width - 80;
   const graphH = 308;
 
-  ctx.fillStyle = "rgba(10, 12, 16, 0.75)";
+  ctx.fillStyle = pal.plotBg;
   ctx.fillRect(graphX, graphY, graphW, graphH);
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
+  ctx.strokeStyle = pal.boxBorder;
   ctx.strokeRect(graphX, graphY, graphW, graphH);
 
   const padLeft = 46;
@@ -282,24 +440,31 @@ export async function generateShotCardBlob(
   const plotW = graphW - padLeft - padRight;
   const plotH = graphH - padTop - padBottom;
 
-  const maxP = Math.max(9, Math.ceil(options.peakPressure));
-  const maxFlowVal = options.history.reduce(
-    (max, pt) => Math.max(max, pt.flow, pt.weightFlow),
-    0
-  );
+  const maxHistoryPressure = options.history.reduce((max, pt) => {
+    const p = Number(pt?.pressure);
+    const tp = Number(pt?.targetPressure);
+    return Math.max(max, Number.isFinite(p) ? p : 0, Number.isFinite(tp) ? tp : 0);
+  }, 0);
+  const maxP = Math.max(9, Math.ceil(Math.max(safePeakP, maxHistoryPressure)));
+  const maxFlowVal = options.history.reduce((max, pt) => {
+    const f = Number(pt?.flow);
+    const wf = Number(pt?.weightFlow);
+    return Math.max(max, Number.isFinite(f) ? f : 0, Number.isFinite(wf) ? wf : 0);
+  }, 0);
   const maxF = Math.max(8, Math.ceil(maxFlowVal));
-  const finalTime =
+  const finalTimeRaw =
     options.history.length > 0
-      ? options.history[options.history.length - 1].timeSeconds
-      : options.extractionTime || 30;
+      ? Number(options.history[options.history.length - 1].timeSeconds)
+      : safeExtTime || 30;
+  const finalTime = Number.isFinite(finalTimeRaw) ? finalTimeRaw : safeExtTime || 30;
   const maxTelemetryWeight = options.history.reduce(
-    (max, pt) => Math.max(max, Number(pt.weight) || 0),
+    (max, pt) => Math.max(max, Number.isFinite(Number(pt?.weight)) ? Number(pt.weight) : 0),
     0
   );
-  const maxT = Math.max(25, Math.ceil(Math.max(finalTime, options.extractionTime) / 5) * 5);
+  const maxT = Math.max(25, Math.ceil(Math.max(finalTime, safeExtTime) / 5) * 5);
   const maxW = Math.max(
     40,
-    Math.ceil((Math.max(options.finalYield, maxTelemetryWeight, 36) * 1.15) / 10) * 10
+    Math.ceil((Math.max(safeFinalYield, maxTelemetryWeight, 36) * 1.15) / 10) * 10
   );
 
   const getX = (t: number) => plotLeft + (t / maxT) * plotW;
@@ -318,10 +483,10 @@ export async function generateShotCardBlob(
     const isMajor = i % 2 === 0;
     ctx.strokeStyle =
       i === 6
-        ? "rgba(255, 255, 255, 0.25)"
+        ? pal.gridAxis
         : isMajor
-        ? "rgba(255, 255, 255, 0.08)"
-        : "rgba(255, 255, 255, 0.03)";
+        ? pal.gridMajor
+        : pal.gridMinor;
     ctx.beginPath();
     ctx.moveTo(plotLeft, gy);
     ctx.lineTo(plotLeft + plotW, gy);
@@ -329,7 +494,7 @@ export async function generateShotCardBlob(
 
     if (isMajor) {
       const barVal = Math.round((maxP - (i * maxP) / 6) * 10) / 10;
-      ctx.fillStyle = "rgba(16, 185, 129, 0.85)";
+      ctx.fillStyle = pal.pressureAxis;
       ctx.font = "bold 10px ui-monospace, monospace";
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
@@ -337,7 +502,7 @@ export async function generateShotCardBlob(
 
       if (vis.weight) {
         const wVal = Math.round(maxW - (i * maxW) / 6);
-        ctx.fillStyle = "rgba(168, 85, 247, 0.85)";
+        ctx.fillStyle = pal.weightAxis;
         ctx.textAlign = "left";
         ctx.fillText(`${wVal}g`, plotLeft + plotW + 6, gy);
       }
@@ -349,13 +514,13 @@ export async function generateShotCardBlob(
   ctx.textBaseline = "top";
   for (let t = 0; t <= maxT; t += 5) {
     const gx = getX(t);
-    ctx.strokeStyle = t === 0 ? "rgba(255, 255, 255, 0.25)" : "rgba(255, 255, 255, 0.06)";
+    ctx.strokeStyle = t === 0 ? pal.gridAxis : pal.gridMinor;
     ctx.beginPath();
     ctx.moveTo(gx, plotTop);
     ctx.lineTo(gx, plotTop + plotH);
     ctx.stroke();
 
-    ctx.fillStyle = "rgba(203, 213, 225, 0.8)";
+    ctx.fillStyle = pal.textSecondary;
     ctx.font = "bold 10px ui-monospace, monospace";
     ctx.fillText(`${t}s`, gx, plotTop + plotH + 6);
   }
@@ -374,9 +539,9 @@ export async function generateShotCardBlob(
     measureTextWidth: (text) => ctx.measureText(text).width,
     isLive: false,
   });
-  drawStepTransitionLines(ctx, stepLayout);
+  drawStepTransitionLines(ctx, stepLayout, theme);
 
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
+  ctx.strokeStyle = pal.plotBorder;
   ctx.strokeRect(plotLeft, plotTop, plotW, plotH);
 
   // Draw telemetry curves inside clipped plot bounds
@@ -387,9 +552,9 @@ export async function generateShotCardBlob(
       ctx.rect(plotLeft, plotTop, plotW, plotH);
       ctx.clip();
     }
-    // Weight Curve (Purple)
+    // Weight Curve
     if (vis.weight) {
-      ctx.strokeStyle = "#a855f7";
+      ctx.strokeStyle = pal.weight;
       ctx.lineWidth = 2.2;
       ctx.beginPath();
       options.history.forEach((pt, i) => {
@@ -401,9 +566,9 @@ export async function generateShotCardBlob(
       ctx.stroke();
     }
 
-    // Weight Flow Curve (Dark Espresso Brown)
+    // Weight Flow Curve (Espresso Brown)
     if (vis.weightFlow) {
-      ctx.strokeStyle = "#78350f";
+      ctx.strokeStyle = pal.weightFlow;
       ctx.lineWidth = 3.0;
       ctx.beginPath();
       options.history.forEach((pt, i) => {
@@ -415,9 +580,9 @@ export async function generateShotCardBlob(
       ctx.stroke();
     }
 
-    // Water Flow Curve (Sky Blue)
+    // Water Flow Curve
     if (vis.waterFlow) {
-      ctx.strokeStyle = "#38bdf8";
+      ctx.strokeStyle = pal.waterFlow;
       ctx.lineWidth = 2.8;
       ctx.beginPath();
       options.history.forEach((pt, i) => {
@@ -429,9 +594,9 @@ export async function generateShotCardBlob(
       ctx.stroke();
     }
 
-    // Pressure Curve (Emerald Green)
+    // Pressure Curve
     if (vis.pressure) {
-      ctx.strokeStyle = "#10b981";
+      ctx.strokeStyle = pal.pressure;
       ctx.lineWidth = 3.5;
       ctx.beginPath();
       options.history.forEach((pt, i) => {
@@ -443,7 +608,7 @@ export async function generateShotCardBlob(
       ctx.stroke();
     }
 
-    // Derivative of Resistance (dR/dt) Curve (Rose #f43f5e)
+    // Derivative of Resistance (dR/dt) Curve
     const dRdtSeries =
       vis.dRdt || vis.channelFlags ? computeDRdtSeries(options.history) : [];
 
@@ -451,21 +616,21 @@ export async function generateShotCardBlob(
       const zeroY = getYDerivative(0);
       ctx.save();
       ctx.setLineDash([2, 4]);
-      ctx.strokeStyle = "rgba(244, 63, 94, 0.28)";
+      ctx.strokeStyle = pal.dRdtZeroLine;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(plotLeft, zeroY);
       ctx.lineTo(plotLeft + plotW, zeroY);
       ctx.stroke();
 
-      ctx.fillStyle = "rgba(244, 63, 94, 0.85)";
+      ctx.fillStyle = pal.dRdtZeroText;
       ctx.font = "bold 9px ui-monospace, monospace";
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
       ctx.fillText("0 dR", plotLeft - 6, zeroY);
       ctx.restore();
 
-      ctx.strokeStyle = "#f43f5e";
+      ctx.strokeStyle = pal.dRdt;
       ctx.lineWidth = 2.4;
       ctx.beginPath();
       dRdtSeries.forEach((pt, i) => {
@@ -480,9 +645,9 @@ export async function generateShotCardBlob(
     ctx.restore();
 
     // Step badges rendered above curves
-    drawStepBadges(ctx, stepLayout, plotLeft);
+    drawStepBadges(ctx, stepLayout, plotLeft, theme);
 
-    // Channeling Suspect Flags (Crimson #ef4444)
+    // Channeling Suspect Flags
     if (vis.channelFlags) {
       const channelingEvents = detectChannelingEvents(options.history, dRdtSeries, sens);
       channelingEvents.forEach((event) => {
@@ -493,7 +658,7 @@ export async function generateShotCardBlob(
 
         ctx.save();
         ctx.setLineDash([3, 2]);
-        ctx.strokeStyle = "rgba(239, 68, 68, 0.55)";
+        ctx.strokeStyle = pal.channelFlagLine;
         ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.moveTo(ex, warnY + 14);
@@ -503,8 +668,8 @@ export async function generateShotCardBlob(
 
         if (vis.pressure) {
           ctx.save();
-          ctx.fillStyle = "#ef4444";
-          ctx.strokeStyle = "#ffffff";
+          ctx.fillStyle = pal.channelFlag;
+          ctx.strokeStyle = pal.channelFlagStroke;
           ctx.lineWidth = 1.8;
           ctx.beginPath();
           ctx.arc(ex, getYPressure(event.pressure), 4.5, 0, Math.PI * 2);
@@ -514,8 +679,8 @@ export async function generateShotCardBlob(
         }
 
         ctx.save();
-        ctx.fillStyle = "#dc2626";
-        ctx.strokeStyle = "#ffffff";
+        ctx.fillStyle = pal.channelFlagFill;
+        ctx.strokeStyle = pal.channelFlagStroke;
         ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.moveTo(ex, warnY - 8);
@@ -532,7 +697,7 @@ export async function generateShotCardBlob(
         ctx.textBaseline = "middle";
         ctx.fillText("!", ex, warnY + 1);
 
-        ctx.fillStyle = "#fca5a5";
+        ctx.fillStyle = pal.channelFlagTimeText;
         ctx.font = "bold 8px ui-monospace, monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
@@ -540,40 +705,73 @@ export async function generateShotCardBlob(
       });
     }
   } else {
-    drawStepBadges(ctx, stepLayout, plotLeft);
+    drawStepBadges(ctx, stepLayout, plotLeft, theme);
   }
 
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
 
-  // 7. Footer: Sensory chips & Export notice
-  ctx.fillStyle = "#64748b";
+  // 7. Footer: Optional Bottom-Right Logo Watermark (strictly below graph at y >= 588) & Sensory Chips
+  let watermarkRect: { x: number; y: number; drawW: number; drawH: number } | null = null;
+  if (resolvedPngCfg.watermarkLogoDataUrl && typeof Image !== "undefined") {
+    try {
+      const wmImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = resolvedPngCfg.watermarkLogoDataUrl!;
+      });
+      watermarkRect = computeWatermarkRect(
+        wmImg.naturalWidth || wmImg.width || 120,
+        wmImg.naturalHeight || wmImg.height || 48
+      );
+      ctx.save();
+      ctx.globalAlpha = resolvedPngCfg.watermarkOpacity;
+      ctx.drawImage(
+        wmImg,
+        watermarkRect.x,
+        watermarkRect.y,
+        watermarkRect.drawW,
+        watermarkRect.drawH
+      );
+      ctx.restore();
+    } catch {}
+  }
+
+  const footerRightX = watermarkRect ? watermarkRect.x - 16 : width - 44;
+
+  ctx.fillStyle = pal.textMuted;
   ctx.font = "12px ui-monospace, monospace";
   ctx.fillText("Sensory Notes:", 44, 620);
 
   const effectiveTags =
     options.tags.length > 0 ? options.tags : options.bean?.tastingNotes || [];
   let tagX = 145;
+  const maxTagsRight = Math.min(width - 360, footerRightX - 240);
   if (effectiveTags.length === 0) {
-    ctx.fillStyle = "#475569";
+    ctx.fillStyle = pal.textMuted;
     ctx.fillText("None logged", tagX, 620);
   } else {
     effectiveTags.forEach((tag) => {
-      ctx.fillStyle = "rgba(245, 158, 11, 0.15)";
+      ctx.fillStyle = pal.tagBg;
       const tw = ctx.measureText(tag).width + 16;
-      if (tagX + tw > width - 360) return;
+      if (tagX + tw > maxTagsRight) return;
       ctx.fillRect(tagX, 606, tw, 20);
-      ctx.strokeStyle = "rgba(245, 158, 11, 0.4)";
+      ctx.strokeStyle = pal.tagBorder;
       ctx.strokeRect(tagX, 606, tw, 20);
-      ctx.fillStyle = "#fbbf24";
+      ctx.fillStyle = pal.tagText;
       ctx.fillText(tag, tagX + 8, 620);
       tagX += tw + 8;
     });
   }
 
-  ctx.fillStyle = "#64748b";
-  ctx.textAlign = "right";
-  ctx.fillText("PantaRhei · Decaid Skin · Instant Mobile Download", width - 44, 620);
+  const defaultFooter = showBrand ? "PantaRhei · Decaid Skin · Instant Mobile Download" : "";
+  const footerText = resolvedPngCfg.customFooterTag?.trim() || defaultFooter;
+  if (footerText) {
+    ctx.fillStyle = pal.textMuted;
+    ctx.textAlign = "right";
+    ctx.fillText(footerText, footerRightX, 620);
+  }
 
   const dataUrl = canvas.toDataURL("image/png");
   const blob = await new Promise<Blob>((resolve) => {

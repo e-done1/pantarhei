@@ -13,6 +13,7 @@ import type { ShotRecord } from "../types/shot.ts";
 import type { PantaBean } from "../types/bean.ts";
 import type { ActiveEquipmentSelection } from "../types/equipment.ts";
 import type { CoffeeDetailsSnapshot } from "./shotCardShare.ts";
+import { createTimeoutSignal } from "../utils/timeoutSignal.ts";
 
 export const DYE2_PLUGIN_ID = "dye2.reaplugin";
 export const DYE2_DASHBOARD_PATH = `/api/v1/plugins/${DYE2_PLUGIN_ID}/dashboard`;
@@ -167,6 +168,11 @@ export function buildDYE2WorkflowContext(params: {
   basketId?: string;
   basketName?: string;
   equipment?: ActiveEquipmentSelection;
+  baristaId?: string;
+  baristaName?: string;
+  customerId?: string;
+  customerName?: string;
+  drinkStyle?: string;
 }): Record<string, unknown> {
   const extras: Record<string, unknown> = {};
   if (params.beanId) extras.beanId = params.beanId;
@@ -182,6 +188,11 @@ export function buildDYE2WorkflowContext(params: {
     extras.equipmentIds = eq.equipmentIds;
     extras.equipmentNames = eq.equipmentNames;
   }
+  if (params.baristaId) extras.baristaId = params.baristaId;
+  if (params.baristaName?.trim()) extras.baristaName = params.baristaName.trim();
+  if (params.customerId) extras.customerId = params.customerId;
+  if (params.customerName?.trim()) extras.customerName = params.customerName.trim();
+  if (params.drinkStyle?.trim()) extras.drinkStyle = params.drinkStyle.trim();
 
   return {
     ...(params.targetYield != null && Number.isFinite(params.targetYield)
@@ -270,7 +281,7 @@ export async function readDYE2Store<T = Record<string, unknown>>(
   try {
     const res = await fetch(`${baseUrl}/api/v1/store/${DYE2_PLUGIN_ID}/${encodeURIComponent(key)}`, {
       method: "GET",
-      signal: AbortSignal.timeout(3000),
+      signal: createTimeoutSignal(3000),
     });
     if (!res.ok) return [];
     const data = await res.json();
@@ -297,7 +308,7 @@ export async function syncShotToDYE(
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(3000),
+      signal: createTimeoutSignal(3000),
     });
     return res.ok;
   } catch {

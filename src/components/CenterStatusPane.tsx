@@ -3,6 +3,7 @@ import type { MachineSnapshot, TelemetryPoint } from "../services/telemetrySimul
 import { decaid } from "../services/decaidConnection.ts";
 import { buildShotCardShareUrl } from "../services/shotCardShare.ts";
 import type { PantaBean } from "../types/bean.ts";
+import type { PngCardConfig } from "../types/pngCardConfig.ts";
 import QRCode from "qrcode";
 import {
   extractStepMarkers,
@@ -11,6 +12,20 @@ import {
   drawStepBadges,
   type StepMarker,
 } from "../utils/stepMarkers.ts";
+import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
+import {
+  isWaterLevelLow,
+  formatWaterLevelLabel,
+  loadWaterDisplayUnit,
+  saveWaterDisplayUnit,
+  nextWaterDisplayUnit,
+  type WaterDisplayUnit,
+} from "../utils/waterLevel.ts";
+import type { ProfileStep } from "../types/profile.ts";
+import {
+  buildExpectedProfileCurve,
+  extractLiveTargetSegments,
+} from "../utils/profileTargetCurve.ts";
 import {
   computeDRdtSeries,
   detectChannelingEvents,
@@ -50,10 +65,15 @@ interface CenterStatusPaneProps {
   };
   lastShotBean?: PantaBean;
   lastShotProfileTitle?: string;
-  lastShotProfileSteps?: Array<{ name?: string }>;
+  lastShotProfileSteps?: ProfileStep[];
   lastShotHistory?: TelemetryPoint[];
   onOpenSummaryModal?: () => void;
   highContrastTelemetry?: boolean;
+  theme?: AppTheme;
+  pngConfig?: PngCardConfig;
+  baristaName?: string | null;
+  customerName?: string | null;
+  isLiveConnected?: boolean;
 }
 
 type SeriesVisibility = GraphSeriesVisibility;
@@ -66,14 +86,37 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   lastShotProfileSteps,
   lastShotHistory = [],
   onOpenSummaryModal,
+  theme = "dark",
+  pngConfig,
+  baristaName,
+  customerName,
+  isLiveConnected = false,
 }) => {
+  const [waterUnit, setWaterUnit] = useState<WaterDisplayUnit>(() => loadWaterDisplayUnit());
   const isPlumbed = Boolean(machine.hasRefillKit);
-  const hasLiveWaterMm = typeof machine.waterLevelMm === "number";
-  const isWaterLow = isPlumbed
-    ? false
-    : hasLiveWaterMm
-    ? (machine.waterLevelMm ?? 0) <= (machine.waterRefillLevelMm ?? 5)
-    : machine.waterLevelMl < 250;
+  const isWaterLow = isWaterLevelLow({
+    hasRefillKit: isPlumbed,
+    waterLevelMm: machine.waterLevelMm,
+    waterRefillLevelMm: machine.waterRefillLevelMm,
+    waterLevelMl: machine.waterLevelMl,
+    isLiveConnected,
+  });
+  const waterLabel = formatWaterLevelLabel({
+    hasRefillKit: isPlumbed,
+    waterLevelMm: machine.waterLevelMm,
+    waterLevelMl: machine.waterLevelMl,
+    isLiveConnected,
+    unit: waterUnit,
+  });
+  const canCycleWaterUnit = !isPlumbed && waterLabel !== "--";
+  const handleCycleWaterUnit = () => {
+    if (!canCycleWaterUnit) return;
+    setWaterUnit((prev) => {
+      const next = nextWaterDisplayUnit(prev);
+      saveWaterDisplayUnit(next);
+      return next;
+    });
+  };
   const isSleepingOrOff =
     machine.state === "sleeping" ||
     machine.activity?.kind === "sleeping" ||
@@ -115,6 +158,24 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     loadGraphVisibility()
   );
 
+  useEffect(() => {
+    setVisibility(loadGraphVisibility());
+    setChannelSensitivity(loadChannelSensitivity());
+  }, [baristaName]);
+
+  useEffect(() => {
+    const onStorage = (ev: StorageEvent) => {
+      if (!ev.key || ev.key.includes("graph_visibility")) {
+        setVisibility(loadGraphVisibility());
+      }
+      if (!ev.key || ev.key.includes("channel_sensitivity")) {
+        setChannelSensitivity(loadChannelSensitivity());
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
   const toggleSeries = (key: keyof SeriesVisibility) => {
     setVisibility((prev) => {
       const next = { ...prev, [key]: !prev[key] };
@@ -149,7 +210,15 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
 
     async function generateDirectQr() {
       try {
-        const port = window.location.port || (gatewayLocalIp ? String(decaid.getPort()) : "3000");
+        const port =
+          window.location.port ||
+          (window.location.protocol === "https:"
+            ? "443"
+            : window.location.protocol === "http:"
+            ? "80"
+            : gatewayLocalIp
+            ? String(decaid.getPort())
+            : "3000");
 
         const directPngUrl = buildShotCardShareUrl({
           hostIp: gatewayLocalIp,
@@ -160,6 +229,10 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
           shotId: lastShotSummary?.id || decaid.getLatestShotId(),
           visibility,
           channelSensitivity,
+          theme,
+          pngConfig,
+          baristaName: baristaName || undefined,
+          customerName: customerName || undefined,
         });
         const qrUrl = await QRCode.toDataURL(directPngUrl, {
           margin: 1,
@@ -183,7 +256,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [lastShotSummary, lastShotBean, gatewayLocalIp, visibility, channelSensitivity]);
+  }, [lastShotSummary, lastShotBean, gatewayLocalIp, visibility, channelSensitivity, theme]);
 
   // Extract Step Transitions from Shot Telemetry (preferring real DE1 profile step names & frame indices)
   const stepMarkers: StepMarker[] = React.useMemo(
@@ -222,8 +295,10 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom;
 
-    // Dark grid background
-    ctx.fillStyle = "rgba(10, 13, 18, 0.88)";
+    const canvasPalette = getCanvasThemePalette(theme);
+
+    // Grid background
+    ctx.fillStyle = canvasPalette.plotBg;
     ctx.fillRect(padLeft, padTop, plotW, plotH);
 
     // Time calculations
@@ -247,7 +322,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       const isMajor = pVal === 0 || pVal === 3 || pVal === 6 || pVal === 9;
 
       // Grid line
-      ctx.strokeStyle = pVal === 0 ? "rgba(255, 255, 255, 0.25)" : isMajor ? "rgba(255, 255, 255, 0.10)" : "rgba(255, 255, 255, 0.04)";
+      ctx.strokeStyle = pVal === 0 ? canvasPalette.gridAxis : isMajor ? canvasPalette.gridMajor : canvasPalette.gridMinor;
       ctx.beginPath();
       ctx.moveTo(padLeft, y);
       ctx.lineTo(padLeft + plotW, y);
@@ -258,18 +333,18 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
         ctx.font = "bold 10px ui-monospace, monospace";
         ctx.textAlign = "right";
         ctx.textBaseline = "middle";
-        ctx.fillStyle = pVal === 9 ? "#10b981" : "rgba(16, 185, 129, 0.85)";
+        ctx.fillStyle = pVal === 9 ? canvasPalette.pressure : canvasPalette.pressureAxis;
         ctx.fillText(`${pVal}b`, padLeft - 6, y);
 
         // Left Y-axis: Flow equivalent in sky blue (0, 2.7, 5.3, 8.0 ml/s)
         const flowVal = Math.round(((pVal / 9) * 8) * 10) / 10;
-        ctx.fillStyle = "rgba(56, 189, 248, 0.75)";
+        ctx.fillStyle = canvasPalette.waterFlow;
         ctx.fillText(`${flowVal}m`, padLeft - 24, y);
 
         // Right Y-axis: Weight in purple
         const weightVal = Math.round((pVal / 9) * maxWeight);
         ctx.textAlign = "left";
-        ctx.fillStyle = "rgba(168, 85, 247, 0.85)";
+        ctx.fillStyle = canvasPalette.weightAxis;
         ctx.fillText(`${weightVal}g`, padLeft + plotW + 6, y);
       }
     });
@@ -281,14 +356,14 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       const x = getX(t);
 
       // Grid vertical line
-      ctx.strokeStyle = t === 0 ? "rgba(255, 255, 255, 0.25)" : "rgba(255, 255, 255, 0.07)";
+      ctx.strokeStyle = t === 0 ? canvasPalette.gridAxis : canvasPalette.gridMinor;
       ctx.beginPath();
       ctx.moveTo(x, padTop);
       ctx.lineTo(x, padTop + plotH);
       ctx.stroke();
 
       // Time label on X-axis
-      ctx.fillStyle = "rgba(203, 213, 225, 0.85)";
+      ctx.fillStyle = canvasPalette.textSecondary;
       ctx.font = "bold 10px ui-monospace, monospace";
       ctx.fillText(`${t}s`, x, padTop + plotH + 7);
     }
@@ -306,19 +381,71 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       measureTextWidth: (text) => ctx.measureText(text).width,
       isLive: false,
     });
-    drawStepTransitionLines(ctx, stepLayout);
+    drawStepTransitionLines(ctx, stepLayout, theme);
 
     // Border around plot area
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
+    ctx.strokeStyle = canvasPalette.plotBorder;
     ctx.strokeRect(padLeft, padTop, plotW, plotH);
 
-    if (lastShotHistory.length < 2) return;
+    // Draw dotted expected Target Pressure & Flow curves cleanly below actual curves
+    const drawDottedTargets = (
+      segs: Array<Array<{ t: number; v: number }>>,
+      yFn: (v: number) => number,
+      color: string
+    ) => {
+      if (segs.length === 0) return;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(padLeft, padTop, plotW, plotH);
+      ctx.clip();
+      ctx.setLineDash([3, 4]);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      for (const seg of segs) {
+        if (seg.length < 2) continue;
+        ctx.beginPath();
+        seg.forEach((pt, idx) => {
+          const x = getX(pt.t);
+          const y = yFn(pt.v);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
+    if (lastShotHistory.length < 2) {
+      const previewCurve = buildExpectedProfileCurve(lastShotProfileSteps);
+      if (visibility.pressure) {
+        drawDottedTargets(previewCurve.pressureSegments, getYPressure, canvasPalette.targetPressure);
+      }
+      if (visibility.waterFlow) {
+        drawDottedTargets(previewCurve.flowSegments, getYFlow, canvasPalette.targetFlow);
+      }
+      return;
+    }
+
+    if (visibility.pressure) {
+      drawDottedTargets(
+        extractLiveTargetSegments(lastShotHistory, "targetPressure"),
+        getYPressure,
+        canvasPalette.targetPressure
+      );
+    }
+    if (visibility.waterFlow) {
+      drawDottedTargets(
+        extractLiveTargetSegments(lastShotHistory, "targetFlow"),
+        getYFlow,
+        canvasPalette.targetFlow
+      );
+    }
 
     // 4. Draw Curves (respecting visibility toggles)
 
-    // A. Weight Accumulation Curve (Purple #a855f7)
+    // A. Weight Accumulation Curve
     if (visibility.weight) {
-      ctx.strokeStyle = "#a855f7";
+      ctx.strokeStyle = canvasPalette.weight;
       ctx.lineWidth = 2.2;
       ctx.beginPath();
       lastShotHistory.forEach((pt, i) => {
@@ -330,9 +457,9 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       ctx.stroke();
     }
 
-    // B. Weight Flow Curve - Dark Espresso Brown (#78350f)
+    // B. Weight Flow Curve - Dark Espresso Brown
     if (visibility.weightFlow) {
-      ctx.strokeStyle = "#78350f";
+      ctx.strokeStyle = canvasPalette.weightFlow;
       ctx.lineWidth = 3.2;
       ctx.beginPath();
       lastShotHistory.forEach((pt, i) => {
@@ -344,9 +471,9 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       ctx.stroke();
     }
 
-    // C. Water Flow Curve - Sky Blue (#38bdf8)
+    // C. Water Flow Curve
     if (visibility.waterFlow) {
-      ctx.strokeStyle = "#38bdf8";
+      ctx.strokeStyle = canvasPalette.waterFlow;
       ctx.lineWidth = 2.8;
       ctx.beginPath();
       lastShotHistory.forEach((pt, i) => {
@@ -358,12 +485,12 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       ctx.stroke();
     }
 
-    // D. Pressure Curve - Emerald Green (#10b981)
+    // D. Pressure Curve
     if (visibility.pressure) {
-      ctx.strokeStyle = "#10b981";
+      ctx.strokeStyle = canvasPalette.pressure;
       ctx.lineWidth = 3.6;
-      ctx.shadowColor = "rgba(16, 185, 129, 0.4)";
-      ctx.shadowBlur = 6;
+      ctx.shadowColor = canvasPalette.pressureGlow;
+      ctx.shadowBlur = theme === "light" ? 2 : 6;
       ctx.beginPath();
       lastShotHistory.forEach((pt, i) => {
         const x = getX(pt.timeSeconds);
@@ -375,7 +502,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       ctx.shadowBlur = 0;
     }
 
-    // E. Derivative of Resistance (dR/dt) Curve (Rose / Hot Coral #f43f5e)
+    // E. Derivative of Resistance (dR/dt) Curve
     const getYDerivative = (v: number) => {
       const clamped = Math.max(-3.0, Math.min(2.0, v));
       return padTop + plotH - ((clamped - (-3.0)) / 5.0) * plotH;
@@ -386,7 +513,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       const zeroY = getYDerivative(0);
       ctx.save();
       ctx.setLineDash([2, 4]);
-      ctx.strokeStyle = "rgba(244, 63, 94, 0.28)";
+      ctx.strokeStyle = canvasPalette.dRdtZeroLine;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(padLeft, zeroY);
@@ -394,7 +521,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       ctx.stroke();
 
       // Axis label for 0 dR/dt
-      ctx.fillStyle = "rgba(244, 63, 94, 0.85)";
+      ctx.fillStyle = canvasPalette.dRdtZeroText;
       ctx.font = "bold 9px ui-monospace, monospace";
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
@@ -402,10 +529,10 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       ctx.restore();
 
       // dR/dt Curve
-      ctx.strokeStyle = "#f43f5e";
+      ctx.strokeStyle = canvasPalette.dRdt;
       ctx.lineWidth = 2.4;
-      ctx.shadowColor = "rgba(244, 63, 94, 0.35)";
-      ctx.shadowBlur = 5;
+      ctx.shadowColor = theme === "light" ? "rgba(225, 29, 72, 0.2)" : "rgba(244, 63, 94, 0.35)";
+      ctx.shadowBlur = theme === "light" ? 2 : 5;
       ctx.beginPath();
       dRdtSeries.forEach((pt, i) => {
         const x = getX(pt.timeSeconds);
@@ -418,9 +545,9 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     }
 
     // 4.5 Glued Step Badges and First Step Label (Rendered on top of curves for maximum clarity)
-    drawStepBadges(ctx, stepLayout, padLeft);
+    drawStepBadges(ctx, stepLayout, padLeft, theme);
 
-    // 4.6 Channeling Suspect Flags & Starting Point Warning Signs (Crimson Red #ef4444)
+    // 4.6 Channeling Suspect Flags & Starting Point Warning Signs
     if (visibility.channelFlags && channelingEvents.length > 0) {
       channelingEvents.forEach((event) => {
         const ex = getX(event.timeSeconds);
@@ -428,10 +555,9 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
 
         const warnY = padTop + 20;
 
-        // A. Subtle crimson vertical indicator line
         ctx.save();
         ctx.setLineDash([3, 2]);
-        ctx.strokeStyle = "rgba(239, 68, 68, 0.55)";
+        ctx.strokeStyle = canvasPalette.channelFlagLine;
         ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.moveTo(ex, warnY + 14);
@@ -439,28 +565,25 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
         ctx.stroke();
         ctx.restore();
 
-        // B. Pulsing red beacon dot on the pressure curve at the fracture point
         ctx.save();
-        ctx.fillStyle = "#ef4444";
-        ctx.strokeStyle = "#ffffff";
+        ctx.fillStyle = canvasPalette.channelFlag;
+        ctx.strokeStyle = canvasPalette.channelFlagStroke;
         ctx.lineWidth = 1.8;
-        ctx.shadowColor = "rgba(239, 68, 68, 0.85)";
-        ctx.shadowBlur = 6;
+        ctx.shadowColor = "rgba(239, 68, 68, 0.6)";
+        ctx.shadowBlur = theme === "light" ? 2 : 6;
         ctx.beginPath();
         ctx.arc(ex, getYPressure(event.pressure), 4.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         ctx.restore();
 
-        // C. Actual small red warning sign (Triangle with '!')
         ctx.save();
-        ctx.shadowColor = "rgba(239, 68, 68, 0.9)";
-        ctx.shadowBlur = 8;
-        ctx.fillStyle = "#dc2626"; // Crimson
-        ctx.strokeStyle = "#ffffff";
+        ctx.shadowColor = "rgba(239, 68, 68, 0.65)";
+        ctx.shadowBlur = theme === "light" ? 2 : 8;
+        ctx.fillStyle = canvasPalette.channelFlagFill;
+        ctx.strokeStyle = canvasPalette.channelFlagStroke;
         ctx.lineWidth = 1.2;
 
-        // Equilateral triangle centered at ex, warnY
         ctx.beginPath();
         ctx.moveTo(ex, warnY - 8);
         ctx.lineTo(ex + 8, warnY + 6);
@@ -470,15 +593,13 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
         ctx.stroke();
         ctx.restore();
 
-        // White exclamation mark
         ctx.fillStyle = "#ffffff";
         ctx.font = "bold 9px ui-monospace, monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText("!", ex, warnY + 1);
 
-        // Timestamp tag beneath warning sign
-        ctx.fillStyle = "#fca5a5";
+        ctx.fillStyle = canvasPalette.channelFlagTimeText;
         ctx.font = "bold 8px ui-monospace, monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
@@ -490,9 +611,8 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     if (hoveredPoint) {
       const hx = getX(hoveredPoint.timeSeconds);
       if (hx >= padLeft && hx <= padLeft + plotW) {
-        // Vertical scrub cursor line
         ctx.save();
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+        ctx.strokeStyle = canvasPalette.cursorLine;
         ctx.lineWidth = 1.5;
         ctx.setLineDash([3, 3]);
         ctx.beginPath();
@@ -501,11 +621,10 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
         ctx.stroke();
         ctx.restore();
 
-        // Intersection dots on visible curves
         if (visibility.pressure) {
           const py = getYPressure(hoveredPoint.pressure);
-          ctx.fillStyle = "#10b981";
-          ctx.strokeStyle = "#ffffff";
+          ctx.fillStyle = canvasPalette.pressure;
+          ctx.strokeStyle = canvasPalette.hoverRingBg;
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.arc(hx, py, 5, 0, Math.PI * 2);
@@ -515,8 +634,8 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
 
         if (visibility.waterFlow) {
           const fy = getYFlow(hoveredPoint.flow);
-          ctx.fillStyle = "#38bdf8";
-          ctx.strokeStyle = "#ffffff";
+          ctx.fillStyle = canvasPalette.waterFlow;
+          ctx.strokeStyle = canvasPalette.hoverRingBg;
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.arc(hx, fy, 4.5, 0, Math.PI * 2);
@@ -526,8 +645,8 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
 
         if (visibility.weightFlow) {
           const wfy = getYFlow(hoveredPoint.weightFlow);
-          ctx.fillStyle = "#78350f";
-          ctx.strokeStyle = "#ffffff";
+          ctx.fillStyle = canvasPalette.weightFlow;
+          ctx.strokeStyle = canvasPalette.hoverRingBg;
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.arc(hx, wfy, 4.5, 0, Math.PI * 2);
@@ -537,8 +656,8 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
 
         if (visibility.weight) {
           const wy = getYWeight(hoveredPoint.weight);
-          ctx.fillStyle = "#a855f7";
-          ctx.strokeStyle = "#ffffff";
+          ctx.fillStyle = canvasPalette.weight;
+          ctx.strokeStyle = canvasPalette.hoverRingBg;
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.arc(hx, wy, 4, 0, Math.PI * 2);
@@ -558,8 +677,8 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
           }
           if (nearestMatch) {
             const dy = getYDerivative(nearestMatch.dRdt);
-            ctx.fillStyle = "#f43f5e";
-            ctx.strokeStyle = "#ffffff";
+            ctx.fillStyle = canvasPalette.dRdt;
+            ctx.strokeStyle = canvasPalette.hoverRingBg;
             ctx.lineWidth = 2;
             ctx.beginPath();
             ctx.arc(hx, dy, 4.5, 0, Math.PI * 2);
@@ -572,13 +691,13 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
 
     // Standby watermark when no shot has been completed yet
     if (lastShotHistory.length === 0) {
-      ctx.fillStyle = "rgba(148, 163, 184, 0.3)";
+      ctx.fillStyle = canvasPalette.textMuted;
       ctx.font = "bold 13px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText("Cockpit Standby · Telemetry live · Ready to brew", padLeft + plotW / 2, padTop + plotH / 2);
     }
-  }, [lastShotHistory, lastShotSummary, visibility, stepMarkers, hoveredPoint, dRdtSeries, channelingEvents, canvasSize]);
+  }, [lastShotHistory, lastShotSummary, visibility, stepMarkers, hoveredPoint, dRdtSeries, channelingEvents, canvasSize, theme]);
 
   // Pointer & Touch Handlers for Non-Obscured Continuous Graph Scrubbing
   const handlePointerInteraction = (clientX: number) => {
@@ -717,9 +836,21 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
           </span>
         </div>
 
-        {/* Right: Water Level (live mm / Plumbed or simulator ml) */}
-        <div
+        {/* Right: Water Level (tap to cycle mm / % / ml, or Plumbed / waiting --) */}
+        <button
+          type="button"
+          onClick={handleCycleWaterUnit}
+          disabled={!canCycleWaterUnit}
+          title={
+            canCycleWaterUnit
+              ? "Tap to cycle water level unit (mm / % / ml)"
+              : isPlumbed
+              ? "Plumbed in (Refill Kit active)"
+              : "Waiting for DE1 water level sensor"
+          }
           className={`flex items-center space-x-1 lg:space-x-1.5 px-2 py-0.5 lg:py-1 rounded-full border transition-all shrink-0 ${
+            canCycleWaterUnit ? "cursor-pointer hover:border-sky-400/70 active:scale-95" : "cursor-default"
+          } ${
             isWaterLow
               ? "bg-red-950/80 border-red-500/80 text-red-300 animate-pulse"
               : "bg-slate-900 border-slate-700/80 text-sky-400 shadow-sm"
@@ -730,13 +861,9 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
             Water:
           </span>
           <span className="text-[9px] sm:text-[10px] lg:text-[11px] font-bold font-mono text-white">
-            {isPlumbed
-              ? "Plumbed"
-              : hasLiveWaterMm
-              ? `${Math.round(machine.waterLevelMm!)} mm`
-              : `${Math.round(machine.waterLevelMl)} ml`}
+            {waterLabel}
           </span>
-        </div>
+        </button>
       </div>
 
       {/* 2. Main Full-Height Previous Shot & Large Telemetry Graph Card */}
