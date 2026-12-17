@@ -567,7 +567,7 @@ class MainActivity : AppCompatActivity() {
             cameraOutputFile = outFile
             val photoUri = FileProvider.getUriForFile(
                 this,
-                "${applicationId}.fileprovider",
+                "${packageName}.fileprovider",
                 outFile
             )
             val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {

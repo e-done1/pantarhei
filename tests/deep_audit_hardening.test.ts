@@ -610,6 +610,8 @@ test("11. Static security & contract checks across MobileCompanionView, App, dec
   assert.equal(ktSrc.includes("isSamePairedOrigin"), true);
   assert.equal(ktSrc.includes("settings.allowFileAccess = false"), true);
   assert.equal(ktSrc.includes("FileProvider.getUriForFile"), true);
+  assert.equal(ktSrc.includes('${packageName}.fileprovider'), true);
+  assert.equal(ktSrc.includes("applicationId"), false, "Kotlin Activity uses packageName instead of unresolved applicationId");
   assert.equal(ktSrc.includes("OnBackPressedCallback"), true);
   assert.equal(ktSrc.includes("onReceivedError"), true);
   assert.equal(ktSrc.includes("ActivityNotFoundException"), true);
