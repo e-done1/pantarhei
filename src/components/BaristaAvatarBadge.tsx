@@ -1,7 +1,10 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import type { BaristaAvatar } from "../types/barista.ts";
-import { getBaristaCartoonSvgDataUrl } from "../utils/baristaAvatars.ts";
+import {
+  getBaristaAvatarAssetUrl,
+  getBaristaCartoonSvgDataUrl,
+} from "../utils/baristaAvatars.ts";
 
 interface BaristaAvatarBadgeProps {
   name: string;
@@ -16,7 +19,7 @@ interface BaristaAvatarBadgeProps {
 export function resolveBaristaAvatarDataUrl(avatar?: BaristaAvatar): string | undefined {
   if (!avatar) return undefined;
   if (avatar.kind === "image" && avatar.dataUrl) return avatar.dataUrl;
-  if (avatar.kind === "cartoon") return getBaristaCartoonSvgDataUrl(avatar.presetId);
+  if (avatar.kind === "cartoon") return getBaristaAvatarAssetUrl(avatar.presetId);
   return undefined;
 }
 
@@ -29,7 +32,14 @@ export const BaristaAvatarBadge: React.FC<BaristaAvatarBadgeProps> = ({
   isAdmin = false,
   className = "",
 }) => {
-  const src = resolveBaristaAvatarDataUrl(avatar);
+  const primarySrc = resolveBaristaAvatarDataUrl(avatar);
+  const [fallbackSrc, setFallbackSrc] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    setFallbackSrc(undefined);
+  }, [primarySrc]);
+
+  const src = fallbackSrc ?? primarySrc;
   const fallbackInitials =
     initials ||
     String(name || "BR")
@@ -52,6 +62,11 @@ export const BaristaAvatarBadge: React.FC<BaristaAvatarBadgeProps> = ({
           alt={name}
           className="w-full h-full object-cover"
           draggable={false}
+          onError={() => {
+            if (avatar?.kind === "cartoon" && !fallbackSrc) {
+              setFallbackSrc(getBaristaCartoonSvgDataUrl(avatar.presetId));
+            }
+          }}
         />
       ) : (
         <span

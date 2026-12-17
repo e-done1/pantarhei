@@ -15,6 +15,7 @@ import {
   normalizePngCardConfig,
   type PngCardConfig,
 } from "../types/pngCardConfig.ts";
+import { getBaristaAvatarAssetUrl } from "../utils/baristaAvatars.ts";
 
 interface RenderedShotCard {
   payload: MobileShotCardPayload;
@@ -63,8 +64,14 @@ export const MobileShotCardView: React.FC = () => {
       shouldAutoDownload: boolean
     ) => {
       const search = window.location.search;
-      const { visibility, channelSensitivity, pngConfig, baristaName, customerName } =
-        parseShotCardGraphPrefsFromSearch(search);
+      const {
+        visibility,
+        channelSensitivity,
+        pngConfig,
+        baristaName,
+        baristaAvatarPresetId,
+        customerName,
+      } = parseShotCardGraphPrefsFromSearch(search);
       const remoteCfg = remotePngConfigRef.current;
       const effectivePngConfig =
         pngConfig || remoteCfg
@@ -81,6 +88,9 @@ export const MobileShotCardView: React.FC = () => {
         theme: themeToRender,
         pngConfig: effectivePngConfig,
         baristaName: baristaName || payload.baristaName,
+        baristaAvatarDataUrl: baristaAvatarPresetId
+          ? getBaristaAvatarAssetUrl(baristaAvatarPresetId)
+          : undefined,
         customerName: customerName || payload.customerName,
       });
 

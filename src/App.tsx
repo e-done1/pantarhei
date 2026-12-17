@@ -5009,6 +5009,11 @@ export function App() {
                     theme={theme}
                     pngConfig={pngCardConfig}
                     baristaName={activeBarista?.name}
+                    baristaAvatarPresetId={
+                      activeBarista?.avatar.kind === "cartoon"
+                        ? activeBarista.avatar.presetId
+                        : undefined
+                    }
                     customerName={activeCustomer?.fullName}
                   />
                 ) : (
@@ -5031,6 +5036,11 @@ export function App() {
                     theme={theme}
                     pngConfig={pngCardConfig}
                     baristaName={activeBarista?.name}
+                    baristaAvatarPresetId={
+                      activeBarista?.avatar.kind === "cartoon"
+                        ? activeBarista.avatar.presetId
+                        : undefined
+                    }
                     customerName={activeCustomer?.fullName}
                     isLiveConnected={machineStatus === "connected"}
                   />
@@ -5570,6 +5580,11 @@ export function App() {
             pngConfig={pngCardConfig}
             baristaName={(modalShot?.extras?.baristaName as string | undefined) || activeBarista?.name}
             baristaAvatarDataUrl={activeBaristaAvatarUrl}
+            baristaAvatarPresetId={
+              activeBarista?.avatar.kind === "cartoon"
+                ? activeBarista.avatar.presetId
+                : undefined
+            }
             customerId={(modalShot?.extras?.customerId as string | undefined) || activeCustomer?.id || null}
             customerName={(modalShot?.extras?.customerName as string | undefined) || activeCustomer?.fullName}
             customers={customers}

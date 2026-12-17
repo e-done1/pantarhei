@@ -1,6 +1,6 @@
 # PantaRhei
 
-**PantaRhei** (`v1.0.2`) is a high-craft, data-intensive Decaid web UI skin for Decent Espresso **DE1** and **Bengle** machines. Built for home espresso enthusiasts, specialty coffee bars, roasters, and profile developers, it brings together 60 FPS live extraction physics, multi-barista & drinker (customer) profiles with two-way QR & LAN phone companion check-in, AI voice cockpit control with instant rollback, multi-step drink workflows, cold-storage Bean Cellar physics, Light & Dark themes, independent shot-card PNG studio controls, and full ecosystem interoperability.
+**PantaRhei** (`v1.1.0`) is a high-craft, data-intensive Decaid web UI skin for Decent Espresso **DE1** and **Bengle** machines. Built for home espresso enthusiasts, specialty coffee bars, roasters, and profile developers, it brings together 60 FPS live extraction physics, multi-barista & drinker (customer) profiles with two-way QR & LAN phone companion check-in, 20 illustrated Coffee Dojo & Zen Master avatars, AI voice cockpit control with instant rollback, multi-step drink workflows, cold-storage Bean Cellar physics, Light & Dark themes, independent shot-card PNG studio controls, and full ecosystem interoperability.
 
 ---
 
@@ -14,7 +14,7 @@
 | :---: | :---: |
 | ![Live Extraction Dashboard](screenshots/02_live_extraction_telemetry.png) | ![Post-Shot Sensory Evaluation & QR Card](screenshots/03_post_shot_summary_modal.png) |
 
-| Barista Switcher Sheet (Top Frequent Baristas) | Barista Editor: 12 Coffee Dojo Fighters & 2-Way QR |
+| Barista Switcher Sheet (Top Frequent Baristas) | Barista Editor: 12 Coffee Dojo & 8 Zen Master Avatars |
 | :---: | :---: |
 | ![Barista Switcher Sheet](screenshots/14_barista_switcher_sheet.png) | ![Barista Editor & Coffee Dojo Avatars](screenshots/14b_barista_editor_dojo_avatars.png) |
 
@@ -54,9 +54,13 @@
 
 ## Key Features
 
-### 1. Barista Accounts, Coffee Dojo Avatars & Per-Barista Workspaces
+### 1. Barista Accounts, 20 Illustrated Avatars & Per-Barista Workspaces
 - **Bottom-Right Quick Barista Column & Frequent Switcher**: Located above the Exit button on the right rail, tapping the **Barista** circle opens a fast switcher showing your top 5 most frequent baristas first (plus full scrollable roster), a **`+`** button to add a barista, a Tablet **QR Scanner** trigger, and a **Mobile Companion QR** shortcut.
-- **12 Coffee Dojo Fighters & Custom Circular Photo Cropper**: Choose from 12 colorful martial-arts espresso fighters armed with coffee tools (Portafilter, French Press, Moka Pot, V60 Dripper, Coffee Bags, and Milk Jug in male/female variants), or upload any photo and zoom/pan it cleanly inside the badge frame.
+- **20 Illustrated Avatars (12 Coffee Dojo Fighters + 8 Coffee Zen Masters) & Custom Photo Cropper**: Choose between two diverse, hand-crafted chibi badge packs — **12 Coffee Dojo Fighters** armed with coffee weapons (Portafilter, French Press, Moka Pot, V60 Dripper, Coffee Bags, and Milk Jug in male/female pairs) and **8 Coffee Zen Masters** meditating over coffee rituals (Latte Art Zen Garden, Grind Particle Meditation, V60 Waterfall Focus, and Espresso Stream Telekinesis in male/female pairs) — or upload any photo and zoom/pan it cleanly inside the badge frame.
+
+| Pack 1: Coffee Dojo Fighters (12) | Pack 2: Coffee Zen Masters (8) |
+| :---: | :---: |
+| ![Coffee Dojo Fighters Picker](screenshots/14b_barista_editor_dojo_avatars.png) | ![Coffee Zen Masters Picker](screenshots/14c_barista_editor_zen_masters.png) |
 - **Isolated Per-Barista State**: Switching baristas saves and restores each user's preferred **Dark/Light Theme**, **Simplicity / Advanced Mode**, **4 Simplicity Presets**, **Clock Palette**, **Fluid Background**, **Graph Line Visibility**, **Channeling Sensitivity**, **Hidden vs. Visible Profiles**, **Most-Recent Profile Sorting**, and optional **Brewing Defaults on Switch** (default profile, coffee bean, dose, and target yield auto-pushed to DE1).
 - **Administrator & Personal Gear Overrides**: The first registered barista is designated **Admin** (re-assignable in **Settings → Baristas**). Individual baristas can customize their own personal equipment/puck-prep tools recorded in DYE2 shot metadata without mutating the shared bar's global tool inventory; only an Admin removes global tools.
 - **Optional 4-Digit Quick PIN & Offline QR Badges**: Keep switching 1-tap instant or protect specific accounts with an optional 4-digit PIN. Every barista gets a unique QR token (`pr:u:<id>`, or shared `pr:p:<id>`) and a 1-tap **`<barista_name>_id.png`** download button.
@@ -79,7 +83,7 @@ PantaRhei supports **two-way QR workflows** directly over your local Wi-Fi netwo
   - Scanning `pr:u:<id>` switches the active Barista; `pr:c:<id>` loads or assigns the Customer; scanning a Shared Person QR (`pr:p:<id>`) lets you choose **Barista** or **Drinker** in 1 tap.
 - **Direction B — Scan QR by Phone (LAN Mobile Companion & Registration):**
   - Scan the **Phone Companion Setup QR** from the Barista Editor, Customer Drawer, or Switcher to open `?view=companion` on your smartphone over LAN.
-  - **Register or Check In**: New users enter their name, optional PIN/phone/usual drink, pick a Coffee Dojo avatar or crop a phone photo, and choose **Both (Barista + Drinker)**, **Barista only**, or **Drinker only**—creating the account on the tablet immediately and persisting a device recognition cookie (`pr_companion_id`) plus session nonce so future check-ins are 1-tap.
+  - **Register or Check In**: New users enter their name, optional PIN/phone/usual drink, pick an illustrated **Coffee Dojo** or **Zen Master** badge (or crop a phone photo), and choose **Both (Barista + Drinker)**, **Barista only**, or **Drinker only**—creating the account on the tablet immediately and persisting a device recognition cookie (`pr_companion_id`) plus session nonce so future check-ins are 1-tap.
 - **Full 5-Tab Phone Experience**:
   1. **`Check-In`**: Displays your personal scannable QR badge (`pr:p:<id>` / `pr:u:<id>` / `pr:c:<id>`) alongside 1-tap wireless **As Barista / As Drinker / Both** check-in and profile registration.
   2. **`Planner`**: Remote shot planner to stage the next coffee bean, DE1 extraction profile, dose, yield, grind setting, and drink workflow (`PUT /api/v1/workflow` via tablet relay—automatically locked during active shots).
@@ -106,7 +110,7 @@ PantaRhei supports **two-way QR workflows** directly over your local Wi-Fi netwo
 - **Cross-Device Decaid KV Store Persistence (`decaidStore`)**: Preferences, baristas, customers, PNG config, workflows, presets, AI non-secret preferences, and Smart Grind Memory persist through Decaid's `/api/v1/store/pantarhei/*` REST endpoints with synchronous `localStorage` fallback.
 - **Independent Shot Card PNG Studio (`Settings → Shot Card PNG`)**:
   - Set the PNG export theme (**Dark PNG** or **Light PNG**) independently from your live cockpit theme.
-  - Choose graphic overlays (**Minimal**, **Coffee Emblem**, **Telemetry Grid**, **Cafe Banner**), customize top banner text, toggle the *"PantaRhei"* wordmark, upload a **Bottom-Right Logo Watermark** (resized cleanly below plot lines with adjustable opacity), toggle **Barista Name/Avatar** and **Customer Name** pills (`For: <First/Full Name>`—phone numbers never exported), choose which curve series and channeling sensitivity render in PNG/QR shares, and inspect a live 1200×675 preview.
+  - Choose graphic overlays (**Minimal**, **Coffee Emblem**, **Telemetry Grid**, **Cafe Banner**), customize top banner text, toggle the *"PantaRhei"* wordmark, upload a **Bottom-Right Logo Watermark** (resized cleanly below plot lines with adjustable opacity), toggle **Barista Name & Enlarged `26×26px` Avatar Badge** (synced to `?view=shot-card` QR links via `&ba=`) and **Customer Name** pills (`For: <First/Full Name>`—phone numbers never exported), choose which curve series and channeling sensitivity render in PNG/QR shares, and inspect a live 1200×675 preview.
 
 ### 7. Live Extraction Telemetry, Water Tank Stabilization & Hardware Bridge
 - **Expected Target Pressure & Flow Curve Overlay**: Plots a subtle dotted reference curve directly from the active DE1 profile steps (`steps` pressure/flow, smooth vs. fast transitions, limiters, and exit triggers—even anchored mid-shot on live steps).
@@ -135,7 +139,7 @@ Settings uses a 2-row, 10-tab navigation bar organized into:
 | :---: | :--- | :--- |
 | **Row 1** | **Appearance** | Cockpit Light/Dark theme default, Home Cafe Banner title/subtitle/alignment/typography (with 68px height-fit monitor), clock color palettes, and fluid ambient shader toggle. |
 | **Row 1** | **Shot Card PNG** | Independent Dark/Light PNG export theme, graphic overlay style, custom banner text, `"PantaRhei"` branding toggle, bottom-right logo watermark + opacity, Barista/Customer attribution toggles, graph lines/sensitivity, and live 1200×675 preview. |
-| **Row 1** | **Baristas** | Full barista roster management (`Add`, `Edit`, `Switch`, `Delete`, `Make Admin`), Coffee Dojo avatar & cropper, 4-digit PIN setup, startup policy (`Remember Last` vs `Fixed Default`), and QR badges. |
+| **Row 1** | **Baristas** | Full barista roster management (`Add`, `Edit`, `Switch`, `Delete`, `Make Admin`), Coffee Dojo (12) & Zen Master (8) avatars + photo cropper, 4-digit PIN setup, startup policy (`Remember Last` vs `Fixed Default`), and QR badges. |
 | **Row 1** | **Customers** | Customer (drinker) quick management, phone/name search, anonymization option for backups, drink counts, and Companion/ID QR generation. |
 | **Row 1** | **Screensaver** | Inactivity timeout, bundled monochromatic wallpaper collection (*thanks to **Jeremy Clark***), local custom image folder picker (IndexedDB cached), brightness dimming, image fit mode, and anti-burn-in drifting clock zones. |
 | **Row 2** | **Equipment** | Global hardware catalog across 9 gear & freezer categories (with per-barista personal overrides vs. Admin global mutations and `/api/v1/grinders` sync). |
@@ -162,7 +166,7 @@ Decaid supports installing skins directly from GitHub Release assets:
 1. On your Decent tablet, open **Decaid Settings** $\rightarrow$ **WebUI / Skins**.
 2. Select **Install from GitHub Release** and enter:
    - **Repository**: `e-done1/pantarhei`
-   - **Tag**: Select latest release (e.g. `v1.0.2`)
+   - **Tag**: Select latest release (e.g. `v1.1.0`)
 3. Decaid will automatically download, unpack `pantarhei.zip`, and activate the skin.
 
 ### Option B: Manual ZIP Installation

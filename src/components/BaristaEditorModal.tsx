@@ -14,6 +14,7 @@ import {
 import type {
   BaristaAccount,
   BaristaAvatar,
+  BaristaAvatarPack,
   BaristaCartoonPresetId,
 } from "../types/barista.ts";
 import type { PantaBean } from "../types/bean.ts";
@@ -23,6 +24,7 @@ import {
   buildIdentityQrFilename,
   downloadDataUrlPng,
   generateIdentityQrPng,
+  getBaristaPresetById,
   renderCircularCroppedAvatar,
 } from "../utils/baristaAvatars.ts";
 import { BaristaAvatarBadge, resolveBaristaAvatarDataUrl } from "./BaristaAvatarBadge.tsx";
@@ -69,6 +71,7 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
   const [pin, setPin] = useState("");
   const [clearPin, setClearPin] = useState(false);
   const [avatarMode, setAvatarMode] = useState<"cartoon" | "image">("cartoon");
+  const [avatarPack, setAvatarPack] = useState<BaristaAvatarPack>("dojo");
   const [cartoonPresetId, setCartoonPresetId] = useState<BaristaCartoonPresetId>(1);
   const [customAvatarDataUrl, setCustomAvatarDataUrl] = useState<string>("");
 
@@ -112,6 +115,7 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
         setCustomAvatarDataUrl(latest.avatar.dataUrl);
       } else {
         setAvatarMode("cartoon");
+        setAvatarPack(getBaristaPresetById(latest.avatar.presetId).pack);
         setCartoonPresetId(latest.avatar.presetId);
         setCustomAvatarDataUrl("");
       }
@@ -132,8 +136,9 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
     } else {
       setSavedAccount(null);
       setName("");
-      const nextPreset = (((existingBaristas.length % 10) + 1) as 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10);
+      const nextPreset = ((existingBaristas.length % 20) + 1) as BaristaCartoonPresetId;
       setAvatarMode("cartoon");
+      setAvatarPack(getBaristaPresetById(nextPreset).pack);
       setCartoonPresetId(nextPreset);
       setCustomAvatarDataUrl("");
       setDefaultProfileTitle("");
@@ -397,17 +402,34 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
                 <span className="text-xs font-bold text-white uppercase tracking-wider">
                   Badge Avatar
                 </span>
-                <div className="flex gap-1.5">
+                <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setAvatarMode("cartoon")}
+                    onClick={() => {
+                      setAvatarMode("cartoon");
+                      setAvatarPack("dojo");
+                    }}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
-                      avatarMode === "cartoon"
+                      avatarMode === "cartoon" && avatarPack === "dojo"
                         ? "bg-amber-400 text-slate-950"
                         : "bg-slate-800 text-slate-300"
                     }`}
                   >
-                    12 Coffee Dojo Fighters
+                    Coffee Dojo (12)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAvatarMode("cartoon");
+                      setAvatarPack("zen");
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                      avatarMode === "cartoon" && avatarPack === "zen"
+                        ? "bg-teal-400 text-slate-950"
+                        : "bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    Zen Masters (8)
                   </button>
                   <label className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 hover:bg-slate-700 text-sky-300 cursor-pointer inline-flex items-center space-x-1">
                     <Upload className="w-3 h-3" />
@@ -514,8 +536,14 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
-                  {BARISTA_CARTOON_PRESETS.map((preset) => {
+                <div
+                  className={
+                    avatarPack === "dojo"
+                      ? "grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2"
+                      : "grid grid-cols-2 sm:grid-cols-4 gap-2"
+                  }
+                >
+                  {BARISTA_CARTOON_PRESETS.filter((p) => p.pack === avatarPack).map((preset) => {
                     const selected =
                       avatarMode === "cartoon" && cartoonPresetId === preset.id;
                     return (
@@ -529,20 +557,26 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
                         title={`${preset.label} (${preset.toolLabel})`}
                         className={`p-1.5 rounded-xl border flex flex-col items-center space-y-1 cursor-pointer transition-all ${
                           selected
-                            ? "bg-amber-500/20 border-amber-400 shadow"
+                            ? avatarPack === "zen"
+                              ? "bg-teal-500/20 border-teal-400 shadow"
+                              : "bg-amber-500/20 border-amber-400 shadow"
                             : "bg-decent-dark border-decent-border hover:border-slate-500"
                         }`}
                       >
                         <BaristaAvatarBadge
                           name={preset.label}
                           avatar={{ kind: "cartoon", presetId: preset.id }}
-                          sizePx={46}
+                          sizePx={56}
                           accentColor={preset.ring}
                         />
                         <span className="text-[9.5px] font-semibold text-white truncate w-full text-center">
                           {preset.label}
                         </span>
-                        <span className="text-[8.5px] text-amber-300/80 truncate w-full text-center">
+                        <span
+                          className={`text-[8.5px] truncate w-full text-center ${
+                            avatarPack === "zen" ? "text-teal-300/80" : "text-amber-300/80"
+                          }`}
+                        >
                           {preset.toolLabel} · {preset.gender === "male" ? "♂" : "♀"}
                         </span>
                       </button>

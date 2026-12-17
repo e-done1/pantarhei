@@ -1,12 +1,13 @@
-**PantaRhei** is a responsive, data-intensive **Decaid WebUI skin for Decent Espresso DE1 & Bengle machines**, built for baristas, roasters, and profile dial-in workflows.
+**PantaRhei** is a responsive, data-intensive **Decaid WebUI skin for Decent Espresso DE1 & Bengle machines**, built for home espresso enthusiasts, specialty bars, roasters, and profile developers.
 
-### Highlights in `v1.0.2`
-- **Wide Fixes Round — Beans Cellar & Decaid Batch Sync**: Local-timezone date handling with DST/NaN-safe rest physics, multi-bag FIFO rollover and per-batch Decaid sync, diacritic & comma-altitude (`2,100m`) search indexing, explicit `null` field clearing, and unweighted `0g` bag preservation.
-- **Non-Blocking Onboarding & Decaid Connection Hardening**: Replaced the blocking startup modal with the non-blocking `DeviceStatusPopover`, added WebSocket lifecycle/identity guards and an 8s snapshot watchdog, `connectGeneration` mutex, passive `?connect=false` discovery, `usb-hds:any` scale reconnect guards, and honest profile-save and update error handling.
-- **Telemetry, Channeling Physics & Shot Lifecycle**: Unified `computePuckResistance` (`flow >= 0.2`), time-based backward `dR/dt` with non-rising pressure channeling thresholds, `skipStep` shot-timer continuity, error-state precedence in `machineActivity`, and reactive QR/PNG shot card generation.
-- **Backups, Settings & Bridges**: Scrubbed credentials (`userToken`/passwords/tokens) on export, protected bean and shot libraries during settings-only `replace_all` imports, updated Visualizer/DYE2 payloads, and added `"fastest"` shot history sorting.
-- **Adversarial Bug-Hunting Test Suite**: Added `tests/audit_bug_hunting.test.ts` and wired real `src/utils/graphAnalytics.ts` functions into `tests/channeling_and_derivative.test.ts`.
-- **Dynamic Manifest Versioning**: Build-time and tag-driven manifest synchronization so Decaid displays the exact release version (`1.0.2`).
+### Highlights in `v1.1.0`
+- **Barista Accounts & 20 Illustrated Avatars**: Dedicated multi-barista workspaces (theme, Simplicity/Advanced mode, presets, profile visibility & sorting, personal gear overrides, optional 4-digit PIN, QR badges `<name>_id.png`, and configurable startup policy) featuring **20 diverse illustrated WebP avatars** across **12 Coffee Dojo Fighters** and **8 Coffee Zen Masters** plus a custom circular photo cropper.
+- **Customers (Drinkers), Taste Memory & Unified Person QR (`pr:p:<id>`)**: Instant NFD phone & full-name search, adaptive drink cadence metrics (`cups/day`, `cups/week`, `cups/month`), Bean Cellar terroir matcher, **"Serve & Load Usual"** / **"Serve Only"** modes, and 1-tap linking for baristas who are also drinkers.
+- **Two-Way LAN QR Identification & 5-Tab Mobile Companion (`?view=companion`)**: Tablet front-camera scanner (`BarcodeDetector` + `jsQR` fallback) and 5-tab mobile companion (**Check-In**, **Planner**, read-only **Live** + review, **Beans**, **Transfer** backup/profile sharing) with zero raw LAN IP exposure.
+- **AI Voice Cockpit Control, Verify/Rollback & Companion APK (`companion-android/`)**: Tablet-only Gemini / OpenAI-compatible API key hub with strict UL safety guardrails, 9 toggleable tools, daily quota controls, atomic **Verify / Cancel (Rollback)** card, opt-in AI coffee bag label indexing, Apple Siri Shortcuts LAN setup guide, and native Android WebView wrapper APK.
+- **Multi-Step Drink Workflows & Steam Timers**: Compact **`Manual | Drink`** left-pane switcher, 1-tap Next Step workflow runner, milk pitcher steam timers with `stopAtTemperature`, and Simplicity preset workflow linkage.
+- **Light & Dark Themes, Decaid KV Sync & Shot Card PNG Studio**: Independent **Dark/Light** cockpit and PNG export themes, `decaidStore` cross-device persistence, custom PNG banner/watermark controls, and enlarged **`26×26px` illustrated barista avatar badges** carried into QR PNG shares (`&ba=`).
+- **Telemetry, Hardware & Deep Hardening**: Expected target pressure/flow curve overlay, 5-frame outlier-trimmed stabilized water level monitor (`mm` / `%` / `ml`), `±0.1` / `±1.0` dose & yield step toggle, primary BLE scale & native Decaid grinder support with Smart Grind Memory, automatic bundled profile seeding (47 top-level profiles), and 28 comprehensive automated test suites.
 
 ---
 
@@ -14,7 +15,7 @@
 1. **Recommended (Auto-Updates in Decaid)**:
    Open **Decaid Dashboard -> Skins -> Install from GitHub Release** and enter `e-done1/pantarhei` (asset `pantarhei.zip`).
 2. **Manual ZIP Install**:
-   Download `pantarhei.zip` from **Assets** below and install it via **Install from ZIP** in Decaid.
+   Download `pantarhei.zip` from **Assets** below and install it via **Install from ZIP** in Decaid. (Optional: download `pantarhei-companion.apk` for Android LAN mic/camera voice companion support.)
 
 ### Compatibility
 - **Target Platforms**: Decaid / ReaPrime (`0.9.x+`) and Streamline-Bridge REST & WebSocket API v1 (`rest_v1.yml`, `websocket_v1.yml`)

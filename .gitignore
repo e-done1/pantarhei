@@ -20,6 +20,7 @@ AGENTS.md
 GEMINI.md
 docs/*
 !docs/api/
+!docs/TODO_ROADMAP.md
 docs/api/*
 !docs/api/rest_v1.yml
 !docs/api/websocket_v1.yml

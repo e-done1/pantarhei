@@ -31,7 +31,11 @@ import {
 } from "lucide-react";
 import { VOICE_COMMAND_TREE, type AiVoiceInputMode } from "../types/aiConfig.ts";
 import type { VoiceChangeDiffItem } from "../utils/voiceCommandExecutor.ts";
-import type { BaristaAvatar, BaristaCartoonPresetId } from "../types/barista.ts";
+import type {
+  BaristaAvatar,
+  BaristaAvatarPack,
+  BaristaCartoonPresetId,
+} from "../types/barista.ts";
 import {
   CUSTOMER_DRINK_STYLE_LABELS,
   CUSTOMER_MILK_LABELS,
@@ -129,6 +133,7 @@ export const MobileCompanionView: React.FC = () => {
   const [personName, setPersonName] = useState("");
   const [baristaPin, setBaristaPin] = useState("");
   const [avatarMode, setAvatarMode] = useState<"cartoon" | "image">("cartoon");
+  const [avatarPack, setAvatarPack] = useState<BaristaAvatarPack>("dojo");
   const [cartoonPresetId, setCartoonPresetId] = useState<BaristaCartoonPresetId>(1);
   const [customAvatarDataUrl, setCustomAvatarDataUrl] = useState("");
   const [rawImageSrc, setRawImageSrc] = useState<string | null>(null);
@@ -1456,28 +1461,61 @@ export const MobileCompanionView: React.FC = () => {
                           </button>
                         </div>
                       ) : (
-                        <div className="grid grid-cols-6 gap-1.5">
-                          {BARISTA_CARTOON_PRESETS.map((preset) => (
+                        <div className="space-y-2">
+                          <div className="flex gap-1.5">
                             <button
-                              key={preset.id}
                               type="button"
-                              onClick={() => {
-                                setAvatarMode("cartoon");
-                                setCartoonPresetId(preset.id);
-                              }}
-                              className={`p-1 rounded-xl border flex flex-col items-center cursor-pointer ${
-                                avatarMode === "cartoon" && cartoonPresetId === preset.id
-                                  ? "border-amber-400 bg-amber-500/20"
-                                  : "border-slate-800 bg-slate-950"
+                              onClick={() => setAvatarPack("dojo")}
+                              className={`flex-1 py-1 rounded-lg text-[10px] font-bold cursor-pointer border ${
+                                avatarPack === "dojo"
+                                  ? "bg-amber-400 text-slate-950 border-amber-300"
+                                  : "bg-slate-950 text-slate-400 border-slate-800"
                               }`}
                             >
-                              <BaristaAvatarBadge
-                                avatar={{ kind: "cartoon", presetId: preset.id }}
-                                name={preset.label}
-                                sizePx={30}
-                              />
+                              Coffee Dojo (12)
                             </button>
-                          ))}
+                            <button
+                              type="button"
+                              onClick={() => setAvatarPack("zen")}
+                              className={`flex-1 py-1 rounded-lg text-[10px] font-bold cursor-pointer border ${
+                                avatarPack === "zen"
+                                  ? "bg-teal-400 text-slate-950 border-teal-300"
+                                  : "bg-slate-950 text-slate-400 border-slate-800"
+                              }`}
+                            >
+                              Zen Masters (8)
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-4 gap-1.5">
+                            {BARISTA_CARTOON_PRESETS.filter((p) => p.pack === avatarPack).map((preset) => (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() => {
+                                  setAvatarMode("cartoon");
+                                  setCartoonPresetId(preset.id);
+                                }}
+                                title={`${preset.label} (${preset.toolLabel})`}
+                                className={`p-1 rounded-xl border flex flex-col items-center space-y-0.5 cursor-pointer ${
+                                  avatarMode === "cartoon" && cartoonPresetId === preset.id
+                                    ? avatarPack === "zen"
+                                      ? "border-teal-400 bg-teal-500/20"
+                                      : "border-amber-400 bg-amber-500/20"
+                                    : "border-slate-800 bg-slate-950"
+                                }`}
+                              >
+                                <BaristaAvatarBadge
+                                  avatar={{ kind: "cartoon", presetId: preset.id }}
+                                  name={preset.label}
+                                  sizePx={42}
+                                  accentColor={preset.ring}
+                                />
+                                <span className="text-[8.5px] text-slate-300 truncate w-full text-center">
+                                  {preset.label}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
                         </div>
                       )}
                     </div>

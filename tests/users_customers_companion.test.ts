@@ -32,6 +32,7 @@ import {
   BARISTA_CARTOON_PRESETS,
   buildIdentityQrFilename,
   computeCircularCropDrawRect,
+  getBaristaAvatarAssetUrl,
   getBaristaCartoonSvgDataUrl,
 } from "../src/utils/baristaAvatars.ts";
 import { parsePantaRheiQrPayload } from "../src/utils/qrScanner.ts";
@@ -270,19 +271,68 @@ test("2. Customers: NFD name + phone index, quick-add classifier, adaptive caden
   assert.equal(match.matchedTags.includes("ethiopia"), true);
 });
 
-test("3. Identity QR payloads, printable <name>_id.png filenames, 12 Coffee Dojo fighter presets & crop math", () => {
-  assert.equal(BARISTA_CARTOON_PRESETS.length, 12);
-  const tools = ["portafilter", "french_press", "moka_pot", "v60", "coffee_bags", "milk_jug"] as const;
-  for (const tool of tools) {
-    const pair = BARISTA_CARTOON_PRESETS.filter((p) => p.tool === tool);
-    assert.equal(pair.length, 2, `Expected male+female pair for ${tool}`);
+test("3. Identity QR payloads, printable <name>_id.png filenames, 20 Coffee Dojo + Zen Masters presets, disk assets & crop math", () => {
+  assert.equal(BARISTA_CARTOON_PRESETS.length, 20);
+  const dojoPresets = BARISTA_CARTOON_PRESETS.filter((p) => p.pack === "dojo");
+  const zenPresets = BARISTA_CARTOON_PRESETS.filter((p) => p.pack === "zen");
+  assert.equal(dojoPresets.length, 12);
+  assert.equal(zenPresets.length, 8);
+
+  const dojoTools = ["portafilter", "french_press", "moka_pot", "v60", "coffee_bags", "milk_jug"] as const;
+  for (const tool of dojoTools) {
+    const pair = dojoPresets.filter((p) => p.tool === tool);
+    assert.equal(pair.length, 2, `Expected male+female Dojo pair for ${tool}`);
     assert.equal(pair.some((p) => p.gender === "male"), true);
     assert.equal(pair.some((p) => p.gender === "female"), true);
   }
+
+  const zenRituals = ["latte_garden", "grind_meditation", "v60_waterfall", "espresso_stream"] as const;
+  for (const ritual of zenRituals) {
+    const pair = zenPresets.filter((p) => p.tool === ritual);
+    assert.equal(pair.length, 2, `Expected male+female Zen pair for ${ritual}`);
+    assert.equal(pair.some((p) => p.gender === "male"), true);
+    assert.equal(pair.some((p) => p.gender === "female"), true);
+  }
+
+  // Every illustrated WebP avatar asset exists on disk in public/assets/avatars/
+  const publicDir = path.resolve(process.cwd(), "public");
+  for (const preset of BARISTA_CARTOON_PRESETS) {
+    const relPath = preset.imagePath.replace(/^\.\//, "");
+    const absPath = path.join(publicDir, relPath);
+    assert.equal(fs.existsSync(absPath), true, `Missing avatar WebP: ${absPath}`);
+    assert.equal(fs.statSync(absPath).size > 2048, true, `Empty avatar WebP: ${absPath}`);
+  }
+
+  assert.equal(getBaristaAvatarAssetUrl(1), "./assets/avatars/dojo_01_portafilter_m.webp");
+  assert.equal(getBaristaAvatarAssetUrl(20), "./assets/avatars/zen_20_espresso_stream_f.webp");
+  assert.notEqual(getBaristaAvatarAssetUrl(1), getBaristaAvatarAssetUrl(20));
+
+  // Offline SVG fallback still works across all 20 preset IDs
   const svgUrl = getBaristaCartoonSvgDataUrl(3);
   assert.equal(svgUrl.startsWith("data:image/svg+xml"), true);
-  assert.notEqual(getBaristaCartoonSvgDataUrl(1), getBaristaCartoonSvgDataUrl(2));
-  assert.equal(decodeURIComponent(getBaristaCartoonSvgDataUrl(12)).includes("dojo-bg-12"), true);
+  assert.notEqual(getBaristaCartoonSvgDataUrl(1), getBaristaCartoonSvgDataUrl(20));
+  assert.equal(decodeURIComponent(getBaristaCartoonSvgDataUrl(20)).includes("dojo-bg-20"), true);
+
+  // Shot card QR share URL preserves barista avatar preset ID when enabled and omits it when hidden
+  const shareWithAvatar = buildShotCardShareUrl({
+    hostIp: "192.168.1.40",
+    shotId: "shot-42",
+    baristaName: "Idan",
+    baristaAvatarPresetId: 15,
+    pngConfig: { ...DEFAULT_PNG_CARD_CONFIG, showBaristaAvatar: true },
+  });
+  assert.equal(shareWithAvatar.includes("ba=15"), true);
+  const parsedWithAvatar = parseShotCardGraphPrefsFromSearch(new URL(shareWithAvatar).search);
+  assert.equal(parsedWithAvatar.baristaAvatarPresetId, 15);
+
+  const shareWithoutAvatar = buildShotCardShareUrl({
+    hostIp: "192.168.1.40",
+    shotId: "shot-42",
+    baristaName: "Idan",
+    baristaAvatarPresetId: 15,
+    pngConfig: { ...DEFAULT_PNG_CARD_CONFIG, showBaristaAvatar: false },
+  });
+  assert.equal(shareWithoutAvatar.includes("ba="), false);
 
   assert.equal(buildIdentityQrFilename("Idan Gafni!!"), "idan_gafni_id.png");
   assert.equal(buildIdentityQrFilename("Renée L'Éclair"), "renee_l_eclair_id.png");

@@ -1,7 +1,7 @@
 {
   "name": "pantarhei",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.1.0",
   "type": "module",
   "description": "Decaid WebUI skin for Decent Espresso DE1 & Bengle machines featuring 60 FPS telemetry, channeling detection, Simplicity Mode, offline QR PNG shot cards, and bean cellar physics",
   "homepage": "https://github.com/e-done1/pantarhei",

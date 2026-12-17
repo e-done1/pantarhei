@@ -181,15 +181,15 @@ export async function generateShotCardBlob(
       resolvedPngCfg.showBaristaAvatar &&
       Boolean(options.baristaAvatarDataUrl) &&
       typeof Image !== "undefined";
-    const chromeW = hasAvatar ? 36 : 18;
+    const chromeW = hasAvatar ? 46 : 20;
     const label = clipChipText(`Barista: ${safeBaristaName}`, chipsRightLimit - chipX - chromeW);
     if (label) {
       const textW = ctx.measureText(label).width;
       const chipW = textW + chromeW;
       ctx.fillStyle = pal.tagBg;
-      ctx.fillRect(chipX, 55, chipW, 24);
+      ctx.fillRect(chipX, 51, chipW, 32);
       ctx.strokeStyle = pal.tagBorder;
-      ctx.strokeRect(chipX, 55, chipW, 24);
+      ctx.strokeRect(chipX, 51, chipW, 32);
 
       if (hasAvatar && options.baristaAvatarDataUrl) {
         try {
@@ -202,31 +202,31 @@ export async function generateShotCardBlob(
           ctx.save();
           if (typeof ctx.arc === "function" && typeof ctx.clip === "function") {
             ctx.beginPath();
-            ctx.arc(chipX + 14, 67, 8, 0, Math.PI * 2);
+            ctx.arc(chipX + 16, 67, 13, 0, Math.PI * 2);
             ctx.clip();
           }
-          ctx.drawImage(avatarImg, chipX + 6, 59, 16, 16);
+          ctx.drawImage(avatarImg, chipX + 3, 54, 26, 26);
           ctx.restore();
         } catch {}
       }
 
       ctx.fillStyle = pal.tagText;
-      ctx.fillText(label, chipX + (hasAvatar ? 28 : 9), 71);
+      ctx.fillText(label, chipX + (hasAvatar ? 36 : 10), 71);
       chipX += chipW + 10;
     }
   }
 
   if (safeCustomerName && chipX + 48 < chipsRightLimit) {
     ctx.font = "bold 11px ui-monospace, monospace";
-    const label = clipChipText(`For: ${safeCustomerName}`, chipsRightLimit - chipX - 18);
+    const label = clipChipText(`For: ${safeCustomerName}`, chipsRightLimit - chipX - 20);
     if (label) {
-      const chipW = ctx.measureText(label).width + 18;
+      const chipW = ctx.measureText(label).width + 20;
       ctx.fillStyle = theme === "light" ? "rgba(21, 128, 61, 0.10)" : "rgba(16, 185, 129, 0.16)";
-      ctx.fillRect(chipX, 55, chipW, 24);
+      ctx.fillRect(chipX, 51, chipW, 32);
       ctx.strokeStyle = theme === "light" ? "rgba(21, 128, 61, 0.35)" : "rgba(16, 185, 129, 0.45)";
-      ctx.strokeRect(chipX, 55, chipW, 24);
+      ctx.strokeRect(chipX, 51, chipW, 32);
       ctx.fillStyle = pal.pressure;
-      ctx.fillText(label, chipX + 9, 71);
+      ctx.fillText(label, chipX + 10, 71);
     }
   }
 

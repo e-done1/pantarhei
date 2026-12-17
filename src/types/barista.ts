@@ -21,7 +21,29 @@ import {
 } from "../utils/graphAnalytics.ts";
 import type { AppTheme } from "../utils/themePalette.ts";
 
-export type BaristaCartoonPresetId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
+export type BaristaAvatarPack = "dojo" | "zen";
+
+export type BaristaCartoonPresetId =
+  | 1
+  | 2
+  | 3
+  | 4
+  | 5
+  | 6
+  | 7
+  | 8
+  | 9
+  | 10
+  | 11
+  | 12
+  | 13
+  | 14
+  | 15
+  | 16
+  | 17
+  | 18
+  | 19
+  | 20;
 
 export type BaristaAvatar =
   | { kind: "cartoon"; presetId: BaristaCartoonPresetId }
@@ -191,7 +213,7 @@ export function createBaristaAccount(params: {
   const id = params.id || generateUUID();
   const nowIso = new Date().toISOString();
   const name = String(params.name || "Barista").trim() || "Barista";
-  const presetIndex = ((existing.length % 12) + 1) as BaristaCartoonPresetId;
+  const presetIndex = ((existing.length % 20) + 1) as BaristaCartoonPresetId;
   const accentColor =
     params.accentColor || BARISTA_ACCENTS[existing.length % BARISTA_ACCENTS.length];
 

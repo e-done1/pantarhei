@@ -16,6 +16,7 @@ import {
   parsePngConfigParam,
   type PngCardConfig,
 } from "../types/pngCardConfig.ts";
+import type { BaristaCartoonPresetId } from "../types/barista.ts";
 
 export interface BuildShotCardShareUrlParams {
   hostIp?: string | null;
@@ -29,6 +30,7 @@ export interface BuildShotCardShareUrlParams {
   theme?: AppTheme;
   pngConfig?: PngCardConfig;
   baristaName?: string | null;
+  baristaAvatarPresetId?: number | null;
   customerName?: string | null;
 }
 
@@ -293,6 +295,14 @@ export function buildShotCardShareUrl(params: BuildShotCardShareUrlParams): stri
     url.searchParams.set("theme", "light");
   }
 
+  const safePresetId =
+    typeof params.baristaAvatarPresetId === "number" &&
+    Number.isInteger(params.baristaAvatarPresetId) &&
+    params.baristaAvatarPresetId >= 1 &&
+    params.baristaAvatarPresetId <= 20
+      ? params.baristaAvatarPresetId
+      : undefined;
+
   if (params.pngConfig) {
     url.searchParams.set("png", encodePngConfigParam(params.pngConfig));
     if (params.pngConfig.customHeaderTitle?.trim()) {
@@ -304,12 +314,18 @@ export function buildShotCardShareUrl(params: BuildShotCardShareUrlParams): stri
     if (params.pngConfig.showBaristaName && params.baristaName?.trim()) {
       url.searchParams.set("bn", params.baristaName.trim().slice(0, 28));
     }
+    if (params.pngConfig.showBaristaAvatar !== false && safePresetId) {
+      url.searchParams.set("ba", String(safePresetId));
+    }
     if (params.pngConfig.showCustomerName && params.customerName?.trim()) {
       url.searchParams.set("cn", params.customerName.trim().slice(0, 28));
     }
   } else {
     if (params.baristaName?.trim()) {
       url.searchParams.set("bn", params.baristaName.trim().slice(0, 28));
+    }
+    if (safePresetId) {
+      url.searchParams.set("ba", String(safePresetId));
     }
     if (params.customerName?.trim()) {
       url.searchParams.set("cn", params.customerName.trim().slice(0, 28));
@@ -330,6 +346,7 @@ export function parseShotCardGraphPrefsFromSearch(search: string): {
   theme: AppTheme;
   pngConfig?: PngCardConfig;
   baristaName?: string;
+  baristaAvatarPresetId?: BaristaCartoonPresetId;
   customerName?: string;
 } {
   const params = new URLSearchParams(search || "");
@@ -349,6 +366,11 @@ export function parseShotCardGraphPrefsFromSearch(search: string): {
       })
     : undefined;
   const baristaName = params.get("bn")?.trim() || undefined;
+  const rawBa = Number(params.get("ba"));
+  const baristaAvatarPresetId =
+    Number.isInteger(rawBa) && rawBa >= 1 && rawBa <= 20
+      ? (rawBa as BaristaCartoonPresetId)
+      : undefined;
   const customerName = params.get("cn")?.trim() || undefined;
   return {
     visibility: pngConfig?.visibility || visibility,
@@ -356,6 +378,7 @@ export function parseShotCardGraphPrefsFromSearch(search: string): {
     theme,
     ...(pngConfig ? { pngConfig } : {}),
     ...(baristaName ? { baristaName } : {}),
+    ...(baristaAvatarPresetId ? { baristaAvatarPresetId } : {}),
     ...(customerName ? { customerName } : {}),
   };
 }

@@ -29,6 +29,7 @@ interface PostShotSummaryModalProps {
   pngConfig?: PngCardConfig;
   baristaName?: string | null;
   baristaAvatarDataUrl?: string | null;
+  baristaAvatarPresetId?: number | null;
   customerName?: string | null;
   customerId?: string | null;
   customers?: CustomerProfile[];
@@ -53,6 +54,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   pngConfig,
   baristaName,
   baristaAvatarDataUrl,
+  baristaAvatarPresetId,
   customerName,
   customerId,
   customers = [],
@@ -293,6 +295,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
           theme,
           pngConfig,
           baristaName: baristaName || undefined,
+          baristaAvatarPresetId: baristaAvatarPresetId ?? undefined,
           customerName: resolvedCustomerName,
         });
         if (isCancelled) return;
@@ -379,6 +382,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     pngConfig,
     baristaName,
     baristaAvatarDataUrl,
+    baristaAvatarPresetId,
     customerName,
     customerId,
     customers,

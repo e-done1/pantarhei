@@ -72,6 +72,7 @@ interface CenterStatusPaneProps {
   theme?: AppTheme;
   pngConfig?: PngCardConfig;
   baristaName?: string | null;
+  baristaAvatarPresetId?: number | null;
   customerName?: string | null;
   isLiveConnected?: boolean;
 }
@@ -89,6 +90,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   theme = "dark",
   pngConfig,
   baristaName,
+  baristaAvatarPresetId,
   customerName,
   isLiveConnected = false,
 }) => {
@@ -232,6 +234,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
           theme,
           pngConfig,
           baristaName: baristaName || undefined,
+          baristaAvatarPresetId: baristaAvatarPresetId ?? undefined,
           customerName: customerName || undefined,
         });
         const qrUrl = await QRCode.toDataURL(directPngUrl, {
@@ -256,7 +259,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [lastShotSummary, lastShotBean, gatewayLocalIp, visibility, channelSensitivity, theme]);
+  }, [lastShotSummary, lastShotBean, gatewayLocalIp, visibility, channelSensitivity, theme, pngConfig, baristaName, baristaAvatarPresetId, customerName]);
 
   // Extract Step Transitions from Shot Telemetry (preferring real DE1 profile step names & frame indices)
   const stepMarkers: StepMarker[] = React.useMemo(

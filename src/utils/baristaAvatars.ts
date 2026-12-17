@@ -1,12 +1,13 @@
 /**
  * PantaRhei Barista Avatars, Circular Cropper & ID Badge PNG Generator
  *
- * Provides 10 offline cartoon SVG barista portraits, circular pan/zoom avatar cropping,
- * and printable `<name>_id.png` QR identity card generation.
+ * Provides 20 illustrated chibi barista badges across two packs
+ * (12 Coffee Dojo Fighters + 8 Coffee Zen Masters) with offline SVG fallback,
+ * circular pan/zoom avatar cropping, and printable `<name>_id.png` QR identity cards.
  */
 
 import QRCode from "qrcode";
-import type { BaristaCartoonPresetId } from "../types/barista.ts";
+import type { BaristaAvatarPack, BaristaCartoonPresetId } from "../types/barista.ts";
 
 export type DojoCoffeeTool =
   | "portafilter"
@@ -14,10 +15,16 @@ export type DojoCoffeeTool =
   | "moka_pot"
   | "v60"
   | "coffee_bags"
-  | "milk_jug";
+  | "milk_jug"
+  | "latte_garden"
+  | "grind_meditation"
+  | "v60_waterfall"
+  | "espresso_stream";
 
 export interface BaristaCartoonPreset {
   id: BaristaCartoonPresetId;
+  pack: BaristaAvatarPack;
+  imagePath: string;
   label: string;
   tool: DojoCoffeeTool;
   toolLabel: string;
@@ -37,6 +44,8 @@ export interface BaristaCartoonPreset {
 export const BARISTA_CARTOON_PRESETS: BaristaCartoonPreset[] = [
   {
     id: 1,
+    pack: "dojo",
+    imagePath: "./assets/avatars/dojo_01_portafilter_m.webp",
     label: "Portafilter Sensei",
     tool: "portafilter",
     toolLabel: "Portafilter",
@@ -54,6 +63,8 @@ export const BARISTA_CARTOON_PRESETS: BaristaCartoonPreset[] = [
   },
   {
     id: 2,
+    pack: "dojo",
+    imagePath: "./assets/avatars/dojo_02_portafilter_f.webp",
     label: "Portafilter Kunoichi",
     tool: "portafilter",
     toolLabel: "Portafilter",
@@ -71,6 +82,8 @@ export const BARISTA_CARTOON_PRESETS: BaristaCartoonPreset[] = [
   },
   {
     id: 3,
+    pack: "dojo",
+    imagePath: "./assets/avatars/dojo_03_french_press_m.webp",
     label: "Press Bruiser",
     tool: "french_press",
     toolLabel: "French Press",
@@ -88,6 +101,8 @@ export const BARISTA_CARTOON_PRESETS: BaristaCartoonPreset[] = [
   },
   {
     id: 4,
+    pack: "dojo",
+    imagePath: "./assets/avatars/dojo_04_french_press_f.webp",
     label: "Press Valkyrie",
     tool: "french_press",
     toolLabel: "French Press",
@@ -105,6 +120,8 @@ export const BARISTA_CARTOON_PRESETS: BaristaCartoonPreset[] = [
   },
   {
     id: 5,
+    pack: "dojo",
+    imagePath: "./assets/avatars/dojo_05_moka_pot_m.webp",
     label: "Moka Monk",
     tool: "moka_pot",
     toolLabel: "Moka Pot",
@@ -122,6 +139,8 @@ export const BARISTA_CARTOON_PRESETS: BaristaCartoonPreset[] = [
   },
   {
     id: 6,
+    pack: "dojo",
+    imagePath: "./assets/avatars/dojo_06_moka_pot_f.webp",
     label: "Moka Ronin",
     tool: "moka_pot",
     toolLabel: "Moka Pot",
@@ -139,6 +158,8 @@ export const BARISTA_CARTOON_PRESETS: BaristaCartoonPreset[] = [
   },
   {
     id: 7,
+    pack: "dojo",
+    imagePath: "./assets/avatars/dojo_07_v60_m.webp",
     label: "V60 Tactician",
     tool: "v60",
     toolLabel: "V60 Dripper",
@@ -156,6 +177,8 @@ export const BARISTA_CARTOON_PRESETS: BaristaCartoonPreset[] = [
   },
   {
     id: 8,
+    pack: "dojo",
+    imagePath: "./assets/avatars/dojo_08_v60_f.webp",
     label: "V60 Archer",
     tool: "v60",
     toolLabel: "V60 Dripper",
@@ -173,6 +196,8 @@ export const BARISTA_CARTOON_PRESETS: BaristaCartoonPreset[] = [
   },
   {
     id: 9,
+    pack: "dojo",
+    imagePath: "./assets/avatars/dojo_09_coffee_bags_m.webp",
     label: "Roast Brawler",
     tool: "coffee_bags",
     toolLabel: "Coffee Bags",
@@ -190,6 +215,8 @@ export const BARISTA_CARTOON_PRESETS: BaristaCartoonPreset[] = [
   },
   {
     id: 10,
+    pack: "dojo",
+    imagePath: "./assets/avatars/dojo_10_coffee_bags_f.webp",
     label: "Bean Striker",
     tool: "coffee_bags",
     toolLabel: "Coffee Bags",
@@ -207,6 +234,8 @@ export const BARISTA_CARTOON_PRESETS: BaristaCartoonPreset[] = [
   },
   {
     id: 11,
+    pack: "dojo",
+    imagePath: "./assets/avatars/dojo_11_milk_jug_m.webp",
     label: "Latte Duelist",
     tool: "milk_jug",
     toolLabel: "Milk Jug",
@@ -224,6 +253,8 @@ export const BARISTA_CARTOON_PRESETS: BaristaCartoonPreset[] = [
   },
   {
     id: 12,
+    pack: "dojo",
+    imagePath: "./assets/avatars/dojo_12_milk_jug_f.webp",
     label: "Microfoam Ninja",
     tool: "milk_jug",
     toolLabel: "Milk Jug",
@@ -239,12 +270,172 @@ export const BARISTA_CARTOON_PRESETS: BaristaCartoonPreset[] = [
     sash: "#fbbf24",
     headband: "#38bdf8",
   },
+  {
+    id: 13,
+    pack: "zen",
+    imagePath: "./assets/avatars/zen_13_latte_garden_m.webp",
+    label: "Latte Zen Monk",
+    tool: "latte_garden",
+    toolLabel: "Latte Garden",
+    gender: "male",
+    bgStart: "#2c5e57",
+    bgEnd: "#1e3a3a",
+    ring: "#5eead4",
+    aura: "#fef3c7",
+    skin: "#f1c27d",
+    hair: "#451a03",
+    hairStyle: "swept",
+    gi: "#78350f",
+    sash: "#fde047",
+    headband: "#5eead4",
+  },
+  {
+    id: 14,
+    pack: "zen",
+    imagePath: "./assets/avatars/zen_14_latte_garden_f.webp",
+    label: "Latte Zen Master",
+    tool: "latte_garden",
+    toolLabel: "Latte Garden",
+    gender: "female",
+    bgStart: "#134e4a",
+    bgEnd: "#1f2937",
+    ring: "#2dd4bf",
+    aura: "#fde68a",
+    skin: "#6f4423",
+    hair: "#1c1917",
+    hairStyle: "bun",
+    gi: "#78350f",
+    sash: "#fcd34d",
+    headband: "#2dd4bf",
+  },
+  {
+    id: 15,
+    pack: "zen",
+    imagePath: "./assets/avatars/zen_15_grind_meditation_m.webp",
+    label: "Grind Sage",
+    tool: "grind_meditation",
+    toolLabel: "Grind Focus",
+    gender: "male",
+    bgStart: "#365314",
+    bgEnd: "#1e293b",
+    ring: "#a3e635",
+    aura: "#fde047",
+    skin: "#e0ac69",
+    hair: "#292524",
+    hairStyle: "swept",
+    gi: "#713f12",
+    sash: "#fbbf24",
+    headband: "#a3e635",
+  },
+  {
+    id: 16,
+    pack: "zen",
+    imagePath: "./assets/avatars/zen_16_grind_meditation_f.webp",
+    label: "Grind Mystic",
+    tool: "grind_meditation",
+    toolLabel: "Grind Focus",
+    gender: "female",
+    bgStart: "#14532d",
+    bgEnd: "#0f172a",
+    ring: "#34d399",
+    aura: "#fef08a",
+    skin: "#9c6239",
+    hair: "#1c1917",
+    hairStyle: "bob",
+    gi: "#713f12",
+    sash: "#fbbf24",
+    headband: "#34d399",
+  },
+  {
+    id: 17,
+    pack: "zen",
+    imagePath: "./assets/avatars/zen_17_v60_waterfall_m.webp",
+    label: "Waterfall Brewer",
+    tool: "v60_waterfall",
+    toolLabel: "V60 Waterfall",
+    gender: "male",
+    bgStart: "#0f766e",
+    bgEnd: "#0f172a",
+    ring: "#38bdf8",
+    aura: "#bae6fd",
+    skin: "#f1c27d",
+    hair: "#3f200e",
+    hairStyle: "quiff",
+    gi: "#78350f",
+    sash: "#38bdf8",
+    headband: "#7dd3fc",
+  },
+  {
+    id: 18,
+    pack: "zen",
+    imagePath: "./assets/avatars/zen_18_v60_waterfall_f.webp",
+    label: "Waterfall Oracle",
+    tool: "v60_waterfall",
+    toolLabel: "V60 Waterfall",
+    gender: "female",
+    bgStart: "#115e59",
+    bgEnd: "#172554",
+    ring: "#67e8f9",
+    aura: "#cffafe",
+    skin: "#f3cfb3",
+    hair: "#29180e",
+    hairStyle: "bun",
+    gi: "#78350f",
+    sash: "#67e8f9",
+    headband: "#a5f3fc",
+  },
+  {
+    id: 19,
+    pack: "zen",
+    imagePath: "./assets/avatars/zen_19_espresso_stream_m.webp",
+    label: "Espresso Telekinetic",
+    tool: "espresso_stream",
+    toolLabel: "Espresso Flow",
+    gender: "male",
+    bgStart: "#78350f",
+    bgEnd: "#1e293b",
+    ring: "#fbbf24",
+    aura: "#fde68a",
+    skin: "#f1c27d",
+    hair: "#451a03",
+    hairStyle: "spiky",
+    gi: "#78350f",
+    sash: "#fbbf24",
+    headband: "#f59e0b",
+  },
+  {
+    id: 20,
+    pack: "zen",
+    imagePath: "./assets/avatars/zen_20_espresso_stream_f.webp",
+    label: "Espresso Sovereign",
+    tool: "espresso_stream",
+    toolLabel: "Espresso Flow",
+    gender: "female",
+    bgStart: "#854d0e",
+    bgEnd: "#115e59",
+    ring: "#f59e0b",
+    aura: "#fef08a",
+    skin: "#d19b66",
+    hair: "#29180e",
+    hairStyle: "waves",
+    gi: "#78350f",
+    sash: "#facc15",
+    headband: "#fbbf24",
+  },
 ];
 
-export function getBaristaCartoonPreset(presetId: number): BaristaCartoonPreset {
+export function getBaristaPresetById(presetId: number): BaristaCartoonPreset {
   return (
     BARISTA_CARTOON_PRESETS.find((p) => p.id === presetId) || BARISTA_CARTOON_PRESETS[0]
   );
+}
+
+export function getBaristaAvatarAssetUrl(presetId: number): string {
+  return getBaristaPresetById(presetId).imagePath;
+}
+
+export function getBaristaCartoonPreset(presetId: number): BaristaCartoonPreset {
+  return getBaristaPresetById(presetId);
 }
 
 function buildDojoWeaponSvg(p: BaristaCartoonPreset): string {
@@ -336,6 +527,37 @@ function buildDojoWeaponSvg(p: BaristaCartoonPreset): string {
         `<polygon points="62,48 56,45 64,54" fill="#cbd5e1" stroke="#334155" stroke-width="1.2"/>`,
         `<path d="M84 52 Q93 53 93 64 Q93 73 86 73" fill="none" stroke="#94a3b8" stroke-width="3.2" stroke-linecap="round"/>`,
         `<ellipse cx="74" cy="49.5" rx="9" ry="2.2" fill="#ffffff"/>`,
+      ].join("");
+
+    case "latte_garden":
+      return [
+        `<ellipse cx="75" cy="69" rx="14" ry="7" fill="#f8fafc" stroke="#334155" stroke-width="1.4"/>`,
+        `<ellipse cx="75" cy="67.5" rx="11" ry="4.5" fill="#d97706" opacity="0.75"/>`,
+        `<path d="M67 67.5 Q75 64 83 67.5 M70 67.5 Q75 70 80 67.5" fill="none" stroke="#fef3c7" stroke-width="1.2"/>`,
+        `<line x1="78" y1="45" x2="73" y2="66" stroke="#b45309" stroke-width="2.2" stroke-linecap="round"/>`,
+      ].join("");
+
+    case "grind_meditation":
+      return [
+        `<rect x="66" y="47" width="16" height="29" rx="3" fill="#1e293b" stroke="#cbd5e1" stroke-width="1.2"/>`,
+        `<polygon points="67,40 81,40 78,47 70,47" fill="#78350f"/>`,
+        `<circle cx="62" cy="54" r="1.5" fill="#fde047"/>`,
+        `<circle cx="87" cy="51" r="1.5" fill="#fde047"/>`,
+        `<circle cx="74" cy="36" r="1.5" fill="#fde047"/>`,
+      ].join("");
+
+    case "v60_waterfall":
+      return [
+        `<polygon points="63,41 85,41 76,55 72,55" fill="#f8fafc" stroke="${p.aura}" stroke-width="1.4"/>`,
+        `<line x1="74" y1="55" x2="74" y2="70" stroke="#f59e0b" stroke-width="2.2"/>`,
+        `<circle cx="74" cy="74" r="7.5" fill="#92400e" stroke="#e2e8f0" stroke-width="1.4"/>`,
+      ].join("");
+
+    case "espresso_stream":
+      return [
+        `<ellipse cx="75" cy="46" rx="10" ry="5" fill="#cbd5e1" stroke="#334155" stroke-width="1.2"/>`,
+        `<path d="M75 51 Q70 59 76 66 T74 74" fill="none" stroke="#d97706" stroke-width="2.6" stroke-linecap="round"/>`,
+        `<rect x="66" y="72" width="16" height="10" rx="4" fill="#f8fafc" stroke="#334155" stroke-width="1.2"/>`,
       ].join("");
   }
 }

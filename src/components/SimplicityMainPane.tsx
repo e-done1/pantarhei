@@ -49,6 +49,7 @@ export interface SimplicityMainPaneProps {
   theme?: AppTheme;
   pngConfig?: PngCardConfig;
   baristaName?: string | null;
+  baristaAvatarPresetId?: number | null;
   customerName?: string | null;
 }
 
@@ -70,6 +71,7 @@ export const SimplicityMainPane: React.FC<SimplicityMainPaneProps> = ({
   theme = "dark",
   pngConfig,
   baristaName,
+  baristaAvatarPresetId,
   customerName,
 }) => {
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
@@ -99,6 +101,7 @@ export const SimplicityMainPane: React.FC<SimplicityMainPaneProps> = ({
           theme,
           pngConfig,
           baristaName: baristaName || undefined,
+          baristaAvatarPresetId: baristaAvatarPresetId ?? undefined,
           customerName: customerName || undefined,
         });
         const url = await QRCode.toDataURL(qrData, {
@@ -118,7 +121,7 @@ export const SimplicityMainPane: React.FC<SimplicityMainPaneProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [lastShotSummary?.extractionTime, lastShotSummary?.yieldGrams, lastShotSummary?.id, gatewayLocalIp, theme]);
+  }, [lastShotSummary?.extractionTime, lastShotSummary?.yieldGrams, lastShotSummary?.id, gatewayLocalIp, theme, pngConfig, baristaName, baristaAvatarPresetId, customerName]);
 
   const isTempReady =
     !isWarmingUp &&
