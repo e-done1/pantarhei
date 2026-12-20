@@ -262,7 +262,7 @@ class TelemetrySimulatorEngine {
       this.currentWeightFlow = this.currentFlow * 0.95;
 
       const lowerName = stepName.toLowerCase();
-      if (lowerName.includes("fill") || lowerName.includes("pre") || lowerName.includes("protect")) {
+      if (/\b(fill|pre[- ]?infus|protect)/i.test(stepName)) {
         phase = "preinfusion";
       } else if (lowerName.includes("soak") || lowerName.includes("bloom") || lowerName.includes("pause")) {
         phase = "soak";

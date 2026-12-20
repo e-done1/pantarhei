@@ -309,6 +309,11 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
     ctx.restore();
 
     if (history.length >= 2) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(padLeft, padTop, plotW, plotH);
+      ctx.clip();
+
       // 4. Draw Scale Weight Accumulation
       if (visibility.weight) {
         ctx.strokeStyle = canvasPalette.weight;
@@ -367,6 +372,8 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
         ctx.stroke();
         ctx.shadowBlur = 0;
       }
+
+      ctx.restore();
 
       // 7.5 Draw Real-Time Derivative of Resistance d(ln R)/dt Curve & 0 Baseline (scale-free 1/s)
       const getYDerivative = (v: number) => {
@@ -570,59 +577,59 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
         {/* Top of Graph: Coffee & Profile Name + Numeric Readouts & Phase Tracker */}
         <div className="flex items-center justify-between px-4 py-2 bg-decent-surface/90 border-b border-decent-border/40 text-xs font-mono">
           {/* Coffee Name and Profile Name at the top of the graph */}
-          <div className="flex items-center space-x-2 shrink-0">
+          <div className="flex items-center space-x-2 min-w-0 shrink">
             <Coffee className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span className="text-xs font-bold text-white truncate max-w-[170px]">
+            <span className="text-xs font-bold text-white truncate max-w-[140px]">
               {bean?.name || "Espresso"}
             </span>
             {bean?.roaster && (
-              <span className="text-[11px] text-amber-400/90 font-medium truncate max-w-[120px]">
+              <span className="text-[11px] text-amber-400/90 font-medium truncate max-w-[100px] hidden 2xl:inline">
                 ({bean.roaster})
               </span>
             )}
             <span className="text-decent-muted text-[10px]">·</span>
-            <span className="text-xs font-semibold text-cyan-300 px-2 py-0.5 rounded-md bg-cyan-950/60 border border-cyan-500/40 font-mono flex items-center space-x-1 shadow-sm">
-              <Sparkles className="w-2.5 h-2.5 text-cyan-400" />
-              <span>{profileTitle || "Default Espresso"}</span>
+            <span className="text-xs font-semibold text-cyan-300 px-2 py-0.5 rounded-md bg-cyan-950/60 border border-cyan-500/40 font-mono flex items-center space-x-1 shadow-sm min-w-0 max-w-[180px]">
+              <Sparkles className="w-2.5 h-2.5 text-cyan-400 shrink-0" />
+              <span className="truncate">{profileTitle || "Default Espresso"}</span>
             </span>
           </div>
 
           {/* Numeric Readouts Indicator */}
-          <div className="flex items-center space-x-3.5">
-            <div className="flex items-center space-x-1.5">
-              <div className="w-2.5 h-2.5 rounded-full bg-[#10b981] shadow-[0_0_6px_#10b981]" />
+          <div className="flex items-center space-x-2.5 shrink-0 whitespace-nowrap">
+            <div className="flex items-center space-x-1 shrink-0">
+              <div className="w-2 h-2 rounded-full bg-[#10b981] shadow-[0_0_6px_#10b981] shrink-0" />
               <span className="text-emerald-400 font-bold">{safePressure.toFixed(1)} bar</span>
             </div>
-            <div className="flex items-center space-x-1.5">
-              <div className="w-2.5 h-2.5 rounded-full bg-[#38bdf8] shadow-[0_0_6px_#38bdf8]" />
+            <div className="flex items-center space-x-1 shrink-0">
+              <div className="w-2 h-2 rounded-full bg-[#38bdf8] shadow-[0_0_6px_#38bdf8] shrink-0" />
               <span className="text-sky-400 font-bold">{safeFlow.toFixed(1)} ml/s</span>
             </div>
-            <div className="flex items-center space-x-1.5">
-              <div className="w-2.5 h-2.5 rounded-full bg-[#78350f] shadow-[0_0_6px_#78350f]" />
+            <div className="flex items-center space-x-1 shrink-0">
+              <div className="w-2 h-2 rounded-full bg-[#78350f] shadow-[0_0_6px_#78350f] shrink-0" />
               <span className="text-amber-500 font-bold">
                 {isScaleConnected ? `${safeWeightFlow.toFixed(1)} g/s` : "--.- g/s"}
               </span>
             </div>
-            <div className="flex items-center space-x-1.5">
-              <div className="w-2.5 h-2.5 rounded-full bg-[#a855f7] shadow-[0_0_6px_#a855f7]" />
+            <div className="flex items-center space-x-1 shrink-0">
+              <div className="w-2 h-2 rounded-full bg-[#a855f7] shadow-[0_0_6px_#a855f7] shrink-0" />
               {isScaleConnected ? (
                 <span className="text-purple-400 font-bold">{safeWeight.toFixed(1)} g</span>
               ) : (
                 <span className="text-amber-300 font-bold">No Scale</span>
               )}
             </div>
-            <div className="flex items-center space-x-1.5 text-slate-300">
+            <div className="flex items-center space-x-1 text-slate-300 shrink-0">
               <span className="text-decent-muted">R:</span>
               <span className="font-bold text-amber-300">{safeResistance.toFixed(2)}</span>
             </div>
             {visibility.dRdt && (
-              <div className="flex items-center space-x-1 text-rose-400">
+              <div className="flex items-center space-x-1 text-rose-400 shrink-0">
                 <span className="text-decent-muted">dR/dt:</span>
                 <span className="font-bold">{latestDRdt.toFixed(2)}</span>
               </div>
             )}
             <div
-              className="hidden xl:flex items-center space-x-2 text-[10px] font-mono text-decent-muted"
+              className="hidden 2xl:flex items-center space-x-2 text-[10px] font-mono text-decent-muted shrink-0"
               title="Dotted lines show expected profile target pressure & flow"
             >
               <span className="text-amber-300/80">┄ Target P</span>
