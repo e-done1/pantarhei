@@ -2776,6 +2776,36 @@ export class DecaidClient {
     }
   }
 
+  public async startDescale(): Promise<{ ok: boolean; error?: string }> {
+    if (this.isLiveMachineConnected) {
+      try {
+        // Official Decaid OpenAPI enum is descaling — DE1 firmware runs autonomously (no GHC trigger required)
+        const res = await fetch(`${this.baseUrl}/api/v1/machine/state/descaling`, {
+          method: "PUT",
+          signal: createTimeoutSignal(5000),
+        });
+        if (res.ok) {
+          this.ulSafetyRestricted = false;
+          this.notifyDeviceListeners();
+          return { ok: true };
+        }
+        return {
+          ok: false,
+          error: `Descale failed (HTTP ${res.status}). Check DE1 connection and water tank.`,
+        };
+      } catch (e) {
+        console.warn("Decaid live descale command failed:", e);
+        return {
+          ok: false,
+          error: "Descale command failed — unable to reach Decaid.",
+        };
+      }
+    } else {
+      simulator.startDescale();
+      return { ok: true };
+    }
+  }
+
   public async stop(): Promise<boolean> {
     if (this.isLiveMachineConnected) {
       try {

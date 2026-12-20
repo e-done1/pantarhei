@@ -173,6 +173,7 @@ import type { SystemVersionInfo, ReleaseChannel } from "../types/device.ts";
 import type { ScalePowerMode } from "../services/decaidConnection.ts";
 import type { MachineMaintenanceConfig } from "../types/maintenance.ts";
 import {
+  DEFAULT_CLEANING_PROFILE_TITLE,
   loadMaintenanceConfig,
   saveMaintenanceConfig,
   getMaintenanceStatus,
@@ -251,6 +252,7 @@ interface SettingsModalProps {
   maintenanceConfig?: MachineMaintenanceConfig;
   onMaintenanceConfigChange?: (config: MachineMaintenanceConfig) => void;
   onNavigateToMaintenanceContext?: (actionType: "cleaning" | "descale") => void;
+  availableCleaningProfiles?: ProfileItem[];
   initialTab?: "appearance" | "png_card" | "baristas" | "customers" | "screensaver" | "pairing" | "plugins" | "ai" | "backup" | "equipment";
   onImportData?: (data: any) => void;
   pngCardConfig?: PngCardConfig;
@@ -315,6 +317,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   maintenanceConfig: propsMaintenanceConfig,
   onMaintenanceConfigChange,
   onNavigateToMaintenanceContext,
+  availableCleaningProfiles = [],
   initialTab = "appearance",
   onImportData,
   pngCardConfig: propsPngCardConfig,
@@ -2723,12 +2726,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   <span
                     className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                      maintStatus.isCleaningDue
+                      maintCfg.cleaningReminderEnabled === false
+                        ? "bg-slate-700/60 text-slate-300 border border-slate-600"
+                        : maintStatus.isCleaningDue
                         ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
                         : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
                     }`}
                   >
-                    {maintStatus.isCleaningDue
+                    {maintCfg.cleaningReminderEnabled === false
+                      ? "Muted"
+                      : maintStatus.isCleaningDue
                       ? `Due now (${maintStatus.cleaningDaysPassed}d elapsed)`
                       : `Good (${maintStatus.cleaningDaysRemaining}d remaining)`}
                   </span>
@@ -2736,6 +2743,75 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <p className="text-[11px] text-decent-muted leading-tight">
                   Running a cleaning profile with a blind basket and a cleaning agent.
                 </p>
+
+                <div className="space-y-2 pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-[11px] text-slate-200 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={maintCfg.cleaningReminderEnabled !== false}
+                        onChange={(e) => {
+                          const updated: MachineMaintenanceConfig = {
+                            ...maintCfg,
+                            cleaningReminderEnabled: e.target.checked,
+                          };
+                          setMaintCfg(updated);
+                          saveMaintenanceConfig(updated);
+                          onMaintenanceConfigChange?.(updated);
+                        }}
+                        className="accent-amber-500 rounded"
+                      />
+                      <span>Enable reminder</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-[11px] text-slate-200 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={maintCfg.autoLoadCleaningProfileWhenDue !== false}
+                        onChange={(e) => {
+                          const updated: MachineMaintenanceConfig = {
+                            ...maintCfg,
+                            autoLoadCleaningProfileWhenDue: e.target.checked,
+                          };
+                          setMaintCfg(updated);
+                          saveMaintenanceConfig(updated);
+                          onMaintenanceConfigChange?.(updated);
+                        }}
+                        className="accent-amber-500 rounded"
+                      />
+                      <span>Auto-load profile when due</span>
+                    </label>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="text-[10px] text-decent-muted uppercase tracking-wider shrink-0">
+                      Preset:
+                    </label>
+                    <select
+                      value={maintCfg.cleaningProfileTitle || DEFAULT_CLEANING_PROFILE_TITLE}
+                      onChange={(e) => {
+                        const updated: MachineMaintenanceConfig = {
+                          ...maintCfg,
+                          cleaningProfileTitle: e.target.value,
+                        };
+                        setMaintCfg(updated);
+                        saveMaintenanceConfig(updated);
+                        onMaintenanceConfigChange?.(updated);
+                      }}
+                      className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-decent-card border border-decent-border text-[11px] text-white focus:outline-none focus:border-amber-400"
+                    >
+                      {Array.from(
+                        new Set([
+                          DEFAULT_CLEANING_PROFILE_TITLE,
+                          ...availableCleaningProfiles.map((p) => p.title).filter(Boolean),
+                          maintCfg.cleaningProfileTitle || DEFAULT_CLEANING_PROFILE_TITLE,
+                        ])
+                      ).map((title) => (
+                        <option key={title} value={title}>
+                          {title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
 
                 <div className="flex items-center justify-between pt-1">
                   <div className="flex items-center space-x-2">
@@ -2792,12 +2868,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   <span
                     className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                      maintStatus.isDescaleDue
+                      maintCfg.descaleReminderEnabled === false
+                        ? "bg-slate-700/60 text-slate-300 border border-slate-600"
+                        : maintStatus.isDescaleDue
                         ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
                         : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
                     }`}
                   >
-                    {maintStatus.isDescaleDue
+                    {maintCfg.descaleReminderEnabled === false
+                      ? "Muted"
+                      : maintStatus.isDescaleDue
                       ? `Due now (${maintStatus.descaleMonthsPassed}m elapsed)`
                       : `Good (${maintStatus.descaleMonthsRemaining}m remaining)`}
                   </span>
@@ -2805,6 +2885,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <p className="text-[11px] text-decent-muted leading-tight">
                   Boiler and hydraulic circuit descaling reminder.
                 </p>
+                <label className="flex items-center gap-2 text-[11px] text-slate-200 cursor-pointer select-none pt-0.5">
+                  <input
+                    type="checkbox"
+                    checked={maintCfg.descaleReminderEnabled !== false}
+                    onChange={(e) => {
+                      const updated: MachineMaintenanceConfig = {
+                        ...maintCfg,
+                        descaleReminderEnabled: e.target.checked,
+                      };
+                      setMaintCfg(updated);
+                      saveMaintenanceConfig(updated);
+                      onMaintenanceConfigChange?.(updated);
+                    }}
+                    className="accent-sky-500 rounded"
+                  />
+                  <span>Enable descale reminder</span>
+                </label>
 
                 <div className="flex items-center justify-between pt-1">
                   <div className="flex items-center space-x-2">

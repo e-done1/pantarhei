@@ -31,7 +31,16 @@ import {
   Square,
   ListChecks,
   Timer,
+  Sparkles,
 } from "lucide-react";
+import {
+  DEFAULT_CLEANING_PROFILE_TITLE,
+  formatTimeAgo,
+  type MachineMaintenanceConfig,
+  type MaintenanceStatus,
+} from "../types/maintenance.ts";
+import type { ProfileItem } from "../types/profile.ts";
+import type { MachineActivity } from "../services/machineActivity.ts";
 import type {
   ActiveDrinkRun,
   DecaidSteamRecord,
@@ -76,7 +85,17 @@ interface LeftMenuPaneProps {
   onOpenProfileDrawer: () => void;
   onOpenHistory: () => void;
   onOpenSettings: () => void;
-  onTriggerFlush: () => void;
+  onTriggerFlush: (durationSeconds?: number) => void;
+  machineMaintenanceConfig?: MachineMaintenanceConfig;
+  maintenanceStatus?: MaintenanceStatus;
+  onMachineMaintenanceConfigChange?: (config: MachineMaintenanceConfig) => void;
+  availableCleaningProfiles?: ProfileItem[];
+  isCleaningProfileActive?: boolean;
+  onLoadCleaningProfile?: (titleOverride?: string) => void;
+  onOpenMaintenanceAssistant?: (tab: "cleaning" | "descale") => void;
+  onStartDescale?: () => Promise<{ ok: boolean; error?: string }>;
+  onStopMachine?: () => Promise<boolean> | void;
+  machineActivity?: MachineActivity;
   activeEquipment?: ActiveEquipmentSelection;
   onOpenEquipmentSelection?: () => void;
   onOpenSettingsEquipment?: () => void;
@@ -120,6 +139,16 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
   onOpenHistory,
   onOpenSettings,
   onTriggerFlush,
+  machineMaintenanceConfig,
+  maintenanceStatus,
+  onMachineMaintenanceConfigChange,
+  availableCleaningProfiles = [],
+  isCleaningProfileActive = false,
+  onLoadCleaningProfile,
+  onOpenMaintenanceAssistant,
+  onStartDescale,
+  onStopMachine,
+  machineActivity,
   activeEquipment,
   onOpenEquipmentSelection,
   onOpenSettingsEquipment,
@@ -1299,68 +1328,297 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
         )}
 
         {/* Tab 4: Maintenance Content */}
-        {activeTab === "maintenance" && (
+        {activeTab === "maintenance" && (() => {
+          const isDescaling = machineActivity?.kind === "descaling";
+          const cleaningEnabled = machineMaintenanceConfig?.cleaningReminderEnabled !== false;
+          const descaleEnabled = machineMaintenanceConfig?.descaleReminderEnabled !== false;
+          const selectedCleanTitle =
+            machineMaintenanceConfig?.cleaningProfileTitle || DEFAULT_CLEANING_PROFILE_TITLE;
+          const cleanOptions = (() => {
+            const seen = new Set<string>();
+            const list: string[] = [];
+            for (const p of availableCleaningProfiles) {
+              const t = (p.title || "").trim();
+              if (t && !seen.has(t.toLowerCase())) {
+                seen.add(t.toLowerCase());
+                list.push(t);
+              }
+            }
+            if (!seen.has(DEFAULT_CLEANING_PROFILE_TITLE.toLowerCase())) {
+              list.unshift(DEFAULT_CLEANING_PROFILE_TITLE);
+            }
+            if (selectedCleanTitle && !seen.has(selectedCleanTitle.toLowerCase())) {
+              list.push(selectedCleanTitle);
+            }
+            return list;
+          })();
+          return (
           <div className="space-y-3">
-            <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60 flex items-center justify-between">
-              <div>
-                <span className="text-xs text-emerald-400 font-semibold uppercase">Shower Screen Flush</span>
-                <div className="text-sm font-bold text-white mt-0.5">
-                  {maintenanceConfig.flushDurationSeconds}s Flush ({maintenanceConfig.flushVolumeMl}ml)
+            <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs text-emerald-400 font-semibold uppercase">Shower Screen Flush</span>
+                  <div className="text-sm font-bold text-white mt-0.5">
+                    {maintenanceConfig.flushDurationSeconds}s Flush ({maintenanceConfig.flushVolumeMl}ml)
+                  </div>
                 </div>
-              </div>
-              <div className="flex items-center space-x-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onMaintenanceConfigChange({
-                      ...maintenanceConfig,
-                      flushDurationSeconds: Math.max(1, maintenanceConfig.flushDurationSeconds - 1),
-                    })
-                  }
-                  className="w-7 h-7 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center text-decent-muted hover:text-white"
-                >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onMaintenanceConfigChange({
-                      ...maintenanceConfig,
-                      flushDurationSeconds: Math.min(10, maintenanceConfig.flushDurationSeconds + 1),
-                    })
-                  }
-                  className="w-7 h-7 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center text-decent-muted hover:text-white"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={onTriggerFlush}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs active:scale-95 transition-all ml-1"
-                >
-                  Flush
-                </button>
-              </div>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60">
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-decent-muted font-semibold uppercase">Cleaning Cycle</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-medium">
-                  GHC / Decaid
-                </span>
-              </div>
-              <div className="text-sm font-bold text-white mt-1">
-                {maintenanceConfig.preferredCleaningProfileId || "Cleaning Forward Flush"}
+                <div className="flex items-center space-x-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onMaintenanceConfigChange({
+                        ...maintenanceConfig,
+                        flushDurationSeconds: Math.max(1, maintenanceConfig.flushDurationSeconds - 1),
+                      })
+                    }
+                    className="w-7 h-7 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center text-decent-muted hover:text-white"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onMaintenanceConfigChange({
+                        ...maintenanceConfig,
+                        flushDurationSeconds: Math.min(10, maintenanceConfig.flushDurationSeconds + 1),
+                      })
+                    }
+                    className="w-7 h-7 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center text-decent-muted hover:text-white"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onTriggerFlush()}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs active:scale-95 transition-all ml-1"
+                  >
+                    Flush
+                  </button>
+                </div>
               </div>
               <button
                 type="button"
-                disabled
-                title="Run cleaning cycle directly from the DE1 Group Head Controller or Decaid app."
-                className="w-full mt-2.5 py-2 rounded-lg bg-decent-dark/60 border border-decent-border/50 text-xs font-semibold text-decent-muted opacity-55 cursor-not-allowed"
+                onClick={() => onTriggerFlush(20)}
+                className="w-full py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[11px] font-semibold transition-colors"
               >
-                Run Backflush Routine (Run on DE1 / Decaid)
+                Quick 20s Cleaning Flush
               </button>
+            </div>
+
+            {/* Live Group Head Cleaning Card */}
+            <div className="p-3.5 rounded-xl bg-decent-card border border-amber-500/35 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center space-x-1.5 min-w-0">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span className="text-xs text-amber-300 font-semibold uppercase truncate">Group Head Cleaning</span>
+                </div>
+                {maintenanceStatus && (
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded font-bold shrink-0 ${
+                      !cleaningEnabled
+                        ? "bg-slate-800 text-slate-400"
+                        : maintenanceStatus.isCleaningDue
+                        ? "bg-rose-500/25 text-rose-300 border border-rose-500/40"
+                        : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                    }`}
+                  >
+                    {!cleaningEnabled
+                      ? "Muted"
+                      : maintenanceStatus.isCleaningDue
+                      ? `Due (${maintenanceStatus.cleaningDaysPassed}d)`
+                      : `${maintenanceStatus.cleaningDaysRemaining}d left`}
+                  </span>
+                )}
+              </div>
+
+              {machineMaintenanceConfig && onMachineMaintenanceConfigChange && (
+                <>
+                  <select
+                    value={selectedCleanTitle}
+                    onChange={(e) =>
+                      onMachineMaintenanceConfigChange({
+                        ...machineMaintenanceConfig,
+                        cleaningProfileTitle: e.target.value,
+                      })
+                    }
+                    className="w-full px-2 py-1.5 rounded-lg bg-decent-dark border border-decent-border text-[11px] text-white focus:outline-none focus:border-amber-400"
+                  >
+                    {cleanOptions.map((title) => (
+                      <option key={title} value={title}>
+                        {title}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1">
+                      {[1, 2, 3, 7].map((days) => (
+                        <button
+                          key={days}
+                          type="button"
+                          onClick={() =>
+                            onMachineMaintenanceConfigChange({
+                              ...machineMaintenanceConfig,
+                              cleaningIntervalDays: days,
+                            })
+                          }
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors ${
+                            machineMaintenanceConfig.cleaningIntervalDays === days
+                              ? "bg-amber-500/25 border-amber-400 text-amber-200"
+                              : "bg-decent-dark border-decent-border text-decent-muted hover:text-white"
+                          }`}
+                        >
+                          {days}d
+                        </button>
+                      ))}
+                    </div>
+                    <span className="text-[10px] text-decent-muted font-mono">
+                      {formatTimeAgo(machineMaintenanceConfig.lastCleaningTimestamp)}
+                    </span>
+                  </div>
+                </>
+              )}
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onLoadCleaningProfile?.(selectedCleanTitle)}
+                  className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border transition-colors ${
+                    isCleaningProfileActive
+                      ? "bg-emerald-500/20 border-emerald-500/50 text-emerald-300"
+                      : "bg-amber-500/25 hover:bg-amber-500/35 border-amber-400/50 text-amber-200"
+                  }`}
+                >
+                  {isCleaningProfileActive ? "Loaded ✓" : "Load Profile"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenMaintenanceAssistant?.("cleaning")}
+                  className="py-1.5 px-2 rounded-lg bg-decent-dark hover:bg-white/10 border border-decent-border text-[11px] font-semibold text-slate-200 transition-colors"
+                >
+                  Guide
+                </button>
+              </div>
+              {machineMaintenanceConfig && onMachineMaintenanceConfigChange && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onMachineMaintenanceConfigChange({
+                      ...machineMaintenanceConfig,
+                      lastCleaningTimestamp: Date.now(),
+                    })
+                  }
+                  className="w-full py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[11px] font-semibold transition-colors"
+                >
+                  Mark Cleaned
+                </button>
+              )}
+            </div>
+
+            {/* Live Machine Descale Card */}
+            <div className="p-3.5 rounded-xl bg-decent-card border border-sky-500/35 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center space-x-1.5 min-w-0">
+                  <Droplets className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <span className="text-xs text-sky-300 font-semibold uppercase truncate">Machine Descale</span>
+                </div>
+                {maintenanceStatus && (
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded font-bold shrink-0 ${
+                      isDescaling
+                        ? "bg-sky-500/30 text-sky-200 border border-sky-400/50 animate-pulse"
+                        : !descaleEnabled
+                        ? "bg-slate-800 text-slate-400"
+                        : maintenanceStatus.isDescaleDue
+                        ? "bg-rose-500/25 text-rose-300 border border-rose-500/40"
+                        : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                    }`}
+                  >
+                    {isDescaling
+                      ? "Running"
+                      : !descaleEnabled
+                      ? "Muted"
+                      : maintenanceStatus.isDescaleDue
+                      ? `Due (${maintenanceStatus.descaleMonthsPassed}m)`
+                      : `${maintenanceStatus.descaleMonthsRemaining}m left`}
+                  </span>
+                )}
+              </div>
+
+              {machineMaintenanceConfig && onMachineMaintenanceConfigChange && (
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1">
+                    {[1, 2, 3, 6].map((months) => (
+                      <button
+                        key={months}
+                        type="button"
+                        onClick={() =>
+                          onMachineMaintenanceConfigChange({
+                            ...machineMaintenanceConfig,
+                            descaleIntervalMonths: months,
+                          })
+                        }
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors ${
+                          machineMaintenanceConfig.descaleIntervalMonths === months
+                            ? "bg-sky-500/25 border-sky-400 text-sky-200"
+                            : "bg-decent-dark border-decent-border text-decent-muted hover:text-white"
+                        }`}
+                      >
+                        {months}m
+                      </button>
+                    ))}
+                  </div>
+                  <span className="text-[10px] text-decent-muted font-mono">
+                    {formatTimeAgo(machineMaintenanceConfig.lastDescaleTimestamp)}
+                  </span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-1.5">
+                {isDescaling ? (
+                  <button
+                    type="button"
+                    onClick={() => void onStopMachine?.()}
+                    className="py-1.5 px-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold transition-colors"
+                  >
+                    Stop Descale
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onOpenMaintenanceAssistant) {
+                        onOpenMaintenanceAssistant("descale");
+                      } else if (onStartDescale) {
+                        void onStartDescale();
+                      }
+                    }}
+                    className="py-1.5 px-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold transition-colors"
+                  >
+                    Descale
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onOpenMaintenanceAssistant?.("descale")}
+                  className="py-1.5 px-2 rounded-lg bg-decent-dark hover:bg-white/10 border border-decent-border text-[11px] font-semibold text-slate-200 transition-colors"
+                >
+                  Guide
+                </button>
+              </div>
+              {machineMaintenanceConfig && onMachineMaintenanceConfigChange && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onMachineMaintenanceConfigChange({
+                      ...machineMaintenanceConfig,
+                      lastDescaleTimestamp: Date.now(),
+                    })
+                  }
+                  className="w-full py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[11px] font-semibold transition-colors"
+                >
+                  Mark Descaled
+                </button>
+              )}
             </div>
 
             <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60">
@@ -1371,7 +1629,7 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-decent-muted mt-1">
-                Completely drains thermoblocks & boilers for winter transit or storage via the Decaid app.
+                Completely drains thermoblocks &amp; boilers for winter transit or storage via the Decaid app.
               </p>
               <button
                 type="button"
@@ -1379,11 +1637,12 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                 title="Transport drain is not exposed in this skin — use the Decaid app to run transport mode safely."
                 className="w-full mt-2 py-1.5 rounded-lg bg-red-950/30 border border-red-800/30 text-xs font-semibold text-red-400/70 opacity-55 cursor-not-allowed"
               >
-                Drain & Arm Transport (Use Decaid App)
+                Drain &amp; Arm Transport (Use Decaid App)
               </button>
             </div>
           </div>
-        )}
+          );
+        })()}
         </>
         )}
       </div>

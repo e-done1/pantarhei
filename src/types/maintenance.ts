@@ -8,24 +8,48 @@
  *    Default interval: 2 months (configurable 1 to 12 months).
  */
 
+export const DEFAULT_CLEANING_PROFILE_TITLE = "Cleaning/Thorough Forward Flush";
+export const CLEANING_INTERVAL_PRESETS = [1, 2, 3, 7, 14] as const;
+export const DESCALE_INTERVAL_PRESETS = [1, 2, 3, 6] as const;
+
 export interface MachineMaintenanceConfig {
-  cleaningIntervalDays: number;         // 1 to 30 days, default: 2
-  lastCleaningTimestamp: number;        // Epoch timestamp (ms) of last cleaning
-  descaleIntervalMonths: number;        // 1 to 12 months, default: 2 (or up to 12)
-  lastDescaleTimestamp: number;         // Epoch timestamp (ms) of last descale
+  cleaningIntervalDays: number;             // 1 to 30 days, default: 2
+  lastCleaningTimestamp: number;            // Epoch timestamp (ms) of last cleaning
+  cleaningReminderEnabled?: boolean;        // Default: true
+  autoLoadCleaningProfileWhenDue?: boolean; // Default: true
+  cleaningProfileTitle?: string;            // Default: DEFAULT_CLEANING_PROFILE_TITLE
+  descaleIntervalMonths: number;            // 1 to 12 months, default: 2 (up to 12)
+  lastDescaleTimestamp: number;             // Epoch timestamp (ms) of last descale
+  descaleReminderEnabled?: boolean;         // Default: true
 }
 
 export const DEFAULT_MAINTENANCE_CONFIG: MachineMaintenanceConfig = {
   cleaningIntervalDays: 2,
   lastCleaningTimestamp: Date.now(),
+  cleaningReminderEnabled: true,
+  autoLoadCleaningProfileWhenDue: true,
+  cleaningProfileTitle: DEFAULT_CLEANING_PROFILE_TITLE,
   descaleIntervalMonths: 2,
   lastDescaleTimestamp: Date.now(),
+  descaleReminderEnabled: true,
 };
 
 export const MAINTENANCE_STORAGE_KEY = "pantarhei_machine_maintenance_config";
 
+export function isCleaningProfile(
+  profileTitle?: string | null,
+  beverageType?: string | null
+): boolean {
+  if (typeof beverageType === "string" && beverageType.trim().toLowerCase() === "cleaning") {
+    return true;
+  }
+  const title = typeof profileTitle === "string" ? profileTitle.trim() : "";
+  if (!title) return false;
+  return /\b(cleaning|backflush)\b|forward[\s_/-]*flush/i.test(title);
+}
+
 export function loadMaintenanceConfig(): MachineMaintenanceConfig {
-  if (typeof window === "undefined") return DEFAULT_MAINTENANCE_CONFIG;
+  if (typeof window === "undefined") return { ...DEFAULT_MAINTENANCE_CONFIG };
   try {
     const raw = localStorage.getItem(MAINTENANCE_STORAGE_KEY);
     if (raw) {
@@ -33,12 +57,19 @@ export function loadMaintenanceConfig(): MachineMaintenanceConfig {
       return {
         cleaningIntervalDays: Math.min(30, Math.max(1, Number(parsed.cleaningIntervalDays) || 2)),
         lastCleaningTimestamp: Number(parsed.lastCleaningTimestamp) || Date.now(),
+        cleaningReminderEnabled: parsed.cleaningReminderEnabled !== false,
+        autoLoadCleaningProfileWhenDue: parsed.autoLoadCleaningProfileWhenDue !== false,
+        cleaningProfileTitle:
+          typeof parsed.cleaningProfileTitle === "string" && parsed.cleaningProfileTitle.trim()
+            ? parsed.cleaningProfileTitle.trim()
+            : DEFAULT_CLEANING_PROFILE_TITLE,
         descaleIntervalMonths: Math.min(12, Math.max(1, Number(parsed.descaleIntervalMonths) || 2)),
         lastDescaleTimestamp: Number(parsed.lastDescaleTimestamp) || Date.now(),
+        descaleReminderEnabled: parsed.descaleReminderEnabled !== false,
       };
     }
   } catch {}
-  return DEFAULT_MAINTENANCE_CONFIG;
+  return { ...DEFAULT_MAINTENANCE_CONFIG };
 }
 
 export function saveMaintenanceConfig(config: MachineMaintenanceConfig): void {
@@ -70,14 +101,17 @@ export function getMaintenanceStatus(
   const cleaningIntervalDays = Math.min(30, Math.max(1, config.cleaningIntervalDays || 2));
   const descaleIntervalMonths = Math.min(12, Math.max(1, config.descaleIntervalMonths || 2));
 
+  const cleaningEnabled = config.cleaningReminderEnabled !== false;
+  const descaleEnabled = config.descaleReminderEnabled !== false;
+
   const cleaningElapsedMs = Math.max(0, currentTime - config.lastCleaningTimestamp);
   const cleaningDaysPassed = Math.floor(cleaningElapsedMs / MS_PER_DAY);
-  const isCleaningDue = cleaningDaysPassed >= cleaningIntervalDays;
+  const isCleaningDue = cleaningEnabled && cleaningDaysPassed >= cleaningIntervalDays;
   const cleaningDaysRemaining = Math.max(0, cleaningIntervalDays - cleaningDaysPassed);
 
   const descaleElapsedMs = Math.max(0, currentTime - config.lastDescaleTimestamp);
   const descaleMonthsPassed = Math.floor(descaleElapsedMs / MS_PER_MONTH);
-  const isDescaleDue = descaleMonthsPassed >= descaleIntervalMonths;
+  const isDescaleDue = descaleEnabled && descaleMonthsPassed >= descaleIntervalMonths;
   const descaleMonthsRemaining = Math.max(0, descaleIntervalMonths - descaleMonthsPassed);
 
   let primaryActionType: "cleaning" | "descale" | "both" | "none" = "none";

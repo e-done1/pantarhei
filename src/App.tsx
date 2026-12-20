@@ -76,6 +76,7 @@ import { BeanDrawer, type NewBagFormPayload } from "./components/BeanDrawer.tsx"
 import { ProfileDrawer } from "./components/ProfileDrawer.tsx";
 import { ShotHistoryDrawer } from "./components/ShotHistoryDrawer.tsx";
 import { SettingsModal } from "./components/SettingsModal.tsx";
+import { MaintenanceAssistantModal } from "./components/MaintenanceAssistantModal.tsx";
 import { DeviceStatusPopover } from "./components/DeviceStatusPopover.tsx";
 import { ScreensaverOverlay } from "./components/ScreensaverOverlay.tsx";
 import { EquipmentSelectionModal } from "./components/EquipmentSelectionModal.tsx";
@@ -207,6 +208,8 @@ import type { ShotRecord } from "./types/shot.ts";
 import type { EquipmentInventory, ActiveEquipmentSelection } from "./types/equipment.ts";
 import type { MachineMaintenanceConfig } from "./types/maintenance.ts";
 import {
+  DEFAULT_CLEANING_PROFILE_TITLE,
+  isCleaningProfile,
   loadMaintenanceConfig,
   saveMaintenanceConfig,
   getMaintenanceStatus,
@@ -539,7 +542,7 @@ export function App() {
     const def: MaintenanceTabConfig = {
       flushDurationSeconds: 3,
       flushVolumeMl: 40,
-      preferredCleaningProfileId: "Clean Thorough Forward Flush",
+      preferredCleaningProfileId: DEFAULT_CLEANING_PROFILE_TITLE,
       transportArmed: false,
     };
     try {
@@ -973,14 +976,30 @@ export function App() {
     });
   }, []);
 
-  // Machine Maintenance Configuration State
+  // Machine Maintenance Configuration State & live 60s overdue clock
   const [machineMaintenanceConfig, setMachineMaintenanceConfig] = useState<MachineMaintenanceConfig>(loadMaintenanceConfig);
-  const maintenanceStatus = useMemo(() => getMaintenanceStatus(machineMaintenanceConfig), [machineMaintenanceConfig]);
+  const [maintenanceClockTick, setMaintenanceClockTick] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setMaintenanceClockTick(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
+  const maintenanceStatus = useMemo(
+    () => getMaintenanceStatus(machineMaintenanceConfig, maintenanceClockTick),
+    [machineMaintenanceConfig, maintenanceClockTick]
+  );
 
   const handleMaintenanceConfigChange = (newCfg: MachineMaintenanceConfig) => {
     setMachineMaintenanceConfig(newCfg);
     saveMaintenanceConfig(newCfg);
+    setMaintenanceClockTick(Date.now());
   };
+
+  const [previousEspressoProfile, setPreviousEspressoProfile] = useState<ProfileItem | null>(null);
+  const [cleaningSnoozedThisSession, setCleaningSnoozedThisSession] = useState(false);
+  const [maintenanceModalState, setMaintenanceModalState] = useState<{
+    isOpen: boolean;
+    tab: "cleaning" | "descale";
+  }>({ isOpen: false, tab: "cleaning" });
 
   const handleToggleSimplicityMode = useCallback(() => {
     setIsSimplicityMode((prev) => {
@@ -1005,6 +1024,32 @@ export function App() {
     combined.sort(compareProfileTitlesAZ);
     return combined;
   }, [activeProfileTitle, mainPaneView, recentProfileUsage, profileLibraryRev]);
+
+  const availableCleaningProfiles = useMemo(() => {
+    const filtered = allAvailableProfiles.filter((p) =>
+      isCleaningProfile(p.title, p.beverage_type)
+    );
+    if (
+      !filtered.some(
+        (p) =>
+          p.title.trim().toLowerCase() ===
+          DEFAULT_CLEANING_PROFILE_TITLE.toLowerCase()
+      )
+    ) {
+      const bundled = getBundledCuratedProfiles().find(
+        (p) =>
+          p.title.trim().toLowerCase() ===
+          DEFAULT_CLEANING_PROFILE_TITLE.toLowerCase()
+      );
+      if (bundled) return [bundled, ...filtered];
+    }
+    return filtered;
+  }, [allAvailableProfiles]);
+
+  const isCleaningProfileActive = useMemo(
+    () => isCleaningProfile(activeProfileTitle, activeProfile?.beverage_type),
+    [activeProfileTitle, activeProfile?.beverage_type]
+  );
 
   useEffect(() => {
     decaid.setActiveProfileSteps(activeProfile?.steps);
@@ -1399,21 +1444,94 @@ export function App() {
     setActivePresetSlot((prev) => (prev === slotIndex ? null : prev));
   }, []);
 
+  const handleLoadCleaningProfile = useCallback(
+    (titleOverride?: string) => {
+      const targetTitle = (
+        titleOverride ||
+        machineMaintenanceConfig.cleaningProfileTitle ||
+        DEFAULT_CLEANING_PROFILE_TITLE
+      ).trim();
+      const targetLower = targetTitle.toLowerCase();
+      const matched =
+        availableCleaningProfiles.find(
+          (p) => p.title.trim().toLowerCase() === targetLower
+        ) ||
+        allAvailableProfiles.find(
+          (p) => p.title.trim().toLowerCase() === targetLower
+        ) ||
+        availableCleaningProfiles[0] ||
+        null;
+
+      if (!isCleaningProfile(activeProfileTitle, activeProfile?.beverage_type)) {
+        if (activeProfile) {
+          setPreviousEspressoProfile(activeProfile);
+        }
+      }
+
+      if (matched) {
+        setActiveProfileTitle(matched.title);
+        setActiveProfile(matched);
+        void decaid.selectProfile(matched);
+        setCleaningSnoozedThisSession(false);
+        if (matched.title !== machineMaintenanceConfig.cleaningProfileTitle) {
+          handleMaintenanceConfigChange({
+            ...machineMaintenanceConfig,
+            cleaningProfileTitle: matched.title,
+          });
+        }
+      } else {
+        setActiveProfileTitle(targetTitle || DEFAULT_CLEANING_PROFILE_TITLE);
+      }
+    },
+    [
+      machineMaintenanceConfig,
+      availableCleaningProfiles,
+      allAvailableProfiles,
+      activeProfileTitle,
+      activeProfile,
+    ]
+  );
+
+  const handleRestoreEspressoProfile = useCallback(
+    (markCleaned: boolean) => {
+      if (markCleaned) {
+        handleMaintenanceConfigChange({
+          ...machineMaintenanceConfig,
+          lastCleaningTimestamp: Date.now(),
+        });
+      }
+      setCleaningSnoozedThisSession(true);
+      const restore =
+        previousEspressoProfile ||
+        allAvailableProfiles.find(
+          (p) => !isCleaningProfile(p.title, p.beverage_type)
+        ) ||
+        null;
+      if (restore) {
+        setActiveProfileTitle(restore.title);
+        setActiveProfile(restore);
+        void decaid.selectProfile(restore);
+      }
+      setMaintenanceModalState((prev) =>
+        prev.tab === "cleaning" ? { ...prev, isOpen: false } : prev
+      );
+      if (markCleaned) {
+        setUlNotice("Group head marked clean & espresso profile restored.");
+      }
+    },
+    [machineMaintenanceConfig, previousEspressoProfile, allAvailableProfiles]
+  );
+
   const handleNavigateToMaintenanceContext = (actionType: "cleaning" | "descale" | "both" | "none") => {
     setIsLeftPaneCollapsed(false);
     setActiveTab("maintenance");
+    if (actionType === "descale") {
+      setMaintenanceModalState({ isOpen: true, tab: "descale" });
+      return;
+    }
     if (actionType === "cleaning" || actionType === "both") {
-      const customProfs = loadCustomProfilesFromStorage();
-      const cleanProf = customProfs.find(
-        (p: ProfileItem) => p.title.toLowerCase().includes("cleaning") || p.title.toLowerCase().includes("forward flush")
-      );
-      if (cleanProf) {
-        setActiveProfileTitle(cleanProf.title);
-        setActiveProfile(cleanProf);
-        decaid.selectProfile(cleanProf);
-      } else {
-        setActiveProfileTitle("Cleaning/Thorough Forward Flush");
-      }
+      handleLoadCleaningProfile();
+      setMaintenanceModalState({ isOpen: true, tab: "cleaning" });
     }
   };
 
@@ -2401,12 +2519,16 @@ export function App() {
           ? undefined
           : (safeFinalYield * 9.5) / (snapCtx.coffeeConfig.dose || 18.0);
 
-        setCompletedShotHistory(points);
-        setLastShotBean(snapCtx.activeBean);
-        setLastShotProfileTitle(snapCtx.activeProfileTitle);
         const shotMatchedProf = allAvailableProfiles.find(
           (p) => p.title.trim().toLowerCase() === (snapCtx.activeProfileTitle || "").trim().toLowerCase()
         );
+        if (isCleaningProfile(snapCtx.activeProfileTitle, shotMatchedProf?.beverage_type || activeProfileRef.current?.beverage_type)) {
+          setUlNotice("Cleaning cycle complete — excluded from espresso history and bean inventory.");
+          return;
+        }
+        setCompletedShotHistory(points);
+        setLastShotBean(snapCtx.activeBean);
+        setLastShotProfileTitle(snapCtx.activeProfileTitle);
         setLastShotProfileSteps(shotMatchedProf?.steps || activeProfile?.steps);
         if (snapCtx.activeProfileTitle) {
           setRecentProfileUsage(recordRecentProfileUsage(snapCtx.activeProfileTitle));
@@ -2719,10 +2841,36 @@ export function App() {
     }
   }, [machineStatus]);
 
+  // Auto-load cleaning profile on tablet when group head cleaning is overdue
+  useEffect(() => {
+    if (
+      maintenanceStatus.isCleaningDue &&
+      machineMaintenanceConfig.autoLoadCleaningProfileWhenDue !== false &&
+      !cleaningSnoozedThisSession &&
+      !isExtracting &&
+      !isCleaningProfileActive &&
+      allAvailableProfiles.length > 0
+    ) {
+      handleLoadCleaningProfile();
+    }
+  }, [
+    maintenanceStatus.isCleaningDue,
+    machineMaintenanceConfig.autoLoadCleaningProfileWhenDue,
+    cleaningSnoozedThisSession,
+    isExtracting,
+    isCleaningProfileActive,
+    allAvailableProfiles.length,
+    handleLoadCleaningProfile,
+  ]);
+
   // Action Triggers
-  const handleTriggerFlush = async () => {
+  const handleTriggerFlush = async (overrideDurationSeconds?: number) => {
     setUlNotice(null);
-    const res = await decaid.startFlush(maintenanceConfig.flushDurationSeconds);
+    const dur =
+      typeof overrideDurationSeconds === "number" && Number.isFinite(overrideDurationSeconds)
+        ? overrideDurationSeconds
+        : maintenanceConfig.flushDurationSeconds;
+    const res = await decaid.startFlush(dur);
     if (res && !res.ok) {
       setUlNotice(
         res.error ||
@@ -2732,6 +2880,19 @@ export function App() {
       );
     }
   };
+
+  const handleStartDescale = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    setUlNotice(null);
+    const res = await decaid.startDescale();
+    if (!res.ok) {
+      setUlNotice(res.error || "Descale command failed — check DE1 connection.");
+    }
+    return res;
+  }, []);
+
+  const handleStopMachine = useCallback(async (): Promise<boolean> => {
+    return decaid.stop();
+  }, []);
 
   const handleStartAction = async (options?: { bypassScaleWarning?: boolean }) => {
     setUlNotice(null);
@@ -4936,6 +5097,49 @@ export function App() {
             onToggleTheme={handleToggleTheme}
           />
 
+          {/* Persistent tablet safety banner whenever a cleaning profile is loaded (Standard & Simplicity) */}
+          {isCleaningProfileActive && (
+            <div
+              role="alert"
+              className="mx-3 mt-1.5 px-3.5 py-2 rounded-xl bg-rose-600/95 border-2 border-rose-300 text-white shadow-lg flex flex-wrap items-center justify-between gap-2 shrink-0 z-20"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <AlertTriangle className="w-5 h-5 text-amber-200 shrink-0 animate-pulse" />
+                <div className="min-w-0">
+                  <div className="text-xs sm:text-sm font-black tracking-wide uppercase truncate">
+                    CLEANING PROFILE LOADED — DO NOT BREW COFFEE
+                  </div>
+                  <div className="text-[10px] sm:text-[11px] text-rose-100 truncate">
+                    Insert blind basket + 3g detergent before pressing Start ({activeProfileTitle})
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setMaintenanceModalState({ isOpen: true, tab: "cleaning" })}
+                  className="px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold transition-colors"
+                >
+                  6-Step Guide
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRestoreEspressoProfile(true)}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-white text-[11px] font-bold transition-colors"
+                >
+                  Done · Mark Cleaned &amp; Restore
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRestoreEspressoProfile(false)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-900/70 hover:bg-slate-900 text-slate-100 text-[11px] font-semibold transition-colors"
+                >
+                  Switch Back to Coffee
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Non-blocking Decaid Gateway / DE1 connection banner when disconnected or checking */}
           {(machineStatus === "disconnected" || machineStatus === "connecting") && (
             <div className="mx-3 mt-1 px-3 py-1 rounded-xl bg-slate-900/90 border border-slate-700/80 text-slate-200 text-xs flex items-center justify-between gap-2 shrink-0">
@@ -5048,7 +5252,17 @@ export function App() {
                 onOpenProfileDrawer={() => setMainPaneView((v) => (v === "profiles" ? "graph" : "profiles"))}
                 onOpenHistory={() => setMainPaneView((v) => (v === "history" ? "graph" : "history"))}
                 onOpenSettings={() => handleOpenSettingsWithTab("appearance")}
-                onTriggerFlush={() => void handleTriggerFlush()}
+                onTriggerFlush={(dur) => void handleTriggerFlush(dur)}
+                machineMaintenanceConfig={machineMaintenanceConfig}
+                maintenanceStatus={maintenanceStatus}
+                onMachineMaintenanceConfigChange={handleMaintenanceConfigChange}
+                availableCleaningProfiles={availableCleaningProfiles}
+                isCleaningProfileActive={isCleaningProfileActive}
+                onLoadCleaningProfile={handleLoadCleaningProfile}
+                onOpenMaintenanceAssistant={(tab) => setMaintenanceModalState({ isOpen: true, tab })}
+                onStartDescale={handleStartDescale}
+                onStopMachine={handleStopMachine}
+                machineActivity={machineActivity}
                 activeEquipment={activeEquipment}
                 onOpenEquipmentSelection={() => setMainPaneView((v) => (v === "equipment" ? "graph" : "equipment"))}
                 onOpenSettingsEquipment={() => handleOpenSettingsWithTab("equipment")}
@@ -5751,6 +5965,7 @@ export function App() {
         maintenanceConfig={machineMaintenanceConfig}
         onMaintenanceConfigChange={handleMaintenanceConfigChange}
         onNavigateToMaintenanceContext={handleNavigateToMaintenanceContext}
+        availableCleaningProfiles={availableCleaningProfiles}
         initialTab={settingsInitialTab}
         onImportData={handleImportMigratedData}
         pngCardConfig={pngCardConfig}
@@ -5877,6 +6092,26 @@ export function App() {
           setIsBaristaSwitcherOpen(false);
           handleOpenSettingsWithTab("baristas");
         }}
+      />
+
+      {/* Guided Cleaning & Descale Assistant Modal */}
+      <MaintenanceAssistantModal
+        isOpen={maintenanceModalState.isOpen}
+        initialTab={maintenanceModalState.tab}
+        onClose={() => setMaintenanceModalState((prev) => ({ ...prev, isOpen: false }))}
+        theme={theme}
+        maintenanceConfig={machineMaintenanceConfig}
+        maintenanceStatus={maintenanceStatus}
+        onMaintenanceConfigChange={handleMaintenanceConfigChange}
+        availableCleaningProfiles={availableCleaningProfiles}
+        isCleaningProfileActive={isCleaningProfileActive}
+        activeProfileTitle={activeProfileTitle}
+        onLoadCleaningProfile={handleLoadCleaningProfile}
+        onRestoreEspressoProfile={handleRestoreEspressoProfile}
+        onTriggerFlush={handleTriggerFlush}
+        onStartDescale={handleStartDescale}
+        onStopMachine={handleStopMachine}
+        machineActivity={machineActivity}
       />
 
       {/* Barista Create / Edit Modal */}

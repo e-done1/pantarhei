@@ -6,7 +6,7 @@
  */
 
 import type { ProfileItem } from "../types/profile.ts";
-import type { MachineActivity } from "./machineActivity.ts";
+import { deriveMachineActivity, type MachineActivity } from "./machineActivity.ts";
 import {
   computePuckResistance,
   LiveChannelingTracker,
@@ -178,6 +178,8 @@ class TelemetrySimulatorEngine {
       point = this.simulateWaterStep();
     } else if (this.machine.state === "rinse") {
       point = this.simulateRinseStep(now);
+    } else if (this.machine.state === "descaling") {
+      point = this.simulateDescaleStep(now);
     } else {
       // Idle jitter around target temperatures
       const baseGroup = this.machine.targetGroupTemp || 93.0;
@@ -457,6 +459,78 @@ class TelemetrySimulatorEngine {
     };
   }
 
+  private simulateDescaleStep(now: number): TelemetryPoint {
+    const elapsed = (now - this.shotStartTime) / 1000;
+    const targetGroup = this.machine.targetGroupTemp || 93.0;
+    const targetSteam = this.machine.targetSteamTemp || 150.0;
+
+    if (elapsed >= 16.0) {
+      this.stop();
+      return {
+        timestamp: now,
+        timeSeconds: Math.round(elapsed * 10) / 10,
+        pressure: 0,
+        targetPressure: 0,
+        flow: 0,
+        targetFlow: 0,
+        weightFlow: 0,
+        weight: 0,
+        groupTemperature: targetGroup,
+        targetGroupTemp: targetGroup,
+        steamTemperature: targetSteam,
+        puckResistance: 0,
+        phase: "idle",
+        channelDetected: false,
+      };
+    }
+
+    let substate: string;
+    let pressure = 0;
+    let flow = 0;
+    if (elapsed < 3.0) {
+      substate = "cleaningStart";
+      pressure = 0.5;
+      flow = 2.0;
+    } else if (elapsed < 8.0) {
+      substate = "cleaningGroup";
+      pressure = 3.2;
+      flow = 4.5;
+    } else if (elapsed < 12.0) {
+      substate = "cleanSoaking";
+      pressure = 0.4;
+      flow = 0.2;
+    } else {
+      substate = "cleaningSteam";
+      pressure = 1.8;
+      flow = 1.6;
+    }
+
+    this.machine.rawState = "descaling";
+    this.machine.rawSubstate = substate;
+    this.machine.activity = deriveMachineActivity("descaling", substate);
+    this.machine.pressure = pressure;
+    this.machine.flow = flow;
+    this.machine.waterLevelMl = Math.max(0, this.machine.waterLevelMl - flow * 0.08);
+
+    return {
+      timestamp: now,
+      timeSeconds: Math.round(elapsed * 10) / 10,
+      pressure,
+      targetPressure: pressure,
+      flow,
+      targetFlow: flow,
+      weightFlow: 0,
+      weight: 0,
+      groupTemperature: targetGroup,
+      targetGroupTemp: targetGroup,
+      steamTemperature: targetSteam,
+      puckResistance: 0,
+      phase: "idle",
+      stepName: substate,
+      channelDetected: false,
+    };
+  }
+
   // Command API Triggers
   public startEspresso(targetYield = 36.0, profile?: ProfileItem): void {
     if (profile) {
@@ -496,8 +570,19 @@ class TelemetrySimulatorEngine {
     this.machine.state = "rinse";
   }
 
+  public startDescale(): void {
+    this.shotStartTime = Date.now();
+    this.machine.state = "descaling";
+    this.machine.rawState = "descaling";
+    this.machine.rawSubstate = "cleaningStart";
+    this.machine.activity = deriveMachineActivity("descaling", "cleaningStart");
+  }
+
   public stop(): void {
     this.machine.state = "idle";
+    this.machine.rawState = "idle";
+    this.machine.rawSubstate = "idle";
+    this.machine.activity = deriveMachineActivity("idle", "idle");
     this.machine.pressure = 0;
     this.machine.flow = 0;
     this.scale.weightFlow = 0;
