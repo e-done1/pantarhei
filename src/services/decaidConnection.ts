@@ -19,7 +19,11 @@ import {
   parseShotLifecycle,
   type ShotLifecycle,
 } from "./machineActivity.ts";
-import { computePuckResistance } from "../utils/graphAnalytics.ts";
+import {
+  computePuckResistance,
+  LiveChannelingTracker,
+  loadChannelSensitivity,
+} from "../utils/graphAnalytics.ts";
 import {
   WaterLevelStabilizer,
   applyWaterLevelCorrection,
@@ -136,6 +140,8 @@ export function computeLiveResistanceRate(
     !Number.isFinite(currResistance) ||
     !Number.isFinite(prevTimestampMs) ||
     !Number.isFinite(currTimestampMs) ||
+    prevResistance <= 0 ||
+    currResistance <= 0 ||
     prevTimestampMs <= 0
   ) {
     return 0;
@@ -224,8 +230,7 @@ export class DecaidClient {
   private waterLevelStabilizer = new WaterLevelStabilizer();
   private shotLifecycle: ShotLifecycle | null = null;
   private latestShotId: string | null = null;
-  private lastLiveResistance = 0;
-  private lastLiveFrameTimestampMs = 0;
+  private liveChannelTracker = new LiveChannelingTracker();
   private gatewayLocalIp = "";
   private machineSnapshotStaleTimer: ReturnType<typeof setTimeout> | null = null;
   private wsReconnectTimers: Map<string, ReturnType<typeof setTimeout>> = new Map();
@@ -753,8 +758,7 @@ export class DecaidClient {
     this.machineStatus = "disconnected";
     this.connectionManagerStatus = null;
     this.liveShotStartTimestamp = 0;
-    this.lastLiveResistance = 0;
-    this.lastLiveFrameTimestampMs = 0;
+    this.liveChannelTracker.reset();
     this.clearPendingUpdateFlags();
     if (!isSilent || changed) {
       this.notifyDeviceListeners();
@@ -800,8 +804,7 @@ export class DecaidClient {
     this.connectionManagerStatus = null;
     this.machineStatus = "disconnected";
     this.liveShotStartTimestamp = 0;
-    this.lastLiveResistance = 0;
-    this.lastLiveFrameTimestampMs = 0;
+    this.liveChannelTracker.reset();
     this.clearPendingUpdateFlags();
     this.notifyDeviceListeners();
   }
@@ -823,8 +826,7 @@ export class DecaidClient {
     this.scaleStatus = "disconnected";
     this.resetScaleSnapshot();
     this.liveShotStartTimestamp = 0;
-    this.lastLiveResistance = 0;
-    this.lastLiveFrameTimestampMs = 0;
+    this.liveChannelTracker.reset();
     this.clearPendingUpdateFlags();
     this.notifyDeviceListeners();
   }
@@ -1119,13 +1121,11 @@ export class DecaidClient {
           if (isBrewingPhase) {
             if (this.liveShotStartTimestamp === 0) {
               this.liveShotStartTimestamp = frameTimestampMs;
-              this.lastLiveResistance = 0;
-              this.lastLiveFrameTimestampMs = 0;
+              this.liveChannelTracker.reset();
             }
           } else if (!isExtracting && normalizedState !== "skipStep") {
             this.liveShotStartTimestamp = 0;
-            this.lastLiveResistance = 0;
-            this.lastLiveFrameTimestampMs = 0;
+            this.liveChannelTracker.reset();
           }
 
           const pressure = typeof snapshot.pressure === "number" ? snapshot.pressure : 0;
@@ -1234,25 +1234,8 @@ export class DecaidClient {
               ? Math.max(0, (frameTimestampMs - this.liveShotStartTimestamp) / 1000)
               : 0;
 
-          // Compute live puck resistance & dR/dt using actual inter-frame delta without touching simulator history
+          // Compute live puck resistance (display only); channeling detection uses LiveChannelingTracker below
           const resistance = computePuckResistance(pressure, flow);
-          const dRdt = isBrewingPhase
-            ? computeLiveResistanceRate(
-                this.lastLiveResistance,
-                resistance,
-                this.lastLiveFrameTimestampMs,
-                frameTimestampMs
-              )
-            : 0;
-          if (isBrewingPhase) {
-            if (
-              this.lastLiveFrameTimestampMs === 0 ||
-              (frameTimestampMs - this.lastLiveFrameTimestampMs) / 1000 >= 0.01
-            ) {
-              this.lastLiveResistance = resistance;
-              this.lastLiveFrameTimestampMs = frameTimestampMs;
-            }
-          }
 
           let phase: "idle" | "preinfusion" | "soak" | "extraction" | "done" = "idle";
           let stepName = "";
@@ -1320,8 +1303,13 @@ export class DecaidClient {
             phase,
             profileFrame,
             stepName: stepName || substateValue || (isExtracting ? "Extraction" : "Idle"),
-            channelDetected: dRdt < -1.5,
+            channelDetected: false,
           };
+
+          if (isBrewingPhase) {
+            const liveCheck = this.liveChannelTracker.push(point, loadChannelSensitivity());
+            point.channelDetected = liveCheck.channelDetected;
+          }
 
           this.telemetryListeners.forEach((listener) => {
             try {

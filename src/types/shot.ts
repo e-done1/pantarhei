@@ -8,6 +8,12 @@
 import type { TelemetryPoint } from "../services/telemetrySimulator.ts";
 import type { PantaBean } from "./bean.ts";
 import { formatEquipmentSummary, type ActiveEquipmentSelection } from "./equipment.ts";
+import {
+  computeDRdtSeries,
+  detectChannelingEvents,
+  loadChannelSensitivity,
+  type ChannelSensitivity,
+} from "../utils/graphAnalytics.ts";
 
 export interface ShotRecord {
   id: string;                         // UUID or timestamp slug (e.g. "shot-20261116-142201")
@@ -236,6 +242,7 @@ export function createShotRecord(params: {
   notes?: string;
   tds?: number;
   equipment?: ActiveEquipmentSelection;
+  channelSensitivity?: ChannelSensitivity;
 }): ShotRecord {
   const now = Date.now();
   const dateObj = new Date(now);
@@ -264,8 +271,19 @@ export function createShotRecord(params: {
       ? Math.round((pts.reduce((sum, pt) => sum + pt.flow, 0) / pts.length) * 10) / 10
       : 0;
 
-  const channeledCount = pts.filter((p) => p.channelDetected).length;
+  // Unify stored channeling summary with the finalized post-hoc detector so live
+  // single-frame glitches never ghost-flag shots and channelCount matches events.
+  const sensitivity = params.channelSensitivity ?? loadChannelSensitivity();
+  const dRdtSeries = computeDRdtSeries(pts);
+  const channelingEvents = detectChannelingEvents(pts, dRdtSeries, sensitivity);
+  const channeledCount = channelingEvents.length;
   const channelDetected = channeledCount > 0;
+  const syncedTelemetry = pts.map((p) => ({
+    ...p,
+    channelDetected: channelingEvents.some(
+      (ev) => Math.abs(ev.timeSeconds - p.timeSeconds) <= 0.15
+    ),
+  }));
 
   const tds = params.tds ?? 9.4;
   const ey = dose > 0 ? Math.round(((actualYield * tds) / dose) * 100) / 100 : 0;
@@ -302,7 +320,7 @@ export function createShotRecord(params: {
     rating: params.rating ?? 8.5,
     tags: params.tags || ["Sweet", "Balanced"],
     baristaNotes: params.notes || "",
-    telemetry: [...pts],
+    telemetry: syncedTelemetry,
   };
 }
 

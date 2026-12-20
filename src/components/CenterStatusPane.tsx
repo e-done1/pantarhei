@@ -75,6 +75,7 @@ interface CenterStatusPaneProps {
   baristaAvatarPresetId?: number | null;
   customerName?: string | null;
   isLiveConnected?: boolean;
+  footerControls?: React.ReactNode;
 }
 
 type SeriesVisibility = GraphSeriesVisibility;
@@ -93,6 +94,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   baristaAvatarPresetId,
   customerName,
   isLiveConnected = false,
+  footerControls,
 }) => {
   const [waterUnit, setWaterUnit] = useState<WaterDisplayUnit>(() => loadWaterDisplayUnit());
   const isPlumbed = Boolean(machine.hasRefillKit);
@@ -505,10 +507,10 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       ctx.shadowBlur = 0;
     }
 
-    // E. Derivative of Resistance (dR/dt) Curve
+    // E. Derivative of Resistance d(ln R)/dt Curve (scale-free 1/s)
     const getYDerivative = (v: number) => {
-      const clamped = Math.max(-3.0, Math.min(2.0, v));
-      return padTop + plotH - ((clamped - (-3.0)) / 5.0) * plotH;
+      const clamped = Math.max(-1.5, Math.min(1.0, v));
+      return padTop + plotH - ((clamped - (-1.5)) / 2.5) * plotH;
     };
 
     if (visibility.dRdt && dRdtSeries.length > 1) {
@@ -1173,7 +1175,12 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
                 <div className="px-2.5 py-1 rounded-xl bg-red-950/90 border border-red-500/80 text-red-200 flex items-center space-x-1.5 text-[10px] font-bold shadow-sm animate-pulse">
                   <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
                   <span>
-                    Suspected Channel ({hoveredChannelEvent.timeSeconds.toFixed(1)}s): dR/dt {hoveredChannelEvent.dRdt.toFixed(2)}
+                    Suspected Channel ({hoveredChannelEvent.timeSeconds.toFixed(1)}s): d(ln R)/dt {hoveredChannelEvent.dRdt.toFixed(2)}/s
+                    {hoveredChannelEvent.mode === "flow"
+                      ? " · flow-ctrl"
+                      : hoveredChannelEvent.mode === "pressure"
+                      ? " · pressure-ctrl"
+                      : ""}
                   </span>
                 </div>
               )}
@@ -1217,10 +1224,10 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
                 {visibility.dRdt && (
                   <div className="flex items-center space-x-1.5 col-span-2 pt-1 border-t border-white/5">
                     <div className="w-2 h-2 rounded-full bg-[#f43f5e]" />
-                    <span className="text-decent-muted">dR/dt:</span>
+                    <span className="text-decent-muted">d(ln R)/dt:</span>
                     <span className="font-bold text-rose-400">
                       {hoveredDRdt > 0 ? `+${hoveredDRdt.toFixed(2)}` : hoveredDRdt.toFixed(2)}{" "}
-                      <span className="text-[9px] font-normal text-decent-muted">bar/(ml/s)²/s</span>
+                      <span className="text-[9px] font-normal text-decent-muted">1/s</span>
                     </span>
                   </div>
                 )}
@@ -1237,9 +1244,9 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
         </div>
       </div>
 
-      {/* 4. Subtle Bottom System Readiness (right-padded for bottom-right quick buttons) */}
-      <div className="w-full flex items-center justify-between text-[11px] text-decent-muted pl-2 pr-44 pt-0.5 shrink-0 gap-2">
-        <span className="flex items-center space-x-1.5 min-w-0 truncate">
+      {/* 4. Non-Overlapping Bottom Footer: Profile Steps + Docked Barista/Guest/System Controls */}
+      <div className="w-full flex items-center justify-between text-[11px] text-decent-muted pl-1 pt-1.5 shrink-0 gap-3 min-h-[40px]">
+        <span className="flex items-center space-x-1.5 flex-1 min-w-0 truncate">
           <Layers className="w-3.5 h-3.5 text-amber-400 shrink-0" />
           {lastShotProfileSteps && lastShotProfileSteps.length > 0 ? (
             <span className="truncate">
@@ -1268,7 +1275,11 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
             <span className="truncate">Profile Steps: {stepMarkers.map((m) => m.name).join(" → ")}</span>
           )}
         </span>
-        <span className="shrink-0 hidden sm:inline">Decaid WebUI v1 · 10Hz Telemetry Buffer</span>
+        {footerControls ? (
+          <div className="shrink-0 flex items-center gap-2">{footerControls}</div>
+        ) : (
+          <span className="shrink-0 hidden sm:inline">Decaid WebUI v1 · 10Hz Telemetry Buffer</span>
+        )}
       </div>
     </div>
   );

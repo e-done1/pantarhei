@@ -257,40 +257,30 @@ test("Shot Factory: createShotRecord computes correct ratios, metrics, and chann
     updatedAt: new Date().toISOString(),
   };
 
-  const telemetry = [
-    {
-      timestamp: 1000,
-      timeSeconds: 0,
-      pressure: 2.0,
-      targetPressure: 9.0,
-      flow: 4.0,
-      targetFlow: 2.0,
-      weightFlow: 0,
-      weight: 0,
+  // Build realistic 10Hz telemetry with a real fracture at t=14.0..15.0s
+  const telemetry = Array.from({ length: 50 }, (_, i) => {
+    const t = Math.round((i * 0.25) * 100) / 100;
+    const isEnd = i === 49;
+    const isFracture = t >= 8.0 && t <= 9.0;
+    const pressure = t < 2.0 ? 2.0 : isFracture ? 6.0 : 8.5;
+    const flow = t < 2.0 ? 3.5 : isFracture ? 3.6 : 1.8;
+    return {
+      timestamp: 1000 + Math.round(t * 1000),
+      timeSeconds: isEnd ? 26.5 : t,
+      pressure,
+      targetPressure: 8.5,
+      flow,
+      targetFlow: 0,
+      weightFlow: isEnd ? 1.5 : 1.4,
+      weight: isEnd ? 36.5 : t * 1.5,
       groupTemperature: 93.0,
       targetGroupTemp: 93.0,
       steamTemperature: 150.0,
-      puckResistance: 0.5,
-      phase: "preinfusion" as const,
+      puckResistance: flow >= 0.2 ? Math.round((pressure / (flow * flow)) * 100) / 100 : 0,
+      phase: (t < 2.0 ? "preinfusion" : "extraction") as "preinfusion" | "extraction",
       channelDetected: false,
-    },
-    {
-      timestamp: 25000,
-      timeSeconds: 26.5,
-      pressure: 8.5,
-      targetPressure: 9.0,
-      flow: 1.8,
-      targetFlow: 2.0,
-      weightFlow: 1.5,
-      weight: 36.5,
-      groupTemperature: 93.0,
-      targetGroupTemp: 93.0,
-      steamTemperature: 150.0,
-      puckResistance: 3.4,
-      phase: "extraction" as const,
-      channelDetected: true,
-    },
-  ];
+    };
+  });
 
   const shot = createShotRecord({
     telemetry,
@@ -299,6 +289,7 @@ test("Shot Factory: createShotRecord computes correct ratios, metrics, and chann
     targetDose: 18.0,
     targetYield: 36.0,
     tds: 9.5,
+    channelSensitivity: "moderate",
   });
 
   assert.equal(shot.beanName, "Pink Bourbon");
@@ -312,4 +303,37 @@ test("Shot Factory: createShotRecord computes correct ratios, metrics, and chann
   assert.equal(shot.channelDetected, true, "Flags channeling detected");
   assert.equal(shot.channelCount, 1);
   assert.equal(shot.ey, 19.26); // (36.5 * 9.5) / 18 = 19.26
+
+  // Ghost-flag regression: clean shot with a stray preinfusion/bloom channelDetected=true frame
+  // must NOT be stored as channeled.
+  const ghostTelemetry = Array.from({ length: 40 }, (_, i) => {
+    const t = Math.round(i * 0.25 * 100) / 100;
+    return {
+      timestamp: 1000 + Math.round(t * 1000),
+      timeSeconds: t,
+      pressure: 2.0,
+      targetPressure: 0,
+      flow: 1.8,
+      targetFlow: 1.8,
+      weightFlow: 1.6,
+      weight: t * 1.5,
+      groupTemperature: 93.0,
+      targetGroupTemp: 93.0,
+      steamTemperature: 150.0,
+      puckResistance: 0.62,
+      phase: (t < 2.0 ? "preinfusion" : "extraction") as "preinfusion" | "extraction",
+      channelDetected: i === 2, // stray bogus live frame
+    };
+  });
+  const cleanShot = createShotRecord({
+    telemetry: ghostTelemetry,
+    bean: mockBean,
+    profileTitle: "Clean Flow",
+    targetDose: 18.0,
+    targetYield: 36.0,
+    channelSensitivity: "sensitive",
+  });
+  assert.equal(cleanShot.channelDetected, false, "Clean shot with stray frame must not be ghost-flagged");
+  assert.equal(cleanShot.channelCount, 0);
+  assert.ok(cleanShot.telemetry.every((p) => !p.channelDetected));
 });

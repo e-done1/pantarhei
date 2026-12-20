@@ -19,6 +19,11 @@ import {
 } from "lucide-react";
 import { formatEquipmentSummary } from "../types/equipment.ts";
 import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
+import {
+  computeDRdtSeries,
+  detectChannelingEvents,
+  loadChannelSensitivity,
+} from "../utils/graphAnalytics.ts";
 import type { BaristaAccount } from "../types/barista.ts";
 import type { CustomerProfile } from "../types/customer.ts";
 
@@ -210,6 +215,13 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
   const [inspectingShot, setInspectingShot] = useState<ShotRecord | null>(null);
   const [inspectCanvasTab, setInspectCanvasTab] = useState<"all" | "pressure" | "flow">("all");
   const inspectCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const inspectingChannelEvents = useMemo(() => {
+    const pts = inspectingShot?.telemetry;
+    if (!pts || pts.length < 5) return [];
+    const series = computeDRdtSeries(pts);
+    return detectChannelingEvents(pts, series, loadChannelSensitivity());
+  }, [inspectingShot]);
 
   // Editing specific shot in detail
   const [editingShot, setEditingShot] = useState<ShotRecord | null>(null);
@@ -519,18 +531,16 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
       ctx.stroke();
     }
 
-    // Channeling Flags if any
-    pts.forEach((pt) => {
-      if (pt.channelDetected) {
-        const x = padLeft + (pt.timeSeconds / maxT) * plotW;
-        const y = padTop + plotH - (pt.pressure / maxP) * plotH;
-        ctx.fillStyle = pal.channelFlag;
-        ctx.beginPath();
-        ctx.arc(x, y, 4, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    // Channeling Flags from unified post-hoc detector
+    inspectingChannelEvents.forEach((ev) => {
+      const x = padLeft + (ev.timeSeconds / maxT) * plotW;
+      const y = padTop + plotH - (ev.pressure / maxP) * plotH;
+      ctx.fillStyle = pal.channelFlag;
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fill();
     });
-  }, [inspectingShot, inspectCanvasTab, theme]);
+  }, [inspectingShot, inspectCanvasTab, theme, inspectingChannelEvents]);
 
   if (!isOpen) return null;
 
@@ -1228,10 +1238,18 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
             {/* Channeling & Integrity Feedback */}
             <div className="p-2.5 rounded-xl bg-decent-dark/50 border border-decent-border/50 flex items-center justify-between text-xs">
               <span className="text-decent-muted">Puck Integrity:</span>
-              {inspectingShot.channelDetected ? (
+              {(inspectingShot.telemetry && inspectingShot.telemetry.length >= 5
+                ? inspectingChannelEvents.length > 0
+                : inspectingShot.channelDetected) ? (
                 <span className="text-rose-400 font-bold flex items-center space-x-1">
                   <AlertTriangle className="w-3.5 h-3.5" />
-                  <span>Channeling Detected ({inspectingShot.channelCount} events)</span>
+                  <span>
+                    Channeling Detected (
+                    {inspectingShot.telemetry && inspectingShot.telemetry.length >= 5
+                      ? inspectingChannelEvents.length
+                      : inspectingShot.channelCount}{" "}
+                    events)
+                  </span>
                 </span>
               ) : (
                 <span className="text-emerald-400 font-bold flex items-center space-x-1">

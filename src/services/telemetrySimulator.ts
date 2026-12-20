@@ -7,7 +7,11 @@
 
 import type { ProfileItem } from "../types/profile.ts";
 import type { MachineActivity } from "./machineActivity.ts";
-import { computePuckResistance } from "../utils/graphAnalytics.ts";
+import {
+  computePuckResistance,
+  LiveChannelingTracker,
+  loadChannelSensitivity,
+} from "../utils/graphAnalytics.ts";
 
 export interface TelemetryPoint {
   timestamp: number;
@@ -112,6 +116,7 @@ class TelemetrySimulatorEngine {
   private currentWeightFlow = 0;
   private telemetryHistory: TelemetryPoint[] = [];
   private activeProfile: ProfileItem | null = null;
+  private liveChannelTracker = new LiveChannelingTracker();
 
   constructor() {
     this.startHeartbeat();
@@ -300,12 +305,10 @@ class TelemetrySimulatorEngine {
     }
 
     // Micro-channeling fissure event during main extraction at t ~ 14s
-    let channelDetected = false;
     if (t >= 13.6 && t <= 14.6) {
       this.currentPressure = Math.max(5.0, this.currentPressure - 1.4);
       this.currentFlow += 1.2;
       this.currentWeightFlow = this.currentFlow * 0.95;
-      channelDetected = true;
     }
 
     // Weight integration
@@ -341,8 +344,11 @@ class TelemetrySimulatorEngine {
       phase,
       profileFrame: activeFrameIndex,
       stepName,
-      channelDetected,
+      channelDetected: false,
     };
+
+    const liveCheck = this.liveChannelTracker.push(point, loadChannelSensitivity());
+    point.channelDetected = liveCheck.channelDetected;
 
     this.telemetryHistory.push(point);
 
@@ -462,6 +468,7 @@ class TelemetrySimulatorEngine {
     this.scale.weight = 0;
     this.scale.isTared = true;
     this.telemetryHistory = [];
+    this.liveChannelTracker.reset();
     this.machine.state = "espresso";
   }
 
@@ -494,6 +501,7 @@ class TelemetrySimulatorEngine {
     this.machine.pressure = 0;
     this.machine.flow = 0;
     this.scale.weightFlow = 0;
+    this.liveChannelTracker.reset();
   }
 
   public tareScale(): void {

@@ -920,4 +920,7 @@ test("computeLiveResistanceRate: divides by actual inter-frame elapsed time inst
   assert.equal(computeLiveResistanceRate(2.0, 1.5, 1000, 1000), 0);
   assert.equal(computeLiveResistanceRate(2.0, 1.5, 1000, 1005), 0);
   assert.equal(computeLiveResistanceRate(2.0, 1.5, 1050, 1000), 0);
+  // Sentinel 0 guards: undefined resistance transitioning to/from 0 must never produce spike rates
+  assert.equal(computeLiveResistanceRate(20.0, 0, 1000, 1100), 0);
+  assert.equal(computeLiveResistanceRate(0, 2.0, 1000, 1100), 0);
 });

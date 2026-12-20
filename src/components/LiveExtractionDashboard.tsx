@@ -368,10 +368,10 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
         ctx.shadowBlur = 0;
       }
 
-      // 7.5 Draw Real-Time Derivative of Resistance (dR/dt) Curve & 0 Baseline
+      // 7.5 Draw Real-Time Derivative of Resistance d(ln R)/dt Curve & 0 Baseline (scale-free 1/s)
       const getYDerivative = (v: number) => {
-        const clamped = Math.max(-3.0, Math.min(2.0, v));
-        return padTop + plotH - ((clamped - (-3.0)) / 5.0) * plotH;
+        const clamped = Math.max(-1.5, Math.min(1.0, v));
+        return padTop + plotH - ((clamped - (-1.5)) / 2.5) * plotH;
       };
 
       if (visibility.dRdt && dRdtSeries.length > 1) {
@@ -632,7 +632,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
 
           {/* Phase & Channel Alert */}
           <div className="flex items-center space-x-3 shrink-0">
-            {(currentPoint?.channelDetected || (visibility.channelFlags && channelingEvents.length > 0)) && (
+            {visibility.channelFlags && (channelingEvents.length > 0 || Boolean(currentPoint?.channelDetected)) && (
               <span className="flex items-center space-x-1 text-red-400 bg-red-950/80 px-2 py-0.5 rounded border border-red-500 animate-pulse text-[11px] font-bold">
                 <AlertTriangle className="w-3 h-3" />
                 <span>Channel Alert</span>

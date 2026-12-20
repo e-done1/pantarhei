@@ -472,8 +472,8 @@ export async function generateShotCardBlob(
   const getYFlow = (f: number) => plotTop + plotH - (f / maxF) * plotH;
   const getYWeight = (w: number) => plotTop + plotH - (w / maxW) * plotH;
   const getYDerivative = (v: number) => {
-    const clamped = Math.max(-3.0, Math.min(2.0, v));
-    return plotTop + plotH - ((clamped - (-3.0)) / 5.0) * plotH;
+    const clamped = Math.max(-1.5, Math.min(1.0, v));
+    return plotTop + plotH - ((clamped - (-1.5)) / 2.5) * plotH;
   };
 
   // Horizontal grid lines & Y-axis scales

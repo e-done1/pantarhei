@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { ChevronLeft, ChevronRight, LogOut, Moon, Plus, Scale, Settings, User, Users, X, AlertTriangle } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, LogOut, Moon, Plus, Scale, Settings, SlidersHorizontal, User, Users, X, AlertTriangle } from "lucide-react";
 import { decaid, exitDecaidSkin } from "./services/decaidConnection.ts";
 import { decaidStore } from "./services/decaidStore.ts";
 import {
@@ -776,6 +776,7 @@ export function App() {
     barista: BaristaAccount | null;
   }>({ isOpen: false, barista: null });
   const [isCustomerDrawerOpen, setIsCustomerDrawerOpen] = useState(false);
+  const [isSystemDrawerOpen, setIsSystemDrawerOpen] = useState(false);
   const [qrScannerState, setQrScannerState] = useState<{
     isOpen: boolean;
     mode: "any" | "barista" | "customer";
@@ -4760,6 +4761,119 @@ export function App() {
     };
   }, []);
 
+  const canShowBottomControls =
+    !isExtracting &&
+    mainPaneView === "graph" &&
+    !isSettingsOpen &&
+    !showSummaryModal &&
+    editingPresetSlot === null &&
+    !isDevicePopoverOpen;
+
+  useEffect(() => {
+    if (!canShowBottomControls && isSystemDrawerOpen) {
+      setIsSystemDrawerOpen(false);
+    }
+  }, [canShowBottomControls, isSystemDrawerOpen]);
+
+  useEffect(() => {
+    if (!isSystemDrawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsSystemDrawerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isSystemDrawerOpen]);
+
+  const bottomQuickControls = (
+    <>
+      {FEATURE_BARISTA_USERS_ENABLED && (
+        <button
+          type="button"
+          onClick={() => {
+            setIsSystemDrawerOpen(false);
+            setIsBaristaSwitcherOpen(true);
+          }}
+          aria-label="Barista Account"
+          title={
+            activeBarista
+              ? `Active Barista: ${activeBarista.name}`
+              : "Add or Switch Barista"
+          }
+          className="h-9 sm:h-10 px-2.5 rounded-xl bg-decent-surface/95 hover:bg-amber-950/60 border border-amber-400/60 text-amber-300 hover:text-amber-200 flex items-center gap-2 shadow-md active:scale-95 transition-all cursor-pointer shrink-0"
+        >
+          {activeBarista ? (
+            <BaristaAvatarBadge
+              name={activeBarista.name}
+              initials={activeBarista.initials}
+              avatar={activeBarista.avatar}
+              accentColor={activeBarista.accentColor}
+              isAdmin={activeBarista.isAdmin}
+              sizePx={24}
+            />
+          ) : (
+            <span className="relative flex items-center justify-center">
+              <User className="w-4 h-4" />
+              <Plus className="w-2.5 h-2.5 absolute -top-1 -right-1.5 text-amber-400" />
+            </span>
+          )}
+          <span className="text-xs font-semibold max-w-[92px] truncate hidden sm:inline">
+            {activeBarista ? activeBarista.name : "Barista"}
+          </span>
+        </button>
+      )}
+
+      {FEATURE_CUSTOMERS_ENABLED && (
+        <button
+          type="button"
+          onClick={() => {
+            setIsSystemDrawerOpen(false);
+            setIsCustomerDrawerOpen(true);
+          }}
+          aria-label="Customers (Drinkers)"
+          title={
+            activeCustomer
+              ? `Serving: ${activeCustomer.fullName}`
+              : "Customers (Drinkers)"
+          }
+          className="h-9 sm:h-10 px-2.5 rounded-xl bg-decent-surface/95 hover:bg-emerald-950/60 border border-emerald-400/60 text-emerald-300 hover:text-emerald-200 flex items-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer shrink-0"
+        >
+          <Users className="w-4 h-4 shrink-0" />
+          <span className="text-xs font-semibold max-w-[92px] truncate hidden sm:inline">
+            {activeCustomer ? activeCustomer.fullName : "Guest"}
+          </span>
+          {activeCustomer && (
+            <span className="px-1.5 py-0.5 rounded-full bg-emerald-500 text-black text-[9px] font-bold leading-none shrink-0">
+              {activeCustomer.fullName.slice(0, 2).toUpperCase()}
+            </span>
+          )}
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={() => setIsSystemDrawerOpen((prev) => !prev)}
+        aria-label="System Controls"
+        aria-expanded={isSystemDrawerOpen}
+        title="Open System Controls (Sleep, Settings, Exit)"
+        className={`h-9 sm:h-10 px-3 rounded-xl border flex items-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer shrink-0 ${
+          isSystemDrawerOpen
+            ? "bg-sky-500/20 border-sky-400 text-sky-200"
+            : "bg-decent-surface/95 hover:bg-slate-800 border-sky-400/60 text-sky-300 hover:text-white"
+        }`}
+      >
+        <SlidersHorizontal className="w-4 h-4 shrink-0" />
+        <span className="text-xs font-semibold">System</span>
+        {isSystemDrawerOpen ? (
+          <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+        ) : (
+          <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+        )}
+      </button>
+    </>
+  );
+
   return (
     <div className="relative w-screen h-screen overflow-hidden flex flex-col bg-decent-dark text-decent-text">
       {/* 1. Ambient Blue Fluid Canvas Background (Confined to Middle & Right Panes) */}
@@ -4991,31 +5105,38 @@ export function App() {
             <div className="flex-1 min-w-0 h-full p-2 lg:p-3 overflow-hidden flex flex-col min-h-0">
               {mainPaneView === "graph" && (
                 isSimplicityMode ? (
-                  <SimplicityMainPane
-                    machine={machine}
-                    isWarmingUp={isWarmingUp}
-                    presets={simplicityPresets}
-                    activePresetSlot={activePresetSlot}
-                    onActivatePreset={handleActivatePreset}
-                    onEditPreset={(slotIdx) => setEditingPresetSlot(slotIdx)}
-                    lastShotSummary={lastShotSummary}
-                    lastShotBean={lastShotBean}
-                    lastShotProfileTitle={lastShotProfileTitle}
-                    onOpenSummaryModal={() => setShowSummaryModal(true)}
-                    activeBeanName={activeBean?.name}
-                    activeProfileTitle={activeProfileTitle}
-                    activeDose={coffeeConfig.dose}
-                    activeTargetYield={coffeeConfig.targetYield}
-                    theme={theme}
-                    pngConfig={pngCardConfig}
-                    baristaName={activeBarista?.name}
-                    baristaAvatarPresetId={
-                      activeBarista?.avatar.kind === "cartoon"
-                        ? activeBarista.avatar.presetId
-                        : undefined
-                    }
-                    customerName={activeCustomer?.fullName}
-                  />
+                  <div className="flex-1 min-h-0 flex flex-col gap-2">
+                    <div className="flex-1 min-h-0 overflow-hidden">
+                      <SimplicityMainPane
+                        machine={machine}
+                        isWarmingUp={isWarmingUp}
+                        presets={simplicityPresets}
+                        activePresetSlot={activePresetSlot}
+                        onActivatePreset={handleActivatePreset}
+                        onEditPreset={(slotIdx) => setEditingPresetSlot(slotIdx)}
+                        lastShotSummary={lastShotSummary}
+                        lastShotBean={lastShotBean}
+                        lastShotProfileTitle={lastShotProfileTitle}
+                        onOpenSummaryModal={() => setShowSummaryModal(true)}
+                        activeBeanName={activeBean?.name}
+                        activeProfileTitle={activeProfileTitle}
+                        activeDose={coffeeConfig.dose}
+                        activeTargetYield={coffeeConfig.targetYield}
+                        theme={theme}
+                        pngConfig={pngCardConfig}
+                        baristaName={activeBarista?.name}
+                        baristaAvatarPresetId={
+                          activeBarista?.avatar.kind === "cartoon"
+                            ? activeBarista.avatar.presetId
+                            : undefined
+                        }
+                        customerName={activeCustomer?.fullName}
+                      />
+                    </div>
+                    <div className="w-full flex items-center justify-end gap-2 shrink-0 pt-0.5">
+                      {bottomQuickControls}
+                    </div>
+                  </div>
                 ) : (
                   <CenterStatusPane
                     machine={machine}
@@ -5043,6 +5164,7 @@ export function App() {
                     }
                     customerName={activeCustomer?.fullName}
                     isLiveConnected={machineStatus === "connected"}
+                    footerControls={bottomQuickControls}
                   />
                 )
               )}
@@ -5426,104 +5548,81 @@ export function App() {
         </div>
       )}
 
-      {/* Fixed Bottom-Right Quick Action Buttons (Right-to-Left: Exit, Settings, Sleep + vertical Barista/Customer stack above Exit) */}
-      {!isExtracting &&
-        mainPaneView === "graph" &&
-        !isSettingsOpen &&
-        !showSummaryModal &&
-        editingPresetSlot === null &&
-        !isDevicePopoverOpen && (
-        <div
-          className="fixed bottom-4 right-5 z-30 flex items-end gap-3.5"
-          aria-label="Quick System Controls"
-        >
-          <button
-            type="button"
-            onClick={() => setManualScreensaverCount((c) => c + 1)}
-            disabled={isMachineActive}
-            aria-label="Sleep (Screensaver)"
-            title="Trigger Screensaver (Sleep)"
-            className="w-[88px] h-[88px] sm:w-24 sm:h-24 rounded-full bg-slate-900/90 hover:bg-indigo-950/90 border-2 border-indigo-400/75 text-indigo-300 hover:text-indigo-200 flex items-center justify-center shadow-xl backdrop-blur-md active:scale-95 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+      {/* Pop-Up System Controls Drawer (anchored above bottom-right footer bar; zero graph overlap) */}
+      {canShowBottomControls && isSystemDrawerOpen && (
+        <>
+          <div
+            className="fixed inset-0 z-40 bg-black/25 backdrop-blur-[1px]"
+            onClick={() => setIsSystemDrawerOpen(false)}
+          />
+          <div
+            role="dialog"
+            aria-label="Quick System Controls"
+            className="fixed bottom-16 right-4 z-50 w-[300px] sm:w-[320px] rounded-2xl bg-decent-surface/95 border border-decent-border shadow-2xl backdrop-blur-md p-3.5"
           >
-            <Moon className="w-10 h-10" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleOpenSettingsWithTab("appearance")}
-            aria-label="Open Settings"
-            title="Settings"
-            className="w-[88px] h-[88px] sm:w-24 sm:h-24 rounded-full bg-slate-900/90 hover:bg-slate-800 border-2 border-sky-400/75 text-sky-300 hover:text-white flex items-center justify-center shadow-xl backdrop-blur-md active:scale-95 transition-all cursor-pointer"
-          >
-            <Settings className="w-10 h-10" />
-          </button>
-
-          {/* Rightmost Vertical Column: Customer (top) -> Barista (middle) -> Exit (bottom) */}
-          <div className="flex flex-col items-center gap-3.5">
-            {FEATURE_CUSTOMERS_ENABLED && (
+            <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-decent-border/60">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-white">
+                  System Controls
+                </h3>
+                <p className="text-[10px] text-decent-muted">Machine &amp; App Actions</p>
+              </div>
               <button
                 type="button"
-                onClick={() => setIsCustomerDrawerOpen(true)}
-                aria-label="Customers (Drinkers)"
-                title={
-                  activeCustomer
-                    ? `Serving: ${activeCustomer.fullName}`
-                    : "Customers (Drinkers)"
-                }
-                className="relative w-[88px] h-[88px] sm:w-24 sm:h-24 rounded-full bg-slate-900/90 hover:bg-emerald-950/90 border-2 border-emerald-400/75 text-emerald-300 hover:text-emerald-200 flex items-center justify-center shadow-xl backdrop-blur-md active:scale-95 transition-all cursor-pointer"
+                onClick={() => setIsSystemDrawerOpen(false)}
+                aria-label="Close System Controls"
+                className="w-7 h-7 rounded-lg bg-decent-dark/70 hover:bg-slate-800 border border-decent-border/60 text-decent-muted hover:text-white flex items-center justify-center cursor-pointer"
               >
-                <Users className="w-10 h-10" />
-                {activeCustomer && (
-                  <span className="absolute -top-1 -right-1 px-2 py-0.5 rounded-full bg-emerald-500 text-black text-[10px] font-bold shadow">
-                    {activeCustomer.fullName.slice(0, 2).toUpperCase()}
-                  </span>
-                )}
+                <X className="w-3.5 h-3.5" />
               </button>
-            )}
+            </div>
 
-            {FEATURE_BARISTA_USERS_ENABLED && (
+            <div className="grid grid-cols-3 gap-2.5">
               <button
                 type="button"
-                onClick={() => setIsBaristaSwitcherOpen(true)}
-                aria-label="Barista Account"
-                title={
-                  activeBarista
-                    ? `Active Barista: ${activeBarista.name}`
-                    : "Add or Switch Barista"
-                }
-                className="relative w-[88px] h-[88px] sm:w-24 sm:h-24 rounded-full bg-slate-900/90 hover:bg-amber-950/90 border-2 border-amber-400/75 text-amber-300 hover:text-amber-200 flex items-center justify-center shadow-xl backdrop-blur-md active:scale-95 transition-all cursor-pointer"
+                onClick={() => {
+                  setIsSystemDrawerOpen(false);
+                  setManualScreensaverCount((c) => c + 1);
+                }}
+                disabled={isMachineActive}
+                aria-label="Sleep (Screensaver)"
+                title="Trigger Screensaver (Sleep)"
+                className="flex flex-col items-center justify-center gap-1.5 py-3.5 px-2 rounded-xl bg-decent-dark/80 hover:bg-indigo-950/70 border border-indigo-400/60 text-indigo-300 hover:text-indigo-200 shadow-md active:scale-95 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                {activeBarista ? (
-                  <BaristaAvatarBadge
-                    name={activeBarista.name}
-                    initials={activeBarista.initials}
-                    avatar={activeBarista.avatar}
-                    accentColor={activeBarista.accentColor}
-                    isAdmin={activeBarista.isAdmin}
-                    sizePx={72}
-                  />
-                ) : (
-                  <>
-                    <User className="w-10 h-10" />
-                    <span className="absolute -top-1 -right-1 w-6 h-6 rounded-full bg-amber-500 text-black flex items-center justify-center shadow">
-                      <Plus className="w-4 h-4" />
-                    </span>
-                  </>
-                )}
+                <Moon className="w-6 h-6" />
+                <span className="text-[11px] font-semibold">Sleep</span>
               </button>
-            )}
 
-            <button
-              type="button"
-              onClick={() => exitDecaidSkin()}
-              aria-label="Exit PantaRhei"
-              title="Exit PantaRhei to Decaid"
-              className="w-[88px] h-[88px] sm:w-24 sm:h-24 rounded-full bg-slate-900/90 hover:bg-rose-950/90 border-2 border-rose-500/75 text-rose-300 hover:text-rose-200 flex items-center justify-center shadow-xl backdrop-blur-md active:scale-95 transition-all cursor-pointer"
-            >
-              <LogOut className="w-10 h-10" />
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsSystemDrawerOpen(false);
+                  handleOpenSettingsWithTab("appearance");
+                }}
+                aria-label="Open Settings"
+                title="Settings"
+                className="flex flex-col items-center justify-center gap-1.5 py-3.5 px-2 rounded-xl bg-decent-dark/80 hover:bg-slate-800 border border-sky-400/60 text-sky-300 hover:text-white shadow-md active:scale-95 transition-all cursor-pointer"
+              >
+                <Settings className="w-6 h-6" />
+                <span className="text-[11px] font-semibold">Settings</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsSystemDrawerOpen(false);
+                  exitDecaidSkin();
+                }}
+                aria-label="Exit PantaRhei"
+                title="Exit PantaRhei to Decaid"
+                className="flex flex-col items-center justify-center gap-1.5 py-3.5 px-2 rounded-xl bg-decent-dark/80 hover:bg-rose-950/70 border border-rose-500/60 text-rose-300 hover:text-rose-200 shadow-md active:scale-95 transition-all cursor-pointer"
+              >
+                <LogOut className="w-6 h-6" />
+                <span className="text-[11px] font-semibold">Exit</span>
+              </button>
+            </div>
           </div>
-        </div>
+        </>
       )}
 
       {/* Post-Shot Summary Modal */}
