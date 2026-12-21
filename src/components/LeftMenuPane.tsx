@@ -41,6 +41,7 @@ import {
 } from "../types/maintenance.ts";
 import type { ProfileItem } from "../types/profile.ts";
 import type { MachineActivity } from "../services/machineActivity.ts";
+import type { SetupAttentionIndicators } from "../types/setupProgress.ts";
 import type {
   ActiveDrinkRun,
   DecaidSteamRecord,
@@ -96,6 +97,7 @@ interface LeftMenuPaneProps {
   onStartDescale?: () => Promise<{ ok: boolean; error?: string }>;
   onStopMachine?: () => Promise<boolean> | void;
   machineActivity?: MachineActivity;
+  setupIndicators?: SetupAttentionIndicators;
   activeEquipment?: ActiveEquipmentSelection;
   onOpenEquipmentSelection?: () => void;
   onOpenSettingsEquipment?: () => void;
@@ -149,6 +151,7 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
   onStartDescale,
   onStopMachine,
   machineActivity,
+  setupIndicators,
   activeEquipment,
   onOpenEquipmentSelection,
   onOpenSettingsEquipment,
@@ -400,12 +403,23 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
           <button
             type="button"
             onClick={() => onTabChange("maintenance")}
-            className={`flex items-center justify-center py-2 px-1 rounded-lg text-xs font-bold transition-all duration-200 cursor-pointer ${
+            title={
+              setupIndicators?.maintenance
+                ? "Configure Group Head Cleaning & Descale reminders"
+                : "Maintenance & Cleaning"
+            }
+            className={`relative flex items-center justify-center py-2 px-1 rounded-lg text-xs font-bold transition-all duration-200 cursor-pointer ${
               activeTab === "maintenance"
                 ? "bg-emerald-400 text-slate-950 font-black shadow-md border border-emerald-300"
                 : "text-slate-200 hover:text-white hover:bg-slate-800/60 font-semibold"
             }`}
           >
+            {setupIndicators?.maintenance && (
+              <span
+                aria-hidden="true"
+                className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-slate-950 shadow-[0_0_8px_rgba(244,63,94,0.85)] pointer-events-none"
+              />
+            )}
             <Wrench className={`w-4 h-4 mr-1 shrink-0 ${activeTab === "maintenance" ? "text-slate-950 stroke-[2.5]" : "text-emerald-400"}`} />
             <span>Clean</span>
           </button>
@@ -804,9 +818,19 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                       onOpenSettings();
                     }
                   }}
-                  className="p-1 rounded-md text-decent-muted hover:text-amber-300 hover:bg-decent-dark transition-colors cursor-pointer"
-                  title="Configure Equipment Catalog in Settings"
+                  className="relative p-1 rounded-md text-decent-muted hover:text-amber-300 hover:bg-decent-dark transition-colors cursor-pointer"
+                  title={
+                    setupIndicators?.gear
+                      ? "Configure Equipment & Puck Prep Catalog in Settings (initial setup recommended)"
+                      : "Configure Equipment Catalog in Settings"
+                  }
                 >
+                  {setupIndicators?.gear && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-slate-950 shadow-[0_0_8px_rgba(244,63,94,0.85)] pointer-events-none"
+                    />
+                  )}
                   <SettingsIcon className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -1691,9 +1715,24 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
         <button
           type="button"
           onClick={onOpenSettings}
-          className="flex flex-col items-center justify-center py-2 lg:py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 hover:text-white text-xs font-bold transition-all cursor-pointer active:scale-95 shadow-sm"
-          title="Open Settings"
+          className="relative flex flex-col items-center justify-center py-2 lg:py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 hover:text-white text-xs font-bold transition-all cursor-pointer active:scale-95 shadow-sm"
+          title={
+            setupIndicators?.settings
+              ? `Initial setup recommended: ${[
+                  setupIndicators.gear ? "Gear & Prep" : null,
+                  setupIndicators.maintenance ? "Maintenance triggers" : null,
+                ]
+                  .filter(Boolean)
+                  .join(", ")}`
+              : "Open Settings"
+          }
         >
+          {setupIndicators?.settings && (
+            <span
+              aria-hidden="true"
+              className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-slate-950 shadow-[0_0_8px_rgba(244,63,94,0.85)] pointer-events-none"
+            />
+          )}
           <Sliders className="w-4 h-4 mb-0.5 text-purple-400 shrink-0" />
           <span>Settings</span>
         </button>

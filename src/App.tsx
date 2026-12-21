@@ -214,6 +214,15 @@ import {
   saveMaintenanceConfig,
   getMaintenanceStatus,
 } from "./types/maintenance.ts";
+import {
+  SETUP_PROGRESS_STORAGE_KEY,
+  SETUP_PROGRESS_STORE_KEY,
+  loadInitialSetupProgress,
+  saveInitialSetupProgress,
+  mergeInitialSetupProgress,
+  computeSetupAttentionIndicators,
+  type InitialSetupProgress,
+} from "./types/setupProgress.ts";
 import type { SystemVersionInfo, MachineConnectionStatus, ScaleConnectionStatus } from "./types/device.ts";
 import {
   loadEquipmentInventory,
@@ -978,6 +987,28 @@ export function App() {
 
   // Machine Maintenance Configuration State & live 60s overdue clock
   const [machineMaintenanceConfig, setMachineMaintenanceConfig] = useState<MachineMaintenanceConfig>(loadMaintenanceConfig);
+  const [setupProgress, setSetupProgress] = useState<InitialSetupProgress>(loadInitialSetupProgress);
+  const markSetupConfigured = useCallback((field: keyof InitialSetupProgress) => {
+    setSetupProgress((prev) => {
+      if (prev[field]) return prev;
+      const next = { ...prev, [field]: true };
+      saveInitialSetupProgress(next);
+      void decaidStore.set(SETUP_PROGRESS_STORE_KEY, next, {
+        legacyLocalKey: SETUP_PROGRESS_STORAGE_KEY,
+      });
+      return next;
+    });
+  }, []);
+  const setupIndicators = useMemo(
+    () =>
+      computeSetupAttentionIndicators({
+        progress: setupProgress,
+        baristasCount: baristas.length,
+        customersCount: customers.length,
+      }),
+    [setupProgress, baristas.length, customers.length]
+  );
+
   const [maintenanceClockTick, setMaintenanceClockTick] = useState<number>(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setMaintenanceClockTick(Date.now()), 60_000);
@@ -991,6 +1022,7 @@ export function App() {
   const handleMaintenanceConfigChange = (newCfg: MachineMaintenanceConfig) => {
     setMachineMaintenanceConfig(newCfg);
     saveMaintenanceConfig(newCfg);
+    markSetupConfigured("maintenanceConfigured");
     setMaintenanceClockTick(Date.now());
   };
 
@@ -1734,11 +1766,13 @@ export function App() {
   const handleEquipmentSelectionChange = (newSelection: ActiveEquipmentSelection) => {
     setActiveEquipment(newSelection);
     saveActiveEquipment(newSelection);
+    markSetupConfigured("gearConfigured");
   };
 
   const handleEquipmentInventoryChange = (newInv: EquipmentInventory) => {
     setEquipmentInventory(newInv);
     saveEquipmentInventory(newInv);
+    markSetupConfigured("gearConfigured");
   };
 
   const handleOpenSettingsWithTab = (
@@ -2041,8 +2075,9 @@ export function App() {
   const handleUpdateBaristaToolOverrides = useCallback(
     (baristaId: string, updater: (barista: BaristaAccount) => BaristaAccount) => {
       persistBaristas(baristas.map((b) => (b.id === baristaId ? updater(b) : b)));
+      markSetupConfigured("gearConfigured");
     },
-    [baristas, persistBaristas]
+    [baristas, persistBaristas, markSetupConfigured]
   );
 
   const handleSaveCustomer = useCallback(
@@ -3085,6 +3120,7 @@ export function App() {
         saveEquipmentInventory(updated);
         return updated;
       });
+      markSetupConfigured("gearConfigured");
     }
 
     if (data.activeEquipment) {
@@ -3100,6 +3136,7 @@ export function App() {
         saveActiveEquipment(updated);
         return updated;
       });
+      markSetupConfigured("gearConfigured");
     }
 
     // Cockpit transition from latest shot
@@ -3392,6 +3429,22 @@ export function App() {
       if (cancelled || snap.status !== "ok") return;
       kvHydratedRef.current = true;
       const remote = snap.data;
+
+      if (remote[SETUP_PROGRESS_STORE_KEY] && typeof remote[SETUP_PROGRESS_STORE_KEY] === "object") {
+        setSetupProgress((prev) => {
+          const merged = mergeInitialSetupProgress(
+            prev,
+            remote[SETUP_PROGRESS_STORE_KEY] as Partial<InitialSetupProgress>
+          );
+          if (
+            merged.gearConfigured !== prev.gearConfigured ||
+            merged.maintenanceConfigured !== prev.maintenanceConfigured
+          ) {
+            saveInitialSetupProgress(merged);
+          }
+          return merged;
+        });
+      }
 
       if (remote[THEME_STORE_KEY] === "light" || remote[THEME_STORE_KEY] === "dark") {
         const nextTheme = normalizeAppTheme(remote[THEME_STORE_KEY]);
@@ -4960,10 +5013,18 @@ export function App() {
           title={
             activeBarista
               ? `Active Barista: ${activeBarista.name}`
+              : setupIndicators.barista
+              ? "Add or Switch Barista · Setup recommended"
               : "Add or Switch Barista"
           }
-          className="h-9 sm:h-10 px-2.5 rounded-xl bg-decent-surface/95 hover:bg-amber-950/60 border border-amber-400/60 text-amber-300 hover:text-amber-200 flex items-center gap-2 shadow-md active:scale-95 transition-all cursor-pointer shrink-0"
+          className="relative h-9 sm:h-10 px-2.5 rounded-xl bg-decent-surface/95 hover:bg-amber-950/60 border border-amber-400/60 text-amber-300 hover:text-amber-200 flex items-center gap-2 shadow-md active:scale-95 transition-all cursor-pointer shrink-0"
         >
+          {setupIndicators.barista && (
+            <span
+              aria-hidden="true"
+              className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-slate-950 shadow-[0_0_8px_rgba(244,63,94,0.85)] pointer-events-none"
+            />
+          )}
           {activeBarista ? (
             <BaristaAvatarBadge
               name={activeBarista.name}
@@ -4996,10 +5057,18 @@ export function App() {
           title={
             activeCustomer
               ? `Serving: ${activeCustomer.fullName}`
+              : setupIndicators.customers
+              ? "Customers (Drinkers) · Setup recommended"
               : "Customers (Drinkers)"
           }
-          className="h-9 sm:h-10 px-2.5 rounded-xl bg-decent-surface/95 hover:bg-emerald-950/60 border border-emerald-400/60 text-emerald-300 hover:text-emerald-200 flex items-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer shrink-0"
+          className="relative h-9 sm:h-10 px-2.5 rounded-xl bg-decent-surface/95 hover:bg-emerald-950/60 border border-emerald-400/60 text-emerald-300 hover:text-emerald-200 flex items-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer shrink-0"
         >
+          {setupIndicators.customers && (
+            <span
+              aria-hidden="true"
+              className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-slate-950 shadow-[0_0_8px_rgba(244,63,94,0.85)] pointer-events-none"
+            />
+          )}
           <Users className="w-4 h-4 shrink-0" />
           <span className="text-xs font-semibold max-w-[92px] truncate hidden sm:inline">
             {activeCustomer ? activeCustomer.fullName : "Guest"}
@@ -5017,13 +5086,23 @@ export function App() {
         onClick={() => setIsSystemDrawerOpen((prev) => !prev)}
         aria-label="System Controls"
         aria-expanded={isSystemDrawerOpen}
-        title="Open System Controls (Sleep, Settings, Exit)"
-        className={`h-9 sm:h-10 px-3 rounded-xl border flex items-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer shrink-0 ${
+        title={
+          setupIndicators.settings
+            ? "Open System Controls (Initial setup recommended in Settings)"
+            : "Open System Controls (Sleep, Settings, Exit)"
+        }
+        className={`relative h-9 sm:h-10 px-3 rounded-xl border flex items-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer shrink-0 ${
           isSystemDrawerOpen
             ? "bg-sky-500/20 border-sky-400 text-sky-200"
             : "bg-decent-surface/95 hover:bg-slate-800 border-sky-400/60 text-sky-300 hover:text-white"
         }`}
       >
+        {setupIndicators.settings && (
+          <span
+            aria-hidden="true"
+            className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-slate-950 shadow-[0_0_8px_rgba(244,63,94,0.85)] pointer-events-none"
+          />
+        )}
         <SlidersHorizontal className="w-4 h-4 shrink-0" />
         <span className="text-xs font-semibold">System</span>
         {isSystemDrawerOpen ? (
@@ -5263,6 +5342,7 @@ export function App() {
                 onStartDescale={handleStartDescale}
                 onStopMachine={handleStopMachine}
                 machineActivity={machineActivity}
+                setupIndicators={setupIndicators}
                 activeEquipment={activeEquipment}
                 onOpenEquipmentSelection={() => setMainPaneView((v) => (v === "equipment" ? "graph" : "equipment"))}
                 onOpenSettingsEquipment={() => handleOpenSettingsWithTab("equipment")}
@@ -5814,9 +5894,19 @@ export function App() {
                   handleOpenSettingsWithTab("appearance");
                 }}
                 aria-label="Open Settings"
-                title="Settings"
-                className="flex flex-col items-center justify-center gap-1.5 py-3.5 px-2 rounded-xl bg-decent-dark/80 hover:bg-slate-800 border border-sky-400/60 text-sky-300 hover:text-white shadow-md active:scale-95 transition-all cursor-pointer"
+                title={
+                  setupIndicators.settings
+                    ? "Settings · Complete initial Gear & Prep / Maintenance setup"
+                    : "Settings"
+                }
+                className="relative flex flex-col items-center justify-center gap-1.5 py-3.5 px-2 rounded-xl bg-decent-dark/80 hover:bg-slate-800 border border-sky-400/60 text-sky-300 hover:text-white shadow-md active:scale-95 transition-all cursor-pointer"
               >
+                {setupIndicators.settings && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-slate-950 shadow-[0_0_8px_rgba(244,63,94,0.85)] pointer-events-none"
+                  />
+                )}
                 <Settings className="w-6 h-6" />
                 <span className="text-[11px] font-semibold">Settings</span>
               </button>
@@ -5966,6 +6056,9 @@ export function App() {
         onMaintenanceConfigChange={handleMaintenanceConfigChange}
         onNavigateToMaintenanceContext={handleNavigateToMaintenanceContext}
         availableCleaningProfiles={availableCleaningProfiles}
+        setupIndicators={setupIndicators}
+        onMarkGearConfigured={() => markSetupConfigured("gearConfigured")}
+        onMarkMaintenanceConfigured={() => markSetupConfigured("maintenanceConfigured")}
         initialTab={settingsInitialTab}
         onImportData={handleImportMigratedData}
         pngCardConfig={pngCardConfig}

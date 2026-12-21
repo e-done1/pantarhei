@@ -179,6 +179,7 @@ import {
   getMaintenanceStatus,
   formatTimeAgo,
 } from "../types/maintenance.ts";
+import type { SetupAttentionIndicators } from "../types/setupProgress.ts";
 import { normalizeAppTheme, type AppTheme } from "../utils/themePalette.ts";
 import { BaristaAvatarBadge, resolveBaristaAvatarDataUrl } from "./BaristaAvatarBadge.tsx";
 import { generateShotCardBlob } from "../services/shotCardGenerator.ts";
@@ -253,6 +254,9 @@ interface SettingsModalProps {
   onMaintenanceConfigChange?: (config: MachineMaintenanceConfig) => void;
   onNavigateToMaintenanceContext?: (actionType: "cleaning" | "descale") => void;
   availableCleaningProfiles?: ProfileItem[];
+  setupIndicators?: SetupAttentionIndicators;
+  onMarkGearConfigured?: () => void;
+  onMarkMaintenanceConfigured?: () => void;
   initialTab?: "appearance" | "png_card" | "baristas" | "customers" | "screensaver" | "pairing" | "plugins" | "ai" | "backup" | "equipment";
   onImportData?: (data: any) => void;
   pngCardConfig?: PngCardConfig;
@@ -318,6 +322,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onMaintenanceConfigChange,
   onNavigateToMaintenanceContext,
   availableCleaningProfiles = [],
+  setupIndicators,
+  onMarkGearConfigured,
+  onMarkMaintenanceConfigured,
   initialTab = "appearance",
   onImportData,
   pngCardConfig: propsPngCardConfig,
@@ -1597,12 +1604,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <button
               type="button"
               onClick={() => { setActiveTab("baristas"); setSelectedPluginConfigId(null); }}
-              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
+              className={`relative py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
                 activeTab === "baristas"
                   ? "bg-amber-500/30 text-amber-300 border border-amber-500/50 shadow-sm"
                   : "text-decent-muted hover:text-white"
               }`}
             >
+              {setupIndicators?.barista && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-slate-950 pointer-events-none"
+                />
+              )}
               <User className="w-3.5 h-3.5" />
               <span>Baristas ({baristas.length})</span>
             </button>
@@ -1610,12 +1623,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <button
               type="button"
               onClick={() => { setActiveTab("customers"); setSelectedPluginConfigId(null); }}
-              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
+              className={`relative py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
                 activeTab === "customers"
                   ? "bg-emerald-500/30 text-emerald-300 border border-emerald-500/50 shadow-sm"
                   : "text-decent-muted hover:text-white"
               }`}
             >
+              {setupIndicators?.customers && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-slate-950 pointer-events-none"
+                />
+              )}
               <Users className="w-3.5 h-3.5" />
               <span>Customers ({customers.length})</span>
             </button>
@@ -1638,12 +1657,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <button
               type="button"
               onClick={() => { setActiveTab("equipment"); setSelectedPluginConfigId(null); }}
-              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
+              className={`relative py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
                 activeTab === "equipment"
                   ? "bg-amber-500/30 text-amber-300 border border-amber-500/50 shadow-sm"
                   : "text-decent-muted hover:text-white"
               }`}
             >
+              {setupIndicators?.gear && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-slate-950 pointer-events-none"
+                />
+              )}
               <Wrench className="w-3.5 h-3.5" />
               <span>Equipment</span>
             </button>
@@ -1651,12 +1676,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <button
               type="button"
               onClick={() => { setActiveTab("pairing"); setSelectedPluginConfigId(null); }}
-              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
+              className={`relative py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
                 activeTab === "pairing"
                   ? "bg-sky-500/30 text-sky-300 border border-sky-500/50 shadow-sm"
                   : "text-decent-muted hover:text-white"
               }`}
             >
+              {setupIndicators?.maintenance && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-slate-950 pointer-events-none"
+                />
+              )}
               <Bluetooth className="w-3.5 h-3.5" />
               <span>Pairing</span>
             </button>
@@ -2717,6 +2748,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </span>
               </div>
 
+              {setupIndicators?.maintenance && (
+                <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/40 flex items-center justify-between gap-3">
+                  <span className="text-[11px] text-rose-200 leading-snug">
+                    Initial setup recommended: review your cleaning &amp; descale reminder intervals or confirm the defaults (2 days / 2 months).
+                  </span>
+                  {onMarkMaintenanceConfigured && (
+                    <button
+                      type="button"
+                      onClick={onMarkMaintenanceConfigured}
+                      className="px-2.5 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-500/35 border border-rose-400/60 text-rose-100 text-[11px] font-bold whitespace-nowrap cursor-pointer shrink-0 transition-colors"
+                    >
+                      Confirm Defaults
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* Group Head Cleaning Reminder */}
               <div className="p-3.5 rounded-xl bg-decent-dark/60 border border-decent-border/60 space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -3758,6 +3806,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 9 Categories Active (Gear & Cold Storage)
               </span>
             </div>
+
+            {setupIndicators?.gear && (
+              <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/40 flex items-center justify-between gap-3">
+                <span className="text-[11px] text-rose-200 leading-snug">
+                  Initial setup recommended: customize your grinders, burrs, baskets, and puck prep tools or confirm the default list.
+                </span>
+                {onMarkGearConfigured && (
+                  <button
+                    type="button"
+                    onClick={onMarkGearConfigured}
+                    className="px-2.5 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-500/35 border border-rose-400/60 text-rose-100 text-[11px] font-bold whitespace-nowrap cursor-pointer shrink-0 transition-colors"
+                  >
+                    Confirm Defaults
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Decaid Native Grinders Sync Strip (/api/v1/grinders) */}
             {(decaidGrinders.length > 0 || connectedGrinderName || onSyncDecaidGrinders) && (
