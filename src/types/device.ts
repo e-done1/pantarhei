@@ -27,6 +27,7 @@ export interface DE1MachineInfo {
     | "rinse"
     | "cleaning"
     | "descaling"
+    | "airPurge"
     | "needsWater"
     | "error"
     | "busy"

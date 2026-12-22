@@ -59,6 +59,7 @@ export interface ShotRecord {
   
   // Sensory & Rating
   rating: number;                     // 0.0 to 10.0 scale (or 1 to 5 stars)
+  isGoldenShot?: boolean;             // Starred benchmark shot for live ghost overlay & first-drop diff
   tags: string[];                     // e.g. ["Sweet", "Balanced", "High Clarity", "Floral"]
   baristaNotes?: string;              // Tasting notes and puck prep feedback
   

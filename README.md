@@ -1,6 +1,6 @@
 # PantaRhei
 
-**PantaRhei** (`v1.1.0`) is a high-craft, data-intensive Decaid web UI skin for Decent Espresso **DE1** and **Bengle** machines. Built for home espresso enthusiasts, specialty coffee bars, roasters, and profile developers, it brings together 60 FPS live extraction physics, multi-barista & drinker (customer) profiles with two-way QR & LAN phone companion check-in, 20 illustrated Coffee Dojo & Zen Master avatars, AI voice cockpit control with instant rollback, multi-step drink workflows, cold-storage Bean Cellar physics, Light & Dark themes, independent shot-card PNG studio controls, and full ecosystem interoperability.
+**PantaRhei** (`v1.1.2`) is a high-craft, data-intensive Decaid web UI skin for Decent Espresso **DE1** and **Bengle** machines. Built for home espresso enthusiasts, specialty coffee bars, roasters, and profile developers, it brings together 60 FPS live extraction physics, multi-barista & drinker (customer) profiles with two-way QR & LAN phone companion check-in, 20 illustrated Coffee Dojo & Zen Master avatars, AI voice cockpit control with instant rollback, multi-step drink workflows, cold-storage Bean Cellar physics, Light & Dark themes, independent shot-card PNG studio controls, and full ecosystem interoperability.
 
 ---
 
@@ -166,7 +166,7 @@ Decaid supports installing skins directly from GitHub Release assets:
 1. On your Decent tablet, open **Decaid Settings** $\rightarrow$ **WebUI / Skins**.
 2. Select **Install from GitHub Release** and enter:
    - **Repository**: `e-done1/pantarhei`
-   - **Tag**: Select latest release (e.g. `v1.1.0`)
+   - **Tag**: Select latest release (e.g. `v1.1.2`)
 3. Decaid will automatically download, unpack `pantarhei.zip`, and activate the skin.
 
 ### Option B: Manual ZIP Installation
@@ -203,10 +203,28 @@ Package the built assets (`index.html` must sit directly at the root of `pantarh
 - **Install dependencies**: `npm install`
 - **Decaid OpenAPI / AsyncAPI check**: `npm run check:api`
 - **TypeScript typecheck**: `npm run typecheck`
-- **Run full test suite (28 suites)**: `npm test`
+- **Run full test suite (32 suites)**: `npm test`
 - **Production build**: `npm run build`
 - **Connect to Live Decaid Tablet during Development**:
   ```bash
   GATEWAY_HOST=192.168.1.120:8080 npm run dev
   ```
   Vite proxies `/api` and `/ws` directly to your Decent tablet or local Decaid simulator (`flutter run --dart-define=simulate=machine,scale`).
+
+---
+
+## Data & Privacy
+
+**PantaRhei collects, tracks, and sends zero user data to any external server by default.** There is no analytics, telemetry, crash reporting, developer backend, or external CDN/font loading (all fonts, avatars, wallpapers, and bundled profiles are self-hosted inside the skin).
+
+Outbound internet requests happen **only** when you explicitly configure and trigger an opt-in integration:
+- **Google Gemini AI Assistant** (`generativelanguage.googleapis.com`, **OFF by default** until you enter an API key in **Settings → AI & Voice**): sends a minimal ping on **Test Connection**, voice audio/transcript plus active cockpit display context (never customer phone numbers or PIN hashes) on voice commands, or compressed bag JPEG photos on **AI Read Bag**. Keys are sent strictly via the `x-goog-api-key` header and automatically scrubbed from backups and phone URLs. You can disable individual tools, set a daily limit, remove the key anytime, or point to a local LAN OpenAI-compatible LLM (e.g., LM Studio).
+- **Visualizer.coffee** (`visualizer.coffee`, **OFF by default**): sends your Bearer token only on explicit connection test, uploads shot telemetry/equipment/optional notes via Decaid's `visualizer.reaplugin` when enabled, or fetches a profile when you explicitly paste a Visualizer shot URL/ID.
+
+See [PRIVACY.md](PRIVACY.md) for the complete breakdown of local storage, LAN companion communication, every opt-in outbound payload, and how to opt out.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE). Bundled self-hosted UI fonts (**Cinzel**, **Inter**, and **JetBrains Mono**) are licensed under the SIL Open Font License 1.1 (OFL-1.1).

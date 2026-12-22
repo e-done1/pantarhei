@@ -50,6 +50,7 @@ export type MachineSnapshotState =
   | "fwUpgrade"
   | "cleaning"
   | "descaling"
+  | "airPurge"
   | "steamRinse"
   | "skipStep"
   | "schedIdle";
@@ -180,6 +181,8 @@ class TelemetrySimulatorEngine {
       point = this.simulateRinseStep(now);
     } else if (this.machine.state === "descaling") {
       point = this.simulateDescaleStep(now);
+    } else if (this.machine.state === "airPurge") {
+      point = this.simulateAirPurgeStep(now);
     } else {
       // Idle jitter around target temperatures
       const baseGroup = this.machine.targetGroupTemp || 93.0;
@@ -531,6 +534,46 @@ class TelemetrySimulatorEngine {
     };
   }
 
+  private simulateAirPurgeStep(now: number): TelemetryPoint {
+    const elapsed = (now - this.shotStartTime) / 1000;
+    const targetGroup = this.machine.targetGroupTemp || 93.0;
+    const targetSteam = this.machine.targetSteamTemp || 150.0;
+
+    if (elapsed >= 8.0) {
+      this.shouldStopAfterEmit = true;
+    }
+
+    const progress = Math.min(1, Math.max(0, elapsed / 8.0));
+    const pulse = Math.sin(elapsed * 2.5) * 0.25;
+    const pressure = Math.max(0.2, 1.1 + pulse - progress * 0.35);
+    const flow = Math.max(0.4, 3.5 * (1 - progress * 0.85));
+
+    this.machine.rawState = "airPurge";
+    this.machine.rawSubstate = "idle";
+    this.machine.activity = deriveMachineActivity("airPurge", "idle");
+    this.machine.pressure = pressure;
+    this.machine.flow = flow;
+    this.machine.waterLevelMl = Math.max(0, this.machine.waterLevelMl - flow * 0.12);
+
+    return {
+      timestamp: now,
+      timeSeconds: Math.round(elapsed * 10) / 10,
+      pressure,
+      targetPressure: pressure,
+      flow,
+      targetFlow: flow,
+      weightFlow: 0,
+      weight: 0,
+      groupTemperature: targetGroup,
+      targetGroupTemp: targetGroup,
+      steamTemperature: targetSteam,
+      puckResistance: 0,
+      phase: "idle",
+      stepName: "airPurge",
+      channelDetected: false,
+    };
+  }
+
   // Command API Triggers
   public startEspresso(targetYield = 36.0, profile?: ProfileItem): void {
     if (profile) {
@@ -576,6 +619,14 @@ class TelemetrySimulatorEngine {
     this.machine.rawState = "descaling";
     this.machine.rawSubstate = "cleaningStart";
     this.machine.activity = deriveMachineActivity("descaling", "cleaningStart");
+  }
+
+  public startAirPurge(): void {
+    this.shotStartTime = Date.now();
+    this.machine.state = "airPurge";
+    this.machine.rawState = "airPurge";
+    this.machine.rawSubstate = "idle";
+    this.machine.activity = deriveMachineActivity("airPurge", "idle");
   }
 
   public stop(): void {

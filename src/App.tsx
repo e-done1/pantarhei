@@ -19,7 +19,36 @@ import {
 } from "./services/machineActivity.ts";
 import { simulator, type TelemetryPoint, type MachineSnapshot, type ScaleSnapshot } from "./services/telemetrySimulator.ts";
 import type { CockpitTabId, CoffeeTabConfig, SteamTabConfig, WaterTabConfig, MaintenanceTabConfig } from "./types/cockpitTabs.ts";
-import { loadSteamConfigFromStorage, saveSteamConfigToStorage } from "./types/cockpitTabs.ts";
+import {
+  loadSteamConfigFromStorage,
+  saveSteamConfigToStorage,
+  resolveEffectiveSteamHeaterEnabled,
+} from "./types/cockpitTabs.ts";
+import {
+  findGoldenShot,
+} from "./utils/shotComparison.ts";
+import {
+  loadStopPredictionStore,
+  saveStopPredictionStore,
+  computeShotWaterInMl,
+  recordShotDripObservation,
+  recordVirtualScaleObservation,
+  predictVirtualScaleTargetVolumeMl,
+  type StopPredictionStore,
+} from "./utils/stopPrediction.ts";
+import {
+  MAX_BAG_SHORTCUT_PILLS,
+  loadBarDisplayPrefs,
+  saveBarDisplayPrefs,
+  applyUiScalePercent,
+  playBarCue,
+  selectBagShortcuts,
+  type BarDisplayPrefs,
+} from "./utils/barAudioAndDisplay.ts";
+import {
+  pluginSurfaceManager,
+  type PluginSurfaceItem,
+} from "./services/pluginSurfaces.ts";
 import type { PantaBean } from "./types/bean.ts";
 import { loadBeansFromStorage, saveBeansToStorage, createNewBeanEntry, extractBeansFromShots, deductBeanDose, addBagToBean, computeAvailableCoffeeSummary, upsertBeanInList, generateUUID } from "./types/bean.ts";
 import type { CafeHeaderConfig } from "./types/header.ts";
@@ -1026,12 +1055,50 @@ export function App() {
     setMaintenanceClockTick(Date.now());
   };
 
-  const [previousEspressoProfile, setPreviousEspressoProfile] = useState<ProfileItem | null>(null);
+  const [previousEspressoProfile, setPreviousEspressoProfile] = useState<ProfileItem | null>(() => {
+    if (typeof localStorage === "undefined") return null;
+    try {
+      const raw = localStorage.getItem("pantarhei_pre_cleaning_profile_v1");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.title === "string") return parsed as ProfileItem;
+      }
+    } catch {}
+    return null;
+  });
   const [cleaningSnoozedThisSession, setCleaningSnoozedThisSession] = useState(false);
   const [maintenanceModalState, setMaintenanceModalState] = useState<{
     isOpen: boolean;
-    tab: "cleaning" | "descale";
+    tab: "cleaning" | "descale" | "transport";
   }>({ isOpen: false, tab: "cleaning" });
+
+  // v1.1.2 State: Bar prefs, Stop Prediction, One-Off Don't Track, Gateway Mode, Plugin Surfaces, Fullscreen
+  const [barDisplayPrefs, setBarDisplayPrefs] = useState<BarDisplayPrefs>(loadBarDisplayPrefs);
+  const handleBarDisplayPrefsChange = useCallback((next: BarDisplayPrefs) => {
+    setBarDisplayPrefs(next);
+    saveBarDisplayPrefs(next);
+    applyUiScalePercent(next.uiScalePercent);
+  }, []);
+  useEffect(() => {
+    applyUiScalePercent(barDisplayPrefs.uiScalePercent);
+  }, [barDisplayPrefs.uiScalePercent]);
+
+  const [stopPredictionStore, setStopPredictionStore] = useState<StopPredictionStore>(loadStopPredictionStore);
+  const handleStopPredictionStoreChange = useCallback((next: StopPredictionStore) => {
+    setStopPredictionStore(next);
+    saveStopPredictionStore(next);
+  }, []);
+
+  const [dontTrackNextShot, setDontTrackNextShot] = useState(false);
+  const [gatewayMode, setGatewayMode] = useState<"disabled" | "full" | "tracking" | null>(null);
+  const [pluginSurfaces, setPluginSurfaces] = useState<PluginSurfaceItem[]>([]);
+  const [fullscreenDismissed, setFullscreenDismissed] = useState(false);
+
+  const handleSetGatewayMode = useCallback(async (mode: "disabled" | "full" | "tracking") => {
+    const res = await decaid.setDecaidGatewayMode(mode);
+    if (res.ok) setGatewayMode(mode);
+    return res;
+  }, []);
 
   const handleToggleSimplicityMode = useCallback(() => {
     setIsSimplicityMode((prev) => {
@@ -1497,6 +1564,9 @@ export function App() {
       if (!isCleaningProfile(activeProfileTitle, activeProfile?.beverage_type)) {
         if (activeProfile) {
           setPreviousEspressoProfile(activeProfile);
+          try {
+            localStorage.setItem("pantarhei_pre_cleaning_profile_v1", JSON.stringify(activeProfile));
+          } catch {}
         }
       }
 
@@ -1544,6 +1614,10 @@ export function App() {
         setActiveProfile(restore);
         void decaid.selectProfile(restore);
       }
+      setPreviousEspressoProfile(null);
+      try {
+        localStorage.removeItem("pantarhei_pre_cleaning_profile_v1");
+      } catch {}
       setMaintenanceModalState((prev) =>
         prev.tab === "cleaning" ? { ...prev, isOpen: false } : prev
       );
@@ -2477,6 +2551,9 @@ export function App() {
     activeGrindSetting,
     matchedDecaidGrinder,
     grindMemory,
+    dontTrackNextShot,
+    stopPredictionStore,
+    barDisplayPrefs,
   });
   latestShotContextRef.current = {
     activeBean,
@@ -2503,6 +2580,9 @@ export function App() {
     activeGrindSetting,
     matchedDecaidGrinder,
     grindMemory,
+    dontTrackNextShot,
+    stopPredictionStore,
+    barDisplayPrefs,
   };
 
   const baristasRef = useRef<BaristaAccount[]>(baristas);
@@ -2581,8 +2661,13 @@ export function App() {
           equipment: snapCtx.activeEquipment,
         });
 
+        const isUntrackedOneOff = Boolean(snapCtx.dontTrackNextShot);
+        if (isUntrackedOneOff) {
+          setDontTrackNextShot(false);
+        }
+
         const resolvedShotGrind = (snapCtx.activeGrindSetting || snapCtx.activeBean?.targetGrind || "").trim();
-        if (resolvedShotGrind && snapCtx.activeBean && snapCtx.activeProfileTitle) {
+        if (!isUntrackedOneOff && resolvedShotGrind && snapCtx.activeBean && snapCtx.activeProfileTitle) {
           const updatedMem = recordGrindMemory(snapCtx.grindMemory, {
             beanBatchId: snapCtx.activeBean.batchId,
             beanId: snapCtx.activeBean.id,
@@ -2596,7 +2681,10 @@ export function App() {
           setGrindMemory(updatedMem);
           saveGrindMemory(updatedMem);
         }
-        const attributionExtras: Record<string, string> = {};
+        const attributionExtras: Record<string, string | boolean> = {};
+        if (isUntrackedOneOff) {
+          attributionExtras.untrackedOneOff = true;
+        }
         if (snapCtx.activeBarista) {
           attributionExtras.baristaId = snapCtx.activeBarista.id;
           attributionExtras.baristaName = snapCtx.activeBarista.name;
@@ -2606,6 +2694,33 @@ export function App() {
           attributionExtras.customerName = snapCtx.activeCustomer.fullName;
           attributionExtras.drinkStyle = snapCtx.activeCustomer.defaultDrinkStyle;
         }
+
+        // Update learned Stop-Early & Virtual Scale models from scaled real espresso pulls
+        if (!isUntrackedOneOff && !isScalelessLiveShot && safeFinalYield >= 5) {
+          const waterInMl = computeShotWaterInMl(points);
+          const flowAtStop = Math.max(0.2, finalPt.flow || baseRecord.avgFlow || 1.5);
+          const measuredOvershoot = safeFinalYield - (snapCtx.coffeeConfig.targetYield || safeFinalYield);
+          let nextPred = snapCtx.stopPredictionStore;
+          if (measuredOvershoot >= 0 && measuredOvershoot <= 10) {
+            nextPred = recordShotDripObservation(nextPred, {
+              profileTitle: snapCtx.activeProfileTitle,
+              flowAtStop,
+              measuredOvershootGrams: measuredOvershoot,
+              timestamp: baseRecord.timestamp,
+            });
+          }
+          nextPred = recordVirtualScaleObservation(nextPred, {
+            beanName: snapCtx.activeBean?.name,
+            profileTitle: snapCtx.activeProfileTitle,
+            dose: baseRecord.actualDose || baseRecord.targetDose || snapCtx.coffeeConfig.dose || 18.0,
+            waterInMl,
+            yieldGrams: safeFinalYield,
+            timestamp: baseRecord.timestamp,
+          });
+          setStopPredictionStore(nextPred);
+          saveStopPredictionStore(nextPred);
+        }
+        playBarCue("shot_done", snapCtx.barDisplayPrefs.audioCuesEnabled);
         const newRecord: ShotRecord = {
           ...baseRecord,
           ...(resolvedShotId ? { id: resolvedShotId } : {}),
@@ -2693,7 +2808,7 @@ export function App() {
           shotBean?.targetDose ||
           18.0;
         let nextBeansForBackup = snapCtx.beans;
-        if (shotBean && usedDose > 0) {
+        if (!isUntrackedOneOff && shotBean && usedDose > 0) {
           const preShotRemaining =
             typeof shotBean.remainingGrams === "number" && Number.isFinite(shotBean.remainingGrams)
               ? shotBean.remainingGrams
@@ -2769,7 +2884,7 @@ export function App() {
         }
 
         const visCfg = loadVisualizerSettings();
-        if (visCfg.autoUpload && visCfg.userToken.trim()) {
+        if (!isUntrackedOneOff && visCfg.autoUpload && visCfg.userToken.trim()) {
           uploadShotToVisualizer(decaid.getBaseUrl(), newRecord, visCfg).catch(() => {});
         }
 
@@ -2898,6 +3013,186 @@ export function App() {
     handleLoadCleaningProfile,
   ]);
 
+  // Smart Steam Auto Mode context (heats steam when a milk workflow or customer milk preference is active)
+  const hasMilkContext = useMemo(() => {
+    if (activeDrinkRun && !activeDrinkRun.completedAt) {
+      const wf = drinkWorkflows.find((w) => w.id === activeDrinkRun.workflowId);
+      if (wf?.stages?.some((s) => s.type === "steam")) return true;
+    }
+    if (activeCustomer?.milkPreference && activeCustomer.milkPreference !== "none") {
+      return true;
+    }
+    return false;
+  }, [activeDrinkRun, drinkWorkflows, activeCustomer]);
+
+  const bagShortcuts = useMemo(
+    () => selectBagShortcuts(beans, activeBean?.id, barDisplayPrefs.bagShortcutsMode, MAX_BAG_SHORTCUT_PILLS),
+    [beans, activeBean?.id, barDisplayPrefs.bagShortcutsMode]
+  );
+
+  const activeGoldenShot = useMemo(
+    () =>
+      findGoldenShot(shots, {
+        beanId: activeBean?.id,
+        beanName: activeBean?.name,
+        profileTitle: activeProfileTitle,
+      }),
+    [shots, activeBean?.id, activeBean?.name, activeProfileTitle]
+  );
+
+  const handleQuickSelectBean = useCallback(
+    (selectedBean: PantaBean) => {
+      setActiveBean(selectedBean);
+      try {
+        localStorage.setItem("pantarhei_active_bean_id", selectedBean.id);
+      } catch {}
+      const nextDose = selectedBean.targetDose || coffeeConfig.dose;
+      const nextYield = selectedBean.targetYield || coffeeConfig.targetYield;
+      const matchedProf = selectedBean.preferredProfileId
+        ? allAvailableProfiles.find(
+            (p) =>
+              p.id === selectedBean.preferredProfileId ||
+              p.title.toLowerCase() === selectedBean.preferredProfileId?.toLowerCase()
+          )
+        : undefined;
+      const nextProfTitle = matchedProf?.title || activeProfileTitle;
+      if (matchedProf) {
+        setActiveProfileTitle(matchedProf.title);
+        setActiveProfile(matchedProf);
+        setRecentProfileUsage(recordRecentProfileUsage(matchedProf.title));
+      }
+      setCoffeeConfig((prev) => ({
+        ...prev,
+        beanId: selectedBean.id,
+        dose: nextDose,
+        targetYield: nextYield,
+        ratioText: nextDose > 0 ? `1:${(nextYield / nextDose).toFixed(1)}` : prev.ratioText,
+        ...(matchedProf ? { profileId: matchedProf.id } : {}),
+      }));
+      const recalled = recallGrindMemory(grindMemory, {
+        beanBatchId: selectedBean.batchId,
+        beanId: selectedBean.id,
+        beanName: selectedBean.name,
+        profileTitle: nextProfTitle,
+        grinderId: matchedDecaidGrinder?.id,
+        grinderModel: activeEquipment?.grinder,
+      });
+      if (recalled?.setting) {
+        setActiveGrindSetting(recalled.setting);
+        setRecalledGrindEntry(recalled);
+      } else if (selectedBean.targetGrind) {
+        setActiveGrindSetting(selectedBean.targetGrind);
+      }
+      const targetProf = matchedProf || activeProfile;
+      if (targetProf) {
+        void decaid.selectProfile(targetProf, {
+          dose: nextDose,
+          targetYield: nextYield,
+          coffeeName: selectedBean.name,
+          coffeeRoaster: selectedBean.roaster,
+          beanBatchId: selectedBean.batchId,
+          beanId: selectedBean.id,
+          grinderModel: activeEquipment?.grinder,
+          grinderBurrs: activeEquipment?.burrs,
+          grinderSetting: recalled?.setting || selectedBean.targetGrind,
+          basketName: activeEquipment?.basket,
+          equipment: activeEquipment,
+          steamConfig,
+        });
+      }
+      setUlNotice(`Switched to ${selectedBean.name} (${nextDose.toFixed(1)}g → ${nextYield.toFixed(1)}g)`);
+    },
+    [
+      coffeeConfig.dose,
+      coffeeConfig.targetYield,
+      allAvailableProfiles,
+      activeProfileTitle,
+      activeProfile,
+      grindMemory,
+      matchedDecaidGrinder?.id,
+      activeEquipment,
+      steamConfig,
+    ]
+  );
+
+  // Sync Smart Steam heater mode + read Decaid gatewayMode + manage Declarative Plugin Surfaces
+  useEffect(() => {
+    const effEnabled = resolveEffectiveSteamHeaterEnabled(steamConfig, hasMilkContext);
+    const targetSteam = effEnabled && steamConfig.temperature >= 135 ? steamConfig.temperature : 0;
+    const targetGroup = Number(activeProfile?.target_temperature || activeProfile?.steps?.[0]?.temperature || 93.0);
+    if (machineStatus === "simulator") {
+      simulator.setTargetTemperatures(targetGroup, targetSteam);
+    }
+  }, [steamConfig.heaterMode, steamConfig.heaterEnabled, steamConfig.temperature, hasMilkContext, activeProfile, machineStatus]);
+
+  useEffect(() => {
+    if (machineStatus !== "connected") {
+      setGatewayMode(null);
+      pluginSurfaceManager.stop();
+      return;
+    }
+    void decaid.fetchDecaidSettings().then((s) => {
+      if (s && (s.gatewayMode === "disabled" || s.gatewayMode === "full" || s.gatewayMode === "tracking")) {
+        setGatewayMode(s.gatewayMode);
+      }
+    });
+    if (barDisplayPrefs.pluginSurfacesEnabled) {
+      const unsub = pluginSurfaceManager.subscribe(setPluginSurfaces);
+      pluginSurfaceManager.start(decaid.getBaseUrl());
+      return () => {
+        unsub();
+        pluginSurfaceManager.stop();
+      };
+    } else {
+      pluginSurfaceManager.stop();
+      setPluginSurfaces([]);
+    }
+  }, [machineStatus, barDisplayPrefs.pluginSurfacesEnabled]);
+
+  const handlePluginSurfaceAction = useCallback(
+    (surface: PluginSurfaceItem) => {
+      const act = surface.action;
+      if (!act) return;
+      if (act.type === "open") {
+        if (act.view === "beans" || act.view === "profiles" || act.view === "history" || act.view === "equipment" || act.view === "graph") {
+          setMainPaneView(act.view);
+        } else if (act.view === "settings") {
+          handleOpenSettingsWithTab("plugins");
+        }
+      } else if (act.type === "set" && act.field) {
+        if (act.field === "dose" && typeof act.value === "number") {
+          handleCoffeeConfigChange({ ...coffeeConfig, dose: Math.max(10, Math.min(26, act.value)) });
+        } else if (act.field === "targetYield" && typeof act.value === "number") {
+          handleCoffeeConfigChange({ ...coffeeConfig, targetYield: Math.max(15, Math.min(100, act.value)) });
+        } else if (act.field === "grinderSetting" && (typeof act.value === "string" || typeof act.value === "number")) {
+          handleGrindSettingChange(String(act.value));
+        }
+      } else if (act.type === "step" && act.field && typeof act.delta === "number") {
+        if (act.field === "dose") {
+          handleCoffeeConfigChange({ ...coffeeConfig, dose: Math.max(10, Math.min(26, Math.round((coffeeConfig.dose + act.delta) * 10) / 10)) });
+        } else if (act.field === "targetYield") {
+          handleCoffeeConfigChange({ ...coffeeConfig, targetYield: Math.max(15, Math.min(100, Math.round((coffeeConfig.targetYield + act.delta) * 10) / 10)) });
+        }
+      }
+    },
+    [coffeeConfig, handleCoffeeConfigChange, handleGrindSettingChange]
+  );
+
+  // Audio cue on machine-ready transition & low-water / cleaning alerts
+  const prevWarmingRef = useRef(isWarmingUp);
+  useEffect(() => {
+    if (prevWarmingRef.current && !isWarmingUp && !isExtracting) {
+      playBarCue("machine_ready", barDisplayPrefs.audioCuesEnabled);
+    }
+    prevWarmingRef.current = isWarmingUp;
+  }, [isWarmingUp, isExtracting, barDisplayPrefs.audioCuesEnabled]);
+
+  useEffect(() => {
+    if (maintenanceStatus.isCleaningDue) {
+      playBarCue("cleaning_due", barDisplayPrefs.audioCuesEnabled);
+    }
+  }, [maintenanceStatus.isCleaningDue, barDisplayPrefs.audioCuesEnabled]);
+
   // Action Triggers
   const handleTriggerFlush = async (overrideDurationSeconds?: number) => {
     setUlNotice(null);
@@ -2921,6 +3216,15 @@ export function App() {
     const res = await decaid.startDescale();
     if (!res.ok) {
       setUlNotice(res.error || "Descale command failed — check DE1 connection.");
+    }
+    return res;
+  }, []);
+
+  const handleStartAirPurge = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    setUlNotice(null);
+    const res = await decaid.startAirPurge();
+    if (!res.ok) {
+      setUlNotice(res.error || "Transport Mode failed — check DE1 connection.");
     }
     return res;
   }, []);
@@ -5147,6 +5451,7 @@ export function App() {
           bean={activeBean}
           profileTitle={activeProfileTitle}
           profileSteps={activeProfile?.steps}
+          goldenShot={activeGoldenShot}
           theme={theme}
         />
       ) : (
@@ -5174,7 +5479,38 @@ export function App() {
             onToggleSimplicityMode={handleToggleSimplicityMode}
             theme={theme}
             onToggleTheme={handleToggleTheme}
+            pluginHeaderSurfaces={pluginSurfaces.filter((s) => s.kind === "header-button")}
+            onPluginSurfaceAction={handlePluginSurfaceAction}
           />
+
+          {/* Optional dismissible fullscreen prompt for legacy Android WebView / touch tablets */}
+          {barDisplayPrefs.showFullscreenPrompt &&
+            !fullscreenDismissed &&
+            typeof document !== "undefined" &&
+            Boolean(document.fullscreenEnabled) &&
+            !document.fullscreenElement &&
+            typeof window !== "undefined" &&
+            window.innerWidth <= 1400 && (
+              <div className="mx-3 mt-1 px-3 py-1 rounded-xl bg-sky-950/70 border border-sky-500/40 text-sky-200 text-[11px] flex items-center justify-between gap-2 shrink-0">
+                <span>Tip: Switch to fullscreen for edge-to-edge tablet view.</span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void document.documentElement.requestFullscreen?.().catch(() => {})}
+                    className="px-2.5 py-0.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-[10.5px] cursor-pointer"
+                  >
+                    Enter Fullscreen
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFullscreenDismissed(true)}
+                    className="px-1.5 py-0.5 text-sky-300 hover:text-white cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            )}
 
           {/* Persistent tablet safety banner whenever a cleaning profile is loaded (Standard & Simplicity) */}
           {isCleaningProfileActive && (
@@ -5364,6 +5700,13 @@ export function App() {
                 steamTimerPresets={steamTimerPresets}
                 onApplySteamTimerPreset={handleApplySteamTimerPreset}
                 recentSteams={recentSteams}
+                bagShortcuts={bagShortcuts}
+                onQuickSelectBean={handleQuickSelectBean}
+                dontTrackNextShot={dontTrackNextShot}
+                onToggleDontTrackNextShot={() => setDontTrackNextShot((v) => !v)}
+                scaleWeightGrams={scale.weight}
+                pluginSurfaces={pluginSurfaces.filter((s) => s.kind !== "header-button")}
+                onPluginSurfaceAction={handlePluginSurfaceAction}
               />
             </div>
 
@@ -5962,6 +6305,15 @@ export function App() {
             initialTds={modalShot?.tds}
             initialRating={modalShot?.rating}
             initialTags={modalShot?.tags}
+            isGoldenShot={Boolean(modalShot?.isGoldenShot)}
+            onToggleGoldenShot={(nextGolden) => {
+              const target = summaryShot ?? shotsRef.current[0];
+              if (target) {
+                const updatedShot: ShotRecord = { ...target, isGoldenShot: nextGolden };
+                setSummaryShot(updatedShot);
+                handleUpdateShot(updatedShot);
+              }
+            }}
             onClose={() => {
               setSummaryShot(null);
               setShowSummaryModal(false);
@@ -6059,6 +6411,13 @@ export function App() {
         setupIndicators={setupIndicators}
         onMarkGearConfigured={() => markSetupConfigured("gearConfigured")}
         onMarkMaintenanceConfigured={() => markSetupConfigured("maintenanceConfigured")}
+        barDisplayPrefs={barDisplayPrefs}
+        onBarDisplayPrefsChange={handleBarDisplayPrefsChange}
+        stopPredictionStore={stopPredictionStore}
+        onStopPredictionStoreChange={handleStopPredictionStoreChange}
+        gatewayMode={gatewayMode}
+        onSetGatewayMode={handleSetGatewayMode}
+        activePluginSurfaceCount={pluginSurfaces.length}
         initialTab={settingsInitialTab}
         onImportData={handleImportMigratedData}
         pngCardConfig={pngCardConfig}
@@ -6109,6 +6468,44 @@ export function App() {
                 {scalePreShotWarning.error}
               </div>
             )}
+
+            {(() => {
+              const vs = predictVirtualScaleTargetVolumeMl(stopPredictionStore, {
+                beanName: activeBean?.name,
+                profileTitle: scalePreShotWarning.profileTitle,
+                dose: coffeeConfig.dose,
+                targetYield: scalePreShotWarning.targetYield,
+              });
+              return (
+                <div className="p-2.5 rounded-xl bg-sky-950/40 border border-sky-500/40 flex items-center justify-between gap-2 text-xs">
+                  <div className="text-sky-200">
+                    <strong>Virtual Scale fallback:</strong> stop at{" "}
+                    <span className="font-mono font-bold text-white">~{vs.targetVolumeMl} ml</span>{" "}
+                    <span className="text-[10px] text-sky-300/80">
+                      ({vs.confidence === "learned" ? `learned · ${vs.sampleCount} shots` : "estimated"})
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetProf = activeProfile;
+                      if (targetProf) {
+                        void decaid.selectProfile({
+                          ...targetProf,
+                          target_volume: vs.targetVolumeMl,
+                        });
+                      }
+                      setScalePreShotWarning(null);
+                      setUlNotice(`Virtual Scale active — target volume set to ${vs.targetVolumeMl} ml.`);
+                      void handleStartAction({ bypassScaleWarning: true });
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-[11px] shrink-0 cursor-pointer"
+                  >
+                    Pull ~{vs.targetVolumeMl}ml
+                  </button>
+                </div>
+              );
+            })()}
 
             <div className="flex items-center justify-end gap-2 pt-1 flex-wrap">
               <button
@@ -6203,6 +6600,7 @@ export function App() {
         onRestoreEspressoProfile={handleRestoreEspressoProfile}
         onTriggerFlush={handleTriggerFlush}
         onStartDescale={handleStartDescale}
+        onStartAirPurge={handleStartAirPurge}
         onStopMachine={handleStopMachine}
         machineActivity={machineActivity}
       />

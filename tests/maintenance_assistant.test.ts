@@ -200,12 +200,56 @@ async function testStartDescaleSimulatorAndLive() {
   }
 }
 
+async function testStartAirPurgeSimulatorAndLive() {
+  // 1. Simulator mode
+  simulator.stop();
+  const simRes = await decaid.startAirPurge();
+  assert.equal(simRes.ok, true);
+  assert.equal(simulator.machine.state, "airPurge");
+  assert.equal(simulator.machine.rawState, "airPurge");
+  assert.equal(simulator.machine.activity?.kind, "airPurge");
+  simulator.stop();
+  assert.equal(simulator.machine.state, "idle");
+  assert.equal(simulator.machine.activity?.kind, "idle");
+
+  // 2. Live mode calls PUT /api/v1/machine/state/airPurge directly (no GHC lock)
+  const prevFetch = globalThis.fetch;
+  const prevLive = (decaid as any).isLiveMachineConnected;
+  const calls: Array<{ url: string; method?: string }> = [];
+  (decaid as any).isLiveMachineConnected = true;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), method: init?.method });
+    return new Response(null, { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const liveRes = await decaid.startAirPurge();
+    assert.equal(liveRes.ok, true);
+    assert.equal(calls.length, 1);
+    assert.ok(
+      calls[0].url.endsWith("/api/v1/machine/state/airPurge"),
+      `Unexpected airPurge URL: ${calls[0].url}`
+    );
+    assert.equal(calls[0].method, "PUT");
+
+    // Non-OK status returns ok:false with clear error
+    globalThis.fetch = (async () => new Response(null, { status: 500 })) as typeof fetch;
+    const errRes = await decaid.startAirPurge();
+    assert.equal(errRes.ok, false);
+    assert.ok(errRes.error && errRes.error.includes("500"));
+  } finally {
+    globalThis.fetch = prevFetch;
+    (decaid as any).isLiveMachineConnected = prevLive;
+  }
+}
+
 async function main() {
   testConstantsAndBundledProfile();
   testIsCleaningProfile();
   testGetMaintenanceStatusAndToggles();
   testLoadMaintenanceConfigBackwardCompatibility();
   await testStartDescaleSimulatorAndLive();
+  await testStartAirPurgeSimulatorAndLive();
   console.log("maintenance_assistant.test.ts: ALL TESTS PASSED");
 }
 

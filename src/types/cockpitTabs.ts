@@ -22,7 +22,8 @@ export interface SteamTabConfig {
   activePresetId?: string;         // Optional selected Milk-Pitcher Steam Timer preset ID
   autoPurge: boolean;              // Auto purge after steam
   autoPurgeSeconds?: number;       // Auto purge timeout duration in seconds (1 - 10s)
-  heaterEnabled?: boolean;         // Overriding toggle: if false, steam element is kept cold/unheated (target 0°C)
+  heaterEnabled?: boolean;         // Legacy toggle (kept in sync with heaterMode !== "off")
+  heaterMode?: "off" | "auto" | "on"; // "auto" heats steam only when a milk drink/customer is staged
 }
 
 export const DEFAULT_STEAM_CONFIG: SteamTabConfig = {
@@ -33,7 +34,18 @@ export const DEFAULT_STEAM_CONFIG: SteamTabConfig = {
   autoPurge: true,
   autoPurgeSeconds: 3,
   heaterEnabled: true,
+  heaterMode: "on",
 };
+
+export function resolveEffectiveSteamHeaterEnabled(
+  config: SteamTabConfig,
+  hasMilkContext: boolean
+): boolean {
+  const mode = config.heaterMode || (config.heaterEnabled === false ? "off" : "on");
+  if (mode === "off") return false;
+  if (mode === "auto") return hasMilkContext;
+  return true;
+}
 
 export const STEAM_CONFIG_STORAGE_KEY = "pantarhei_steam_config";
 

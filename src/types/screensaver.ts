@@ -21,6 +21,9 @@ export interface ScreensaverConfig {
   minutesColor: string;
   secondsColor: string;
   separatorsColor: string;
+  holdToWake?: boolean;                 // Require 650ms hold to wake (prevents accidental screen-wipe taps)
+  autoReturnDimMinutes?: number;        // 0 = off, 1 = auto-return to sleep screen after 1 min if DE1 still sleeping
+  nativeAndroidScreensaver?: boolean;   // Hand off sleep screen to Android OS screensaver / photo frame
 }
 
 export const DEFAULT_SCREENSAVER_CONFIG: ScreensaverConfig = {
@@ -39,6 +42,9 @@ export const DEFAULT_SCREENSAVER_CONFIG: ScreensaverConfig = {
   minutesColor: "#fbbf24",
   secondsColor: "#f43f5e",
   separatorsColor: "#64748b",
+  holdToWake: false,
+  autoReturnDimMinutes: 0,
+  nativeAndroidScreensaver: false,
 };
 
 export const SCREENSAVER_STORAGE_KEY = "pantarhei_screensaver_config";

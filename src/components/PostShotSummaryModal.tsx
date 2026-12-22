@@ -7,6 +7,7 @@ import type { PngCardConfig } from "../types/pngCardConfig.ts";
 import { generateShotCardBlob } from "../services/shotCardGenerator.ts";
 import { buildShotCardShareUrl } from "../services/shotCardShare.ts";
 import { loadChannelSensitivity, loadGraphVisibility } from "../utils/graphAnalytics.ts";
+import { inferStepExitReasons } from "../utils/shotComparison.ts";
 import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
 import QRCode from "qrcode";
 import { Check, Star, Download, ArrowRight, Smartphone, Copy } from "lucide-react";
@@ -23,6 +24,8 @@ interface PostShotSummaryModalProps {
   initialTds?: number;
   initialRating?: number;
   initialTags?: string[];
+  isGoldenShot?: boolean;
+  onToggleGoldenShot?: (next: boolean) => void;
   onClose: () => void;
   onUpdateShot?: (updated: { tds: number; ey: number; rating: number; tags: string[] }) => void;
   theme?: AppTheme;
@@ -48,6 +51,8 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   initialTds,
   initialRating,
   initialTags,
+  isGoldenShot = false,
+  onToggleGoldenShot,
   onClose,
   onUpdateShot,
   theme = "dark",
@@ -608,6 +613,45 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
         </div>
 
         {/* Direct Mobile QR Scan & Download Card Section */}
+        {(() => {
+          const stepSummaries = inferStepExitReasons(history, profileSteps as any);
+          if (stepSummaries.length === 0) return null;
+          return (
+            <div className="flex flex-wrap items-center gap-1.5 my-1">
+              {stepSummaries.slice(0, 6).map((s) => (
+                <span
+                  key={`${s.frameIndex}-${s.startTime}`}
+                  title={`${s.name}: ${s.startTime.toFixed(1)}s → ${s.endTime.toFixed(1)}s (${s.durationSeconds.toFixed(1)}s)`}
+                  className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                    s.exitKind === "exit_condition"
+                      ? "bg-amber-500/15 border-amber-500/40 text-amber-300"
+                      : s.exitKind === "weight" || s.exitKind === "volume"
+                      ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                      : "bg-slate-800/80 border-slate-700 text-slate-300"
+                  }`}
+                >
+                  {s.name}: {s.exitReason}
+                </span>
+              ))}
+              {onToggleGoldenShot && (
+                <button
+                  type="button"
+                  onClick={() => onToggleGoldenShot(!isGoldenShot)}
+                  className={`ml-auto inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${
+                    isGoldenShot
+                      ? "bg-amber-500/30 border-amber-400 text-amber-200 shadow-sm"
+                      : "bg-slate-900 border-slate-700 text-slate-300 hover:border-amber-400/60 hover:text-amber-300"
+                  }`}
+                  title="Mark as Golden Shot benchmark for live ghost overlay and first-drop comparison"
+                >
+                  <Star className={`w-3 h-3 ${isGoldenShot ? "fill-amber-400 text-amber-400" : ""}`} />
+                  <span>{isGoldenShot ? "Golden Shot ★" : "Mark Golden"}</span>
+                </button>
+              )}
+            </div>
+          );
+        })()}
+
         <div className="p-3.5 rounded-2xl bg-decent-dark/90 border border-decent-border/70 flex items-center justify-between mt-1">
           <div className="flex items-center space-x-3.5">
             {/* Scannable QR Code Image */}

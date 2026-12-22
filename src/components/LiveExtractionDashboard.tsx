@@ -13,6 +13,7 @@ import {
 } from "../utils/stepMarkers.ts";
 import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
 import type { ProfileStep } from "../types/profile.ts";
+import type { ShotRecord } from "../types/shot.ts";
 import {
   buildExpectedProfileCurve,
   extractLiveTargetSegments,
@@ -39,6 +40,7 @@ interface LiveExtractionDashboardProps {
   bean?: PantaBean;
   profileTitle?: string;
   profileSteps?: ProfileStep[];
+  goldenShot?: ShotRecord | null;
   theme?: AppTheme;
 }
 
@@ -53,6 +55,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
   bean,
   profileTitle,
   profileSteps,
+  goldenShot,
   theme = "dark",
 }) => {
   const pal = getCanvasThemePalette(theme);
@@ -95,6 +98,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
 
   // Shared Graph Series Visibility & Analytics (synced with Cockpit Graph)
   const [visibility, setVisibility] = useState<GraphSeriesVisibility>(() => loadGraphVisibility());
+  const [showGhostGolden, setShowGhostGolden] = useState(true);
   const [channelSensitivity] = useState<ChannelSensitivity>(() => loadChannelSensitivity());
 
   const toggleSeries = (key: keyof GraphSeriesVisibility) => {
@@ -306,6 +310,33 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
       drawDottedTargetSegments(elapsedTargetFlowSegs, getYFlow, canvasPalette.targetFlow, [4, 3]);
       drawDottedTargetSegments(expectedCurve.flowSegments, getYFlow, canvasPalette.targetFlow, [2, 4]);
     }
+
+    // 2.9 Faint Ghost Trace of starred Golden Shot benchmark (when available)
+    if (showGhostGolden && goldenShot?.telemetry && goldenShot.telemetry.length >= 2) {
+      const drawGhost = (
+        valFn: (pt: TelemetryPoint) => number,
+        yFn: (v: number) => number,
+        color: string
+      ) => {
+        ctx.save();
+        ctx.globalAlpha = 0.28;
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        goldenShot.telemetry.forEach((pt, idx) => {
+          const x = getX(pt.timeSeconds);
+          const y = yFn(valFn(pt));
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.restore();
+      };
+      if (visibility.pressure) drawGhost((p) => p.pressure, getYPressure, canvasPalette.pressure);
+      if (visibility.waterFlow) drawGhost((p) => p.flow, getYFlow, canvasPalette.waterFlow);
+      if (visibility.weight) drawGhost((p) => p.weight, getYWeight, canvasPalette.weight);
+    }
     ctx.restore();
 
     if (history.length >= 2) {
@@ -490,7 +521,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
         ctx.fillText("!", ex, warnY + 1);
       });
     }
-  }, [history, currentPoint, targetYield, safeTime, safePressure, safeFlow, safeWeightFlow, safeWeight, safeTargetYield, stepMarkers, profileSteps, theme, visibility, dRdtSeries, channelingEvents]);
+  }, [history, currentPoint, targetYield, safeTime, safePressure, safeFlow, safeWeightFlow, safeWeight, safeTargetYield, stepMarkers, profileSteps, theme, visibility, dRdtSeries, channelingEvents, goldenShot, showGhostGolden]);
 
   return (
     <div className="w-full h-full flex flex-col justify-between p-6 select-none bg-decent-dark/95">
@@ -709,6 +740,22 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
               <span>Weight (g)</span>
               {visibility.weight ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
             </button>
+
+            {goldenShot && (
+              <button
+                type="button"
+                onClick={() => setShowGhostGolden((v) => !v)}
+                className={`flex items-center space-x-1 px-2 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
+                  showGhostGolden
+                    ? "bg-amber-500/20 border-amber-400/70 text-amber-300 font-bold"
+                    : "bg-decent-surface border-decent-border/40 text-decent-muted opacity-50"
+                }`}
+                title={`Toggle faint Golden Shot ghost overlay (${goldenShot.dateFormatted})`}
+              >
+                <span>Ghost ★</span>
+                {showGhostGolden ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
+              </button>
+            )}
 
             <button
               type="button"

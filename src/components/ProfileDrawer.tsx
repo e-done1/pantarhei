@@ -20,6 +20,11 @@ import {
   generateProfileFilename,
 } from "../types/profile.ts";
 import { decaid } from "../services/decaidConnection.ts";
+import { ProfileCurveEditor } from "./ProfileCurveEditor.tsx";
+import {
+  findBundledOriginalProfile,
+  importProfileFromVisualizer,
+} from "../utils/visualizerImport.ts";
 import { useTabletSearchMode } from "../hooks/useTabletSearchMode.ts";
 import {
   buildAvailableLetters,
@@ -216,6 +221,34 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
   const [formTargetWeight, setFormTargetWeight] = useState<number>(36.0);
   const [formNotes, setFormNotes] = useState("");
   const [formSteps, setFormSteps] = useState<ProfileStep[]>([]);
+  const [showCurveEditor, setShowCurveEditor] = useState(false);
+  const [showVizImport, setShowVizImport] = useState(false);
+  const [vizInput, setVizInput] = useState("");
+  const [vizBusy, setVizBusy] = useState(false);
+  const [vizError, setVizError] = useState<string | null>(null);
+
+  const handleImportVisualizerSubmit = async () => {
+    setVizError(null);
+    setVizBusy(true);
+    try {
+      const res = await importProfileFromVisualizer(vizInput);
+      if (!res.ok || !res.profile) {
+        setVizError(res.error || "Could not import profile.");
+        return;
+      }
+      const nextList = [res.profile, ...customProfiles];
+      setCustomProfiles(nextList);
+      saveCustomProfilesToStorage(nextList);
+      void decaid.saveProfile(res.profile).catch(() => {});
+      onSaveProfile?.(res.profile);
+      setSaveMessage(`Imported "${res.profile.title}" from Visualizer`);
+      setTimeout(() => setSaveMessage(null), 4000);
+      setVizInput("");
+      setShowVizImport(false);
+    } finally {
+      setVizBusy(false);
+    }
+  };
 
   // Flatten curated profiles from curatedProfilesData
   const curatedProfiles: ProfileItem[] = useMemo(() => {
@@ -904,7 +937,54 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                   <span>Tag</span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  setVizError(null);
+                  setShowVizImport((v) => !v);
+                }}
+                className="ml-auto px-2.5 py-1 text-[11px] font-semibold rounded-full border border-sky-500/50 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20 flex items-center space-x-1 cursor-pointer transition-all"
+                title="Import a DE1 profile from a Visualizer.coffee shot URL, ID code, or raw JSON"
+              >
+                <Download className="w-3 h-3" />
+                <span>Import Visualizer</span>
+              </button>
             </div>
+            )}
+
+            {showVizImport && (
+              <div className="mb-2 p-2.5 rounded-xl bg-slate-900/95 border border-sky-500/40 space-y-2 shrink-0">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-sky-300">
+                    Import from Visualizer.coffee (URL / Code) or Raw JSON
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowVizImport(false)}
+                    className="text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={vizInput}
+                    onChange={(e) => setVizInput(e.target.value)}
+                    placeholder="https://visualizer.coffee/shots/... or shot ID or { ... }"
+                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-sky-400"
+                  />
+                  <button
+                    type="button"
+                    disabled={vizBusy || !vizInput.trim()}
+                    onClick={() => void handleImportVisualizerSubmit()}
+                    className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer shrink-0"
+                  >
+                    {vizBusy ? "Importing..." : "Import"}
+                  </button>
+                </div>
+                {vizError && <div className="text-[11px] text-rose-300">{vizError}</div>}
+              </div>
             )}
 
             {/* Zero-Keyboard A–Z Quick-Jump Strip */}
@@ -1235,7 +1315,41 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                     <Sparkles className="w-3.5 h-3.5 text-amber-400" />
                     <span>Extraction Steps ({formSteps.length})</span>
                   </div>
-                  <div className="flex items-center space-x-1">
+                  <div className="flex items-center space-x-1.5">
+                    {findBundledOriginalProfile(formTitle) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const orig = findBundledOriginalProfile(formTitle);
+                          if (!orig) return;
+                          if (Array.isArray(orig.steps)) setFormSteps(orig.steps.map((s) => ({ ...s })));
+                          if (orig.notes !== undefined) setFormNotes(orig.notes);
+                          if (orig.target_temperature !== undefined) {
+                            setFormTargetTemp(Number(orig.target_temperature) || 93);
+                          }
+                          if (orig.target_weight !== undefined) {
+                            setFormTargetWeight(Number(orig.target_weight) || 36);
+                          }
+                          setSaveMessage("Restored original bundled profile steps (click Save to apply)");
+                          setTimeout(() => setSaveMessage(null), 4000);
+                        }}
+                        className="px-2 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-[10px] text-sky-300 font-semibold transition-all cursor-pointer"
+                        title="Restore bundled original steps and notes for this profile"
+                      >
+                        Restore Original
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowCurveEditor((v) => !v)}
+                      className={`px-2 py-1 rounded-lg border text-[10px] font-semibold transition-all cursor-pointer ${
+                        showCurveEditor
+                          ? "bg-amber-500/25 border-amber-400 text-amber-200"
+                          : "bg-decent-dark hover:bg-slate-800 border-decent-border text-amber-300"
+                      }`}
+                    >
+                      {showCurveEditor ? "Hide Curve Editor" : "Drag Curve Editor"}
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleAddStep("Extra Step", "pressure", "8.00", "12.00")}
@@ -1246,6 +1360,19 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {showCurveEditor && formSteps.length > 0 && (
+                  <ProfileCurveEditor
+                    originalSteps={formSteps}
+                    onApplyDraft={(nextSteps) => {
+                      setFormSteps(nextSteps);
+                      setShowCurveEditor(false);
+                      setSaveMessage("Draft curve applied to editor — click Save Profile to commit.");
+                      setTimeout(() => setSaveMessage(null), 3500);
+                    }}
+                    onCancel={() => setShowCurveEditor(false)}
+                  />
+                )}
 
                 {/* Steps List */}
                 <div className="space-y-2">

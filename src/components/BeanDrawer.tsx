@@ -2181,6 +2181,31 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                             )}
 
                             <div className="flex items-center space-x-1.5">
+                              {/* Favorite Pin Toggle (for Quick-Switch Bag Shortcut Pills) */}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSaveBean({
+                                    ...b,
+                                    isFavorite: !b.isFavorite,
+                                    updatedAt: new Date().toISOString(),
+                                  });
+                                }}
+                                className={`text-[11px] font-semibold flex items-center px-2 py-1 rounded-lg border transition-all active:scale-95 cursor-pointer ${
+                                  b.isFavorite
+                                    ? "bg-amber-500/25 border-amber-400/70 text-amber-300"
+                                    : "bg-decent-dark border-decent-border text-decent-muted hover:text-amber-300"
+                                }`}
+                                title={
+                                  b.isFavorite
+                                    ? "Remove from favorite bag shortcuts"
+                                    : "Pin as favorite bag shortcut on the Coffee pane"
+                                }
+                              >
+                                <span className="leading-none">{b.isFavorite ? "★" : "☆"}</span>
+                              </button>
+
                               {/* Add New Bag */}
                               {onAddNewBag && (
                                 <button

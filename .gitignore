@@ -27,6 +27,7 @@ docs/api/*
 scripts/*
 !scripts/check-decaid-contract.mjs
 !scripts/sync-version.mjs
+!scripts/verify-zip-package.mjs
 
 # Generated companion APK binary
 public/downloads/

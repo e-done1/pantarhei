@@ -49,8 +49,24 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
   const prevExternalSleepRef = useRef<boolean | undefined>(undefined);
   const lastManualTriggerRef = useRef<number>(manualTriggerCount);
   const justActivatedUntilRef = useRef<number>(0);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [holdProgress, setHoldProgress] = useState(0);
+  const holdIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const cancelHoldWake = () => {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    if (holdIntervalRef.current) {
+      clearInterval(holdIntervalRef.current);
+      holdIntervalRef.current = null;
+    }
+    setHoldProgress(0);
+  };
 
   const dismissAndWake = () => {
+    cancelHoldWake();
     lastActivityRef.current = Date.now();
     if (!isActive || wakingLockRef.current || Date.now() < justActivatedUntilRef.current) return;
     wakingLockRef.current = true;
@@ -61,6 +77,26 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
       wakingLockRef.current = false;
     }, 400);
   };
+
+  const startHoldWake = () => {
+    if (!config.holdToWake) {
+      dismissAndWake();
+      return;
+    }
+    if (!isActive || wakingLockRef.current || Date.now() < justActivatedUntilRef.current) return;
+    cancelHoldWake();
+    const started = Date.now();
+    const durationMs = 650;
+    holdIntervalRef.current = setInterval(() => {
+      setHoldProgress(Math.min(1, (Date.now() - started) / durationMs));
+    }, 40);
+    holdTimerRef.current = setTimeout(() => {
+      cancelHoldWake();
+      dismissAndWake();
+    }, durationMs);
+  };
+
+  useEffect(() => () => cancelHoldWake(), []);
 
   // Manual Sleep / Screensaver trigger button
   useEffect(() => {
@@ -92,7 +128,7 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
   useEffect(() => {
     const handleUserActivity = () => {
       lastActivityRef.current = Date.now();
-      if (isActive) {
+      if (isActive && !config.holdToWake) {
         dismissAndWake();
       }
     };
@@ -123,7 +159,16 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
       }
 
       if (isMachineSleeping) {
-        lastActivityRef.current = Date.now();
+        const autoReturnMin = Number(config.autoReturnDimMinutes) || 0;
+        if (autoReturnMin > 0 && !isActive) {
+          const idleMs = Date.now() - lastActivityRef.current;
+          if (idleMs >= autoReturnMin * 60 * 1000) {
+            setIsActive(true);
+            onScreensaverActivate?.();
+          }
+        } else {
+          lastActivityRef.current = Date.now();
+        }
         return;
       }
 
@@ -137,7 +182,7 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
     }, 2000);
 
     return () => clearInterval(interval);
-  }, [config.enabled, config.idleTimeoutMinutes, isMachineActive, isMachineSleeping, isActive]);
+  }, [config.enabled, config.idleTimeoutMinutes, config.autoReturnDimMinutes, isMachineActive, isMachineSleeping, isActive]);
 
   // Live time ticker
   useEffect(() => {
@@ -175,7 +220,7 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
     return () => clearInterval(driftInterval);
   }, [isActive, config.antiBurnInDrift, config.driftSpeed]);
 
-  if (!isActive) return null;
+  if (config.nativeAndroidScreensaver || !isActive) return null;
 
   // Format date & time components
   const hours = time.getHours().toString().padStart(2, "0");
@@ -204,7 +249,11 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
   return (
     <div
       data-keep-dark="true"
-      onClick={dismissAndWake}
+      onPointerDown={config.holdToWake ? startHoldWake : undefined}
+      onPointerUp={config.holdToWake ? cancelHoldWake : undefined}
+      onPointerLeave={config.holdToWake ? cancelHoldWake : undefined}
+      onPointerCancel={config.holdToWake ? cancelHoldWake : undefined}
+      onClick={!config.holdToWake ? dismissAndWake : undefined}
       className="fixed inset-0 z-50 overflow-hidden bg-black select-none cursor-pointer animate-in fade-in duration-700"
     >
       {/* Background Slideshow Image with Dimming */}
@@ -255,8 +304,18 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
       </div>
 
       {/* Bottom Dismiss Hint */}
-      <div className="absolute bottom-6 left-1/2 -translate-x-1/2 text-xs text-white/50 tracking-widest uppercase font-mono pointer-events-none">
-        Tap anywhere to wake
+      <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-none">
+        {config.holdToWake && holdProgress > 0 && (
+          <div className="w-36 h-1.5 rounded-full bg-white/20 overflow-hidden">
+            <div
+              className="h-full bg-amber-400 transition-all duration-75"
+              style={{ width: `${Math.round(holdProgress * 100)}%` }}
+            />
+          </div>
+        )}
+        <div className="text-xs text-white/55 tracking-widest uppercase font-mono">
+          {config.holdToWake ? "Press & hold to wake" : "Tap anywhere to wake"}
+        </div>
       </div>
     </div>
   );

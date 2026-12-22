@@ -71,6 +71,7 @@ jobs:
           cd dist
           zip -r ../pantarhei.zip .
           cd ..
+          node scripts/verify-zip-package.mjs --zip pantarhei.zip
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4

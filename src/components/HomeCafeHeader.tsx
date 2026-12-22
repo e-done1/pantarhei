@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { activityBadgeLabel, type MachineActivity } from "../services/machineActivity.ts";
 import { adaptColorForTheme, type AppTheme } from "../utils/themePalette.ts";
+import type { PluginSurfaceItem } from "../services/pluginSurfaces.ts";
 
 interface HomeCafeHeaderProps {
   config: CafeHeaderConfig;
@@ -42,6 +43,8 @@ interface HomeCafeHeaderProps {
   onToggleSimplicityMode?: () => void;
   theme?: AppTheme;
   onToggleTheme?: () => void;
+  pluginHeaderSurfaces?: PluginSurfaceItem[];
+  onPluginSurfaceAction?: (surface: PluginSurfaceItem) => void;
 }
 
 export const HomeCafeHeader: React.FC<HomeCafeHeaderProps> = ({
@@ -65,6 +68,8 @@ export const HomeCafeHeader: React.FC<HomeCafeHeaderProps> = ({
   onToggleSimplicityMode,
   theme = "dark",
   onToggleTheme,
+  pluginHeaderSurfaces = [],
+  onPluginSurfaceAction,
 }) => {
   const isCompactHeight = typeof window !== "undefined" && window.innerHeight < 650;
   const fit = calculateHeaderFit(config, {
@@ -180,6 +185,26 @@ export const HomeCafeHeader: React.FC<HomeCafeHeaderProps> = ({
 
       {/* 3. Right Corner: Action Buttons in a line based on relevance */}
       <div className="flex items-center space-x-1 sm:space-x-1.5 shrink-0 z-20">
+        {/* Declarative Decaid Plugin Header Surfaces (zero untrusted JS) */}
+        {pluginHeaderSurfaces.slice(0, 3).map((surface) => (
+          <button
+            key={`${surface.pluginId}:${surface.id}`}
+            type="button"
+            onClick={() => surface.action && onPluginSurfaceAction?.(surface)}
+            title={surface.title || surface.label || surface.text}
+            className={`px-2 py-1 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all shrink-0 ${
+              surface.active
+                ? "bg-sky-500/25 border-sky-400 text-sky-200"
+                : "bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200"
+            } ${surface.action ? "cursor-pointer active:scale-95" : "cursor-default"}`}
+          >
+            {surface.image && (
+              <img src={surface.image} alt="" className="w-4 h-4 rounded object-cover shrink-0" />
+            )}
+            <span className="max-w-[96px] truncate">{surface.text}</span>
+          </button>
+        ))}
+
         {/* Cleaning Due Alert Button */}
         {maintenanceStatus?.isCleaningDue && (
           <button
@@ -349,7 +374,8 @@ export const HomeCafeHeader: React.FC<HomeCafeHeaderProps> = ({
             kind === "flush" ||
             kind === "steamRinse" ||
             kind === "cleaning" ||
-            kind === "descaling"
+            kind === "descaling" ||
+            kind === "airPurge"
           ) {
             return (
               <button

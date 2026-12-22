@@ -1009,6 +1009,8 @@ export class DecaidClient {
         return "cleaning";
       case "descaling":
         return "descaling";
+      case "airPurge":
+        return "airPurge";
       case "error":
         return "error";
       case "heaterOff":
@@ -2803,6 +2805,75 @@ export class DecaidClient {
     } else {
       simulator.startDescale();
       return { ok: true };
+    }
+  }
+
+  public async startAirPurge(): Promise<{ ok: boolean; error?: string }> {
+    if (this.isLiveMachineConnected) {
+      try {
+        // Official Decaid OpenAPI enum is airPurge — DE1 firmware runs TRAVEL DO autonomously (no GHC trigger required)
+        const res = await fetch(`${this.baseUrl}/api/v1/machine/state/airPurge`, {
+          method: "PUT",
+          signal: createTimeoutSignal(5000),
+        });
+        if (res.ok) {
+          this.ulSafetyRestricted = false;
+          this.notifyDeviceListeners();
+          return { ok: true };
+        }
+        return {
+          ok: false,
+          error: `Transport Mode failed (HTTP ${res.status}). Check DE1 connection.`,
+        };
+      } catch (e) {
+        console.warn("Decaid live airPurge command failed:", e);
+        return {
+          ok: false,
+          error: "Transport Mode failed — unable to reach Decaid.",
+        };
+      }
+    } else {
+      simulator.startAirPurge();
+      return { ok: true };
+    }
+  }
+
+  public async fetchDecaidSettings(): Promise<{
+    gatewayMode?: "disabled" | "full" | "tracking";
+    [k: string]: unknown;
+  } | null> {
+    if (!this.isLiveMachineConnected && !this.isGatewayReachable()) return null;
+    try {
+      const res = await fetch(`${this.baseUrl}/api/v1/settings`, {
+        signal: createTimeoutSignal(4000),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data && typeof data === "object" ? data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public async setDecaidGatewayMode(
+    mode: "disabled" | "full" | "tracking"
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!this.isLiveMachineConnected && !this.isGatewayReachable()) {
+      return { ok: false, error: "Decaid Gateway is not reachable." };
+    }
+    try {
+      const res = await fetch(`${this.baseUrl}/api/v1/settings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gatewayMode: mode }),
+        signal: createTimeoutSignal(4000),
+      });
+      if (!res.ok) {
+        return { ok: false, error: `Gateway returned HTTP ${res.status}.` };
+      }
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || "Failed to update Decaid gatewayMode." };
     }
   }
 

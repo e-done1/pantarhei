@@ -138,10 +138,10 @@ test("deriveMachineActivity: maps all 20 Decaid states, substates, and predicate
     kind: "cleaning",
     phase: "steam",
   });
-  assert.deepEqual(deriveMachineActivity("airPurge", null), {
-    kind: "steam",
-    phase: "purging",
-  });
+  const airPurgeActivity = deriveMachineActivity("airPurge", null);
+  assert.deepEqual(airPurgeActivity, { kind: "airPurge" });
+  assert.equal(isActiveOpActivity(airPurgeActivity), true);
+  assert.equal(activityBadgeLabel(airPurgeActivity), "Transport Drain");
   assert.deepEqual(deriveMachineActivity("disconnected", null), { kind: "offline" });
   assert.deepEqual(deriveMachineActivity(null, null), { kind: "offline" });
 });

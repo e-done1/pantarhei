@@ -11,6 +11,7 @@ import {
   Bell,
   BellOff,
   RotateCcw,
+  Wind,
 } from "lucide-react";
 import {
   CLEANING_INTERVAL_PRESETS,
@@ -27,7 +28,7 @@ import { DescalePrepDiagram, GroupHeadCleanDiagram } from "./MaintenanceDiagrams
 
 export interface MaintenanceAssistantModalProps {
   isOpen: boolean;
-  initialTab?: "cleaning" | "descale";
+  initialTab?: "cleaning" | "descale" | "transport";
   onClose: () => void;
   theme?: AppTheme;
   maintenanceConfig: MachineMaintenanceConfig;
@@ -40,6 +41,7 @@ export interface MaintenanceAssistantModalProps {
   onRestoreEspressoProfile: (markCleaned: boolean) => void;
   onTriggerFlush: (durationSeconds?: number) => Promise<void> | void;
   onStartDescale: () => Promise<{ ok: boolean; error?: string }>;
+  onStartAirPurge?: () => Promise<{ ok: boolean; error?: string }>;
   onStopMachine: () => Promise<boolean> | void;
   machineActivity: MachineActivity;
 }
@@ -49,6 +51,13 @@ const DESCALE_PREP_CHECKLIST = [
   "Dissolve 300g citric acid in 1.5L warm water (v1.0 / v1.1 machines: max 5%).",
   "Insert solid unperforated blind basket and lock portafilter into group head.",
   "Slide water tank & open drip tray back into place under group head and steam wand.",
+];
+
+const TRANSPORT_SAFETY_CHECKLIST = [
+  "Remove the water tank completely so the pumps draw air instead of water.",
+  "Remove the portafilter from the group head.",
+  "Remove the drip tray grate cover (or place a towel/catch bowl under group head & steam wand).",
+  "Stand clear of hot water and steam discharge during the drain cycle.",
 ];
 
 const FORWARD_FLUSH_STEPS = [
@@ -83,20 +92,28 @@ export const MaintenanceAssistantModal: React.FC<MaintenanceAssistantModalProps>
   onRestoreEspressoProfile,
   onTriggerFlush,
   onStartDescale,
+  onStartAirPurge,
   onStopMachine,
   machineActivity,
 }) => {
-  const [tab, setTab] = useState<"cleaning" | "descale">(initialTab);
+  const [tab, setTab] = useState<"cleaning" | "descale" | "transport">(initialTab);
   const [checkedPrep, setCheckedPrep] = useState<boolean[]>(() =>
     DESCALE_PREP_CHECKLIST.map(() => false)
   );
+  const [checkedTransport, setCheckedTransport] = useState<boolean[]>(() =>
+    TRANSPORT_SAFETY_CHECKLIST.map(() => false)
+  );
   const [descaleBusy, setDescaleBusy] = useState(false);
   const [descaleError, setDescaleError] = useState<string | null>(null);
+  const [transportBusy, setTransportBusy] = useState(false);
+  const [transportError, setTransportError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setTab(initialTab);
       setDescaleError(null);
+      setTransportError(null);
+      setCheckedTransport(TRANSPORT_SAFETY_CHECKLIST.map(() => false));
     }
   }, [isOpen, initialTab]);
 
@@ -112,6 +129,7 @@ export const MaintenanceAssistantModal: React.FC<MaintenanceAssistantModalProps>
   if (!isOpen) return null;
 
   const isDescaling = machineActivity.kind === "descaling";
+  const isAirPurging = machineActivity.kind === "airPurge";
   const needsWater = machineActivity.kind === "needsWater";
   const activeDescalePhaseIndex =
     isDescaling ? DESCALE_PHASE_ORDER.indexOf(machineActivity.phase) : -1;
@@ -121,6 +139,7 @@ export const MaintenanceAssistantModal: React.FC<MaintenanceAssistantModalProps>
   const selectedCleaningTitle =
     maintenanceConfig.cleaningProfileTitle || DEFAULT_CLEANING_PROFILE_TITLE;
   const allPrepChecked = checkedPrep.every(Boolean);
+  const allTransportChecked = checkedTransport.every(Boolean);
 
   const cleaningProfileOptions = (() => {
     const titles = new Set<string>();
@@ -156,6 +175,22 @@ export const MaintenanceAssistantModal: React.FC<MaintenanceAssistantModalProps>
     }
   };
 
+  const handleStartAirPurgeClick = async () => {
+    if (!onStartAirPurge || !allTransportChecked) return;
+    setTransportError(null);
+    setTransportBusy(true);
+    try {
+      const res = await onStartAirPurge();
+      if (!res.ok) {
+        setTransportError(res.error || "Could not start Transport Mode on the DE1.");
+      }
+    } catch (e: any) {
+      setTransportError(e?.message || "Unexpected error starting Transport Mode.");
+    } finally {
+      setTransportBusy(false);
+    }
+  };
+
   const handleMarkDescaledToday = () => {
     onMaintenanceConfigChange({
       ...maintenanceConfig,
@@ -171,7 +206,7 @@ export const MaintenanceAssistantModal: React.FC<MaintenanceAssistantModalProps>
       }}
       role="dialog"
       aria-modal="true"
-      aria-label="Cleaning and Descale Assistant"
+      aria-label="Maintenance Assistant"
     >
       <div className="w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl bg-decent-card border border-decent-border shadow-2xl overflow-hidden">
         {/* Header */}
@@ -179,15 +214,17 @@ export const MaintenanceAssistantModal: React.FC<MaintenanceAssistantModalProps>
           <div className="flex items-center gap-2.5 min-w-0">
             {tab === "cleaning" ? (
               <Sparkles className="w-5 h-5 text-amber-400 shrink-0" />
-            ) : (
+            ) : tab === "descale" ? (
               <Droplets className="w-5 h-5 text-sky-400 shrink-0" />
+            ) : (
+              <Wind className="w-5 h-5 text-rose-400 shrink-0" />
             )}
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-bold text-white truncate">
-                Cleaning &amp; Descale Assistant
+                Maintenance Assistant
               </h2>
               <p className="text-[11px] text-decent-muted truncate">
-                Guided DE1 maintenance, reminders, and direct firmware descale
+                Guided DE1 cleaning, firmware descale, and transport air-purge
               </p>
             </div>
           </div>
@@ -240,6 +277,23 @@ export const MaintenanceAssistantModal: React.FC<MaintenanceAssistantModalProps>
                 DUE
               </span>
             ) : null}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("transport")}
+            className={`flex-1 py-2 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 border transition-all ${
+              tab === "transport"
+                ? "bg-rose-500/20 border-rose-500/60 text-rose-300"
+                : "bg-decent-dark/50 border-decent-border/50 text-decent-muted hover:text-white"
+            }`}
+          >
+            <Wind className="w-4 h-4" />
+            <span>Transport</span>
+            {isAirPurging && (
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/40 text-rose-100 animate-pulse">
+                DRAINING
+              </span>
+            )}
           </button>
         </div>
 
@@ -394,7 +448,7 @@ export const MaintenanceAssistantModal: React.FC<MaintenanceAssistantModalProps>
                 </ol>
               </div>
             </>
-          ) : (
+          ) : tab === "descale" ? (
             <>
               {/* Citric acid safety notice */}
               <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/50 flex items-start gap-3">
@@ -580,6 +634,96 @@ export const MaintenanceAssistantModal: React.FC<MaintenanceAssistantModalProps>
                 </div>
               </div>
             </>
+          ) : (
+            <>
+              {/* High-visibility safety callout */}
+              <div className="p-3.5 rounded-xl bg-rose-600/20 border-2 border-rose-500/70 flex items-start gap-3">
+                <AlertTriangle className="w-6 h-6 text-rose-400 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <div className="text-xs sm:text-sm font-black tracking-wide text-rose-200 uppercase">
+                    Transport Mode — Hot Water &amp; Steam Discharge
+                  </div>
+                  <p className="text-[11px] sm:text-xs text-rose-100/90">
+                    Triggers DE1 firmware air-purge (<code className="font-mono">PUT /api/v1/machine/state/airPurge</code> / <code className="font-mono">TRAVEL DO</code>) to blow air and residual hot water/steam out of both boilers and thermoblocks for winter storage or shipping. No Group Head Controller press required.
+                  </p>
+                </div>
+              </div>
+
+              {/* Live Draining Banner */}
+              {isAirPurging && (
+                <div className="p-3.5 rounded-xl bg-rose-500/15 border border-rose-400/60 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Wind className="w-5 h-5 text-rose-300 animate-pulse shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-bold text-rose-200">
+                        DE1 Transport Air Purge Running — Expelling residual water
+                      </div>
+                      <p className="text-[11px] text-rose-100/80">
+                        Wait until water and steam stop exiting the group head and steam wand, then power off to cool.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void onStopMachine()}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shrink-0"
+                  >
+                    <Square className="w-3 h-3" />
+                    Stop Drain
+                  </button>
+                </div>
+              )}
+
+              {transportError && (
+                <div className="p-3 rounded-xl bg-rose-500/20 border border-rose-500/60 text-rose-200 text-xs flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{transportError}</span>
+                </div>
+              )}
+
+              {/* Required 4-Step Safety Arming Checklist */}
+              <div className="p-4 rounded-xl bg-decent-dark/60 border border-decent-border/60 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-white uppercase tracking-wider">
+                    Required Safety Arming Checklist
+                  </span>
+                  <span
+                    className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-md border ${
+                      allTransportChecked
+                        ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                        : "bg-rose-500/15 text-rose-300 border-rose-500/40"
+                    }`}
+                  >
+                    {checkedTransport.filter(Boolean).length}/{TRANSPORT_SAFETY_CHECKLIST.length}
+                  </span>
+                </div>
+                <div className="space-y-2.5">
+                  {TRANSPORT_SAFETY_CHECKLIST.map((item, idx) => (
+                    <label
+                      key={idx}
+                      className="flex items-start gap-2.5 text-xs sm:text-sm text-slate-100 cursor-pointer select-none"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checkedTransport[idx]}
+                        onChange={() =>
+                          setCheckedTransport((prev) =>
+                            prev.map((val, i) => (i === idx ? !val : val))
+                          )
+                        }
+                        className="accent-rose-500 mt-0.5 shrink-0 w-4 h-4"
+                      />
+                      <span className={checkedTransport[idx] ? "line-through text-decent-muted" : ""}>
+                        {item}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <p className="text-[11px] text-slate-300/90 pt-2 border-t border-decent-border/40">
+                  Once the drain finishes, power off the DE1 and allow it to cool completely before packing. On next use, reinsert a full water tank — the machine will automatically refill its internal lines on startup.
+                </p>
+              </div>
+            </>
           )}
         </div>
 
@@ -627,7 +771,7 @@ export const MaintenanceAssistantModal: React.FC<MaintenanceAssistantModalProps>
                 </button>
               </div>
             </>
-          ) : (
+          ) : tab === "descale" ? (
             <>
               <button
                 type="button"
@@ -655,6 +799,36 @@ export const MaintenanceAssistantModal: React.FC<MaintenanceAssistantModalProps>
                 >
                   <Play className="w-3.5 h-3.5" />
                   {descaleBusy ? "Starting Descale..." : "Start Descale Now"}
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <span className="text-[11px] font-medium text-slate-300">
+                {isAirPurging
+                  ? "Drain cycle active — stand clear of hot discharge."
+                  : allTransportChecked
+                  ? "All 4 safety checks confirmed — ready to drain."
+                  : "Confirm all 4 safety steps to unlock start."}
+              </span>
+              {isAirPurging ? (
+                <button
+                  type="button"
+                  onClick={() => void onStopMachine()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-colors"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                  Stop Transport Drain
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!allTransportChecked || transportBusy || !onStartAirPurge}
+                  onClick={() => void handleStartAirPurgeClick()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-bold transition-colors"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  {transportBusy ? "Starting Drain..." : "Start Transport Drain"}
                 </button>
               )}
             </>

@@ -42,6 +42,11 @@ import {
 import type { ProfileItem } from "../types/profile.ts";
 import type { MachineActivity } from "../services/machineActivity.ts";
 import type { SetupAttentionIndicators } from "../types/setupProgress.ts";
+import type { PluginSurfaceItem } from "../services/pluginSurfaces.ts";
+import {
+  MAX_BAG_SHORTCUT_PILLS,
+  calculateSteamSecondsFromMilkWeight,
+} from "../utils/barAudioAndDisplay.ts";
 import type {
   ActiveDrinkRun,
   DecaidSteamRecord,
@@ -93,7 +98,7 @@ interface LeftMenuPaneProps {
   availableCleaningProfiles?: ProfileItem[];
   isCleaningProfileActive?: boolean;
   onLoadCleaningProfile?: (titleOverride?: string) => void;
-  onOpenMaintenanceAssistant?: (tab: "cleaning" | "descale") => void;
+  onOpenMaintenanceAssistant?: (tab: "cleaning" | "descale" | "transport") => void;
   onStartDescale?: () => Promise<{ ok: boolean; error?: string }>;
   onStopMachine?: () => Promise<boolean> | void;
   machineActivity?: MachineActivity;
@@ -120,6 +125,14 @@ interface LeftMenuPaneProps {
   steamTimerPresets?: SteamTimerPreset[];
   onApplySteamTimerPreset?: (preset: SteamTimerPreset) => void;
   recentSteams?: DecaidSteamRecord[];
+  // v1.1.2 Quick Bar & Plugin Surfaces
+  bagShortcuts?: PantaBean[];
+  onQuickSelectBean?: (bean: PantaBean) => void;
+  dontTrackNextShot?: boolean;
+  onToggleDontTrackNextShot?: () => void;
+  scaleWeightGrams?: number;
+  pluginSurfaces?: PluginSurfaceItem[];
+  onPluginSurfaceAction?: (surface: PluginSurfaceItem) => void;
 }
 
 export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
@@ -173,6 +186,13 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
   steamTimerPresets = [],
   onApplySteamTimerPreset,
   recentSteams = [],
+  bagShortcuts = [],
+  onQuickSelectBean,
+  dontTrackNextShot = false,
+  onToggleDontTrackNextShot,
+  scaleWeightGrams = 0,
+  pluginSurfaces = [],
+  onPluginSurfaceAction,
 }) => {
   const equipmentInv = loadEquipmentInventory();
   const rest = activeBean ? calculateRestDays(activeBean, new Date(), equipmentInv.freezers) : null;
@@ -596,6 +616,35 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
         <>
         {activeTab === "coffee" && (
           <div className="space-y-2">
+            {/* Quick-Switch Bag Shortcut Pills (1–2 row grid, zero horizontal scrolling) */}
+            {bagShortcuts.length > 0 && onQuickSelectBean && (
+              <div
+                className={`grid gap-1.5 pb-0.5 ${
+                  bagShortcuts.length === 1 ? "grid-cols-1" : "grid-cols-2"
+                }`}
+              >
+                {bagShortcuts.slice(0, MAX_BAG_SHORTCUT_PILLS).map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => onQuickSelectBean(b)}
+                    title={`Switch to ${b.name} (${b.roaster}) & restore its dialed recipe`}
+                    className="w-full min-w-0 inline-flex items-center justify-between gap-1 px-2 py-1 rounded-lg bg-slate-900 hover:bg-amber-950/50 border border-slate-700 hover:border-amber-400/60 text-[10px] font-semibold text-slate-200 hover:text-amber-200 cursor-pointer transition-colors active:scale-95"
+                  >
+                    <span className="inline-flex items-center gap-1 min-w-0">
+                      {b.isFavorite && <span className="text-amber-400 leading-none shrink-0">★</span>}
+                      <span className="truncate">{b.name}</span>
+                    </span>
+                    {typeof b.remainingGrams === "number" && b.remainingGrams > 0 && (
+                      <span className="font-mono text-[9px] text-emerald-400 shrink-0">
+                        {Math.round(b.remainingGrams)}g
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {/* Active Coffee Card (or prompt to add/select) */}
             {activeBean ? (
               <div
@@ -697,6 +746,36 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                   Tap to choose coffee, dose & grind presets
                 </div>
               </div>
+            )}
+
+            {/* One-Off / Don't Track Next Shot Toggle */}
+            {onToggleDontTrackNextShot && (
+              <button
+                type="button"
+                onClick={onToggleDontTrackNextShot}
+                aria-pressed={dontTrackNextShot}
+                className={`w-full px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold flex items-center justify-between transition-all cursor-pointer ${
+                  dontTrackNextShot
+                    ? "bg-amber-500/20 border-amber-400/70 text-amber-200"
+                    : "bg-slate-900/70 hover:bg-slate-800 border-slate-700/80 text-slate-300"
+                }`}
+                title="Skip deducting from the active bean bag, SD canister count, Smart Grind Memory, and Visualizer auto-upload for the next shot only"
+              >
+                <span>
+                  {dontTrackNextShot
+                    ? "One-Off Active · Next shot won't track"
+                    : "One-Off / Don't Track Next Shot"}
+                </span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold ${
+                    dontTrackNextShot
+                      ? "bg-amber-400 text-slate-950"
+                      : "bg-slate-800 text-slate-400"
+                  }`}
+                >
+                  {dontTrackNextShot ? "ON" : "OFF"}
+                </span>
+              </button>
             )}
 
             {/* Dose Stepper */}
@@ -877,6 +956,28 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                     </button>
                   )}
                 </div>
+                {/* Optional Declarative Plugin Surfaces for Grind Tile */}
+                {pluginSurfaces.filter((s) => s.tile === "grind").length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {pluginSurfaces
+                      .filter((s) => s.tile === "grind")
+                      .map((s) => (
+                        <button
+                          key={`${s.pluginId}:${s.id}`}
+                          type="button"
+                          onClick={() => s.action && onPluginSurfaceAction?.(s)}
+                          title={s.title || s.text}
+                          className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors ${
+                            s.active
+                              ? "bg-sky-500/25 border-sky-400 text-sky-200 font-bold"
+                              : "bg-slate-900 border-slate-700 text-slate-300"
+                          } ${s.action ? "cursor-pointer hover:border-sky-400" : "cursor-default"}`}
+                        >
+                          {s.text}
+                        </button>
+                      ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -885,44 +986,51 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
         {/* Tab 2: Steam Content */}
         {activeTab === "steam" && (
           <div className="space-y-3.5">
-            {/* Steam Element Heater Preheating Override Toggle */}
-            <div className="p-3 rounded-xl bg-decent-card border border-decent-border/60 flex items-center justify-between">
-              <div>
-                <div className="flex items-center space-x-2">
-                  <span className="text-xs text-amber-400 uppercase font-semibold">Steam Heater Preheating</span>
-                  {steamConfig.heaterEnabled === false ? (
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700 font-mono font-bold">
-                      COLD / OFF (0°C)
-                    </span>
-                  ) : (
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 font-mono font-bold">
-                      ACTIVE ({steamConfig.temperature}°C)
-                    </span>
-                  )}
+            {/* Steam Element Heater Preheating 3-Way Mode (Off / Auto / On) */}
+            {(() => {
+              const mode: "off" | "auto" | "on" =
+                steamConfig.heaterMode || (steamConfig.heaterEnabled === false ? "off" : "on");
+              return (
+                <div className="p-3 rounded-xl bg-decent-card border border-decent-border/60 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-amber-400 uppercase font-semibold">Steam Heater</span>
+                    <div className="inline-flex p-0.5 rounded-lg bg-decent-dark border border-decent-border text-[10.5px] font-bold">
+                      {(["off", "auto", "on"] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() =>
+                            onSteamConfigChange({
+                              ...steamConfig,
+                              heaterMode: m,
+                              heaterEnabled: m !== "off",
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded-md uppercase transition-all cursor-pointer ${
+                            mode === m
+                              ? m === "off"
+                                ? "bg-slate-700 text-white"
+                                : m === "auto"
+                                ? "bg-sky-500 text-slate-950"
+                                : "bg-amber-500 text-slate-950"
+                              : "text-decent-muted hover:text-white"
+                          }`}
+                        >
+                          {m}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-decent-muted">
+                    {mode === "off"
+                      ? "Cold / Off (0°C) — saves power, espresso heats normally."
+                      : mode === "auto"
+                      ? "Smart Auto — heats steam only when a milk drink workflow or customer preference is active."
+                      : `Always On — preheats steam boiler to ${steamConfig.temperature}°C on wake & profile load.`}
+                  </p>
                 </div>
-                <p className="text-[11px] text-decent-muted mt-0.5">
-                  {steamConfig.heaterEnabled === false
-                    ? "Steam boiler is kept cold to save power. Espresso heats normally."
-                    : "Preheats steam boiler alongside extraction group on wake & profile load."}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  onSteamConfigChange({
-                    ...steamConfig,
-                    heaterEnabled: steamConfig.heaterEnabled === false ? true : false,
-                  })
-                }
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition-all ${
-                  steamConfig.heaterEnabled === false
-                    ? "bg-slate-800 text-slate-400 border border-slate-700 hover:text-white"
-                    : "bg-amber-500 text-slate-950 hover:bg-amber-400 font-bold shadow-sm"
-                }`}
-              >
-                {steamConfig.heaterEnabled === false ? "Disabled" : "Active"}
-              </button>
-            </div>
+              );
+            })()}
 
             {/* Steam Temperature (Dynamic Presets that wrap to lines below and expand card bubble) */}
             <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60 transition-all">
@@ -1080,13 +1188,35 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
               />
             </div>
 
-            {/* Steam Duration Cutoff (1 second increments) */}
-            <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60">
-              <div className="flex items-center justify-between">
+            {/* Steam Duration Cutoff (1 second increments) + Milk Weight Auto-Timer */}
+            <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60 space-y-2">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs text-decent-muted uppercase font-medium">Auto-Cutoff Timer</span>
-                <span className="text-lg font-bold font-mono text-white">
-                  {steamConfig.durationSeconds} <span className="text-xs text-decent-muted font-normal">s</span>
-                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={scaleWeightGrams < 20}
+                    onClick={() => {
+                      const secs = calculateSteamSecondsFromMilkWeight(
+                        scaleWeightGrams,
+                        steamConfig.flowRate,
+                        steamConfig.temperature
+                      );
+                      onSteamConfigChange({
+                        ...steamConfig,
+                        durationSeconds: secs,
+                        activePresetId: undefined,
+                      });
+                    }}
+                    title="Set steam cutoff timer from current milk weight on the scale"
+                    className="px-2 py-0.5 rounded-md bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 border border-sky-400/50 text-sky-300 text-[10px] font-bold cursor-pointer"
+                  >
+                    From Scale{scaleWeightGrams >= 20 ? ` (${Math.round(scaleWeightGrams)}g)` : ""}
+                  </button>
+                  <span className="text-lg font-bold font-mono text-white">
+                    {steamConfig.durationSeconds} <span className="text-xs text-decent-muted font-normal">s</span>
+                  </span>
+                </div>
               </div>
               <input
                 type="range"
@@ -1101,7 +1231,7 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                     activePresetId: undefined,
                   })
                 }
-                className="w-full accent-amber-400 h-1.5 rounded bg-decent-dark mt-2.5 cursor-pointer"
+                className="w-full accent-amber-400 h-1.5 rounded bg-decent-dark cursor-pointer"
               />
             </div>
 
@@ -1354,6 +1484,7 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
         {/* Tab 4: Maintenance Content */}
         {activeTab === "maintenance" && (() => {
           const isDescaling = machineActivity?.kind === "descaling";
+          const isAirPurging = machineActivity?.kind === "airPurge";
           const cleaningEnabled = machineMaintenanceConfig?.cleaningReminderEnabled !== false;
           const descaleEnabled = machineMaintenanceConfig?.descaleReminderEnabled !== false;
           const selectedCleanTitle =
@@ -1647,22 +1778,39 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
 
             <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60">
               <div className="flex items-center justify-between">
-                <span className="text-xs text-decent-muted font-semibold uppercase">Transport Mode</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-medium">
-                  Decaid Only
+                <span className="text-xs text-decent-muted font-semibold uppercase">
+                  Transport Mode (Air Purge)
+                </span>
+                <span
+                  className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                    isAirPurging
+                      ? "bg-rose-500/30 text-rose-200 border border-rose-400/50 animate-pulse"
+                      : "bg-slate-800 text-slate-300 border border-slate-700"
+                  }`}
+                >
+                  {isAirPurging ? "Draining" : "Air Purge"}
                 </span>
               </div>
               <p className="text-[11px] text-decent-muted mt-1">
-                Completely drains thermoblocks &amp; boilers for winter transit or storage via the Decaid app.
+                Drains boilers &amp; thermoblocks for winter transit or shipping (requires empty/removed water tank).
               </p>
-              <button
-                type="button"
-                disabled
-                title="Transport drain is not exposed in this skin — use the Decaid app to run transport mode safely."
-                className="w-full mt-2 py-1.5 rounded-lg bg-red-950/30 border border-red-800/30 text-xs font-semibold text-red-400/70 opacity-55 cursor-not-allowed"
-              >
-                Drain &amp; Arm Transport (Use Decaid App)
-              </button>
+              {isAirPurging ? (
+                <button
+                  type="button"
+                  onClick={() => void onStopMachine?.()}
+                  className="w-full mt-2 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white transition-colors"
+                >
+                  Stop Transport Drain
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onOpenMaintenanceAssistant?.("transport")}
+                  className="w-full mt-2 py-1.5 rounded-lg bg-rose-600/25 hover:bg-rose-600/40 border border-rose-500/50 text-xs font-semibold text-rose-200 transition-colors"
+                >
+                  Open Transport Drain
+                </button>
+              )}
             </div>
           </div>
           );

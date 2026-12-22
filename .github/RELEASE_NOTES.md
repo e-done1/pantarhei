@@ -1,11 +1,14 @@
 **PantaRhei** is a responsive, data-intensive **Decaid WebUI skin for Decent Espresso DE1 & Bengle machines**, built for home espresso enthusiasts, specialty bars, roasters, and profile developers.
 
-### Highlights in `v1.1.1`
-- **Scale-Free Channeling Detection (`d(ln R)/dt`)**: Sentinel-free puck resistance, 1.0s causal OLS log-derivative (`1/s`), mode-agnostic pressure/flow/mixed corroboration, transition/bloom/overshoot/persistence guards, and unified live + post-hoc detection validated across 4,240 recorded DE1 shots.
-- **Guided Cleaning & Descale Assistant**: Theme-adaptive Dark/Light SVG diagrams for Group Head Forward Flush and 4-step DE1 Descale prep, auto-loaded cleaning profile with persistent tablet safety banner (`CLEANING PROFILE LOADED — DO NOT BREW COFFEE`), direct firmware descale (`PUT /api/v1/machine/state/descaling`, no GHC trigger required) with live phase progress, and exclusion of cleaning runs from espresso history and bean inventory.
-- **Non-Overlapping Bottom Controls Bar**: Replaced the floating bottom-right overlay with a dedicated hybrid footer bar (`Barista` + `Guest` quick pills and pop-up `System ⌃` drawer for `Sleep`, `Settings`, and `Exit`) across Standard and Simplicity modes.
-- **Initial-Setup Attention Dots**: Subtle red dot indicators on Gear & Prep, Maintenance triggers, Baristas, Customers, and Settings until configured, with one-tap `Confirm Defaults` and automatic detection for upgrading users.
-- **Stability & Coverage**: Fixed live simulator step phase classification and extraction curve clipping, refreshed README screenshots, and expanded automated verification to 30 test suites.
+### Highlights in `v1.1.2`
+- **Decent Commons Readiness — MIT License, Privacy Disclosure & 100% Offline Fonts**:
+  - Declared the **MIT License** in `LICENSE`, `package.json`, and `README.md`.
+  - Added [`PRIVACY.md`](PRIVACY.md) documenting local-only defaults and every opt-in outbound connection (all **Google Gemini AI** calls — connection test, voice cockpit control, bag label scanner — plus custom OpenAI-compatible endpoints and **Visualizer.coffee**), exact payloads sent, and opt-out controls.
+  - Self-hosted **Cinzel**, **Inter**, and **JetBrains Mono** variable `.woff2` fonts (SIL OFL-1.1) inside the bundle and removed all external Google Fonts CDN links so PantaRhei makes **zero automatic internet requests on load**.
+- **Dual Shot Comparison & Golden Shot Alignment**: Compare any two shots (or auto-matched Golden Shot) side-by-side with optional first-drop alignment and inferred step-exit badges.
+- **Visual Profile Curve Editor & Visualizer.coffee Import**: Interactive drag-to-edit pressure/flow profile curve editor plus import from Visualizer.coffee share links, shot IDs, or pasted JSON with step-diff previews.
+- **Stop-Early & Virtual Scale Prediction**: Learns shot drip offset and virtual-scale target volume (`computeShotWaterInMl`) for tighter stop-at-weight consistency.
+- **Bar Workflow, Audio/Display Scaling & Dynamic Plugin Surfaces**: Configurable UI scale %, bar display/audio preferences, quick favorite/recent bag shortcut pills, dynamic Decaid plugin skin mounting (`pluginSurfaces.ts`), and automated ZIP package verification (`scripts/verify-zip-package.mjs`).
 
 ---
 
@@ -15,6 +18,10 @@
 2. **Manual ZIP Install**:
    Download `pantarhei.zip` from **Assets** below and install it via **Install from ZIP** in Decaid. (Optional: download `pantarhei-companion.apk` for Android LAN mic/camera voice companion support.)
 
-### Compatibility
+### Data & Privacy
+Zero user data is collected or sent externally by default. See [`PRIVACY.md`](PRIVACY.md) for full details on optional opt-in integrations (**Google Gemini AI**, custom OpenAI-compatible LLM, **Visualizer.coffee**) and how to opt out.
+
+### Compatibility & License
+- **License**: [MIT License](LICENSE) (bundled fonts licensed under SIL OFL-1.1)
 - **Target Platforms**: Decaid / ReaPrime (`0.9.x+`) and Streamline-Bridge REST & WebSocket API v1 (`rest_v1.yml`, `websocket_v1.yml`)
 - **Optional Plugins**: `dye2.reaplugin`, Visualizer.coffee

@@ -626,4 +626,35 @@ test("11. Static security & contract checks across MobileCompanionView, App, dec
     fs.existsSync(path.resolve("companion-android/app/src/main/res/xml/file_paths.xml")),
     true
   );
+
+  // Decent Commons compliance: MIT license, PRIVACY.md disclosure & 100% offline self-hosted fonts
+  const licensePath = path.resolve("LICENSE");
+  assert.equal(fs.existsSync(licensePath), true, "LICENSE file must exist at repo root");
+  assert.match(fs.readFileSync(licensePath, "utf8"), /MIT License/);
+  const pkgJson = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
+  assert.equal(pkgJson.license, "MIT", "package.json must declare MIT license");
+
+  const privacyPath = path.resolve("PRIVACY.md");
+  assert.equal(fs.existsSync(privacyPath), true, "PRIVACY.md must exist at repo root");
+  const privacySrc = fs.readFileSync(privacyPath, "utf8");
+  assert.match(privacySrc, /zero user data/i);
+  assert.match(privacySrc, /generativelanguage\.googleapis\.com/);
+  assert.match(privacySrc, /visualizer\.coffee/);
+  assert.match(privacySrc, /opt out/i);
+
+  const indexHtml = fs.readFileSync(path.resolve("index.html"), "utf8");
+  assert.equal(indexHtml.includes("fonts.googleapis.com"), false, "index.html must not fetch Google Fonts CDN");
+  assert.equal(indexHtml.includes("fonts.gstatic.com"), false, "index.html must not fetch gstatic CDN");
+  for (const fontFile of [
+    "cinzel-latin.woff2",
+    "cinzel-latin-ext.woff2",
+    "inter-latin.woff2",
+    "inter-latin-ext.woff2",
+    "jetbrains-mono-latin.woff2",
+    "jetbrains-mono-latin-ext.woff2",
+  ]) {
+    const absFont = path.resolve("src/assets/fonts", fontFile);
+    assert.equal(fs.existsSync(absFont), true, `Missing self-hosted font: ${fontFile}`);
+    assert.equal(fs.statSync(absFont).size > 4000, true, `Self-hosted font looks truncated: ${fontFile}`);
+  }
 });

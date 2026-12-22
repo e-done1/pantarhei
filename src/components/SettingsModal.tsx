@@ -180,6 +180,8 @@ import {
   formatTimeAgo,
 } from "../types/maintenance.ts";
 import type { SetupAttentionIndicators } from "../types/setupProgress.ts";
+import type { BarDisplayPrefs } from "../utils/barAudioAndDisplay.ts";
+import type { StopPredictionStore } from "../utils/stopPrediction.ts";
 import { normalizeAppTheme, type AppTheme } from "../utils/themePalette.ts";
 import { BaristaAvatarBadge, resolveBaristaAvatarDataUrl } from "./BaristaAvatarBadge.tsx";
 import { generateShotCardBlob } from "../services/shotCardGenerator.ts";
@@ -257,6 +259,13 @@ interface SettingsModalProps {
   setupIndicators?: SetupAttentionIndicators;
   onMarkGearConfigured?: () => void;
   onMarkMaintenanceConfigured?: () => void;
+  barDisplayPrefs?: BarDisplayPrefs;
+  onBarDisplayPrefsChange?: (prefs: BarDisplayPrefs) => void;
+  stopPredictionStore?: StopPredictionStore;
+  onStopPredictionStoreChange?: (store: StopPredictionStore) => void;
+  gatewayMode?: "disabled" | "full" | "tracking" | null;
+  onSetGatewayMode?: (mode: "disabled" | "full" | "tracking") => Promise<{ ok: boolean; error?: string }>;
+  activePluginSurfaceCount?: number;
   initialTab?: "appearance" | "png_card" | "baristas" | "customers" | "screensaver" | "pairing" | "plugins" | "ai" | "backup" | "equipment";
   onImportData?: (data: any) => void;
   pngCardConfig?: PngCardConfig;
@@ -325,6 +334,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   setupIndicators,
   onMarkGearConfigured,
   onMarkMaintenanceConfigured,
+  barDisplayPrefs,
+  onBarDisplayPrefsChange,
+  stopPredictionStore,
+  onStopPredictionStoreChange,
+  gatewayMode = null,
+  onSetGatewayMode,
+  activePluginSurfaceCount = 0,
   initialTab = "appearance",
   onImportData,
   pngCardConfig: propsPngCardConfig,
@@ -2031,6 +2047,92 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="w-11 h-6 bg-decent-dark peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-sky-500"></div>
               </label>
             </div>
+
+            {barDisplayPrefs && onBarDisplayPrefsChange && (
+              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
+                <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                  Bar Ergonomics, Scale &amp; Audio
+                </h3>
+
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <div className="font-semibold text-white">UI Scale</div>
+                    <div className="text-[11px] text-decent-muted">Adjust tablet density (85% – 115%)</div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range"
+                      min="85"
+                      max="115"
+                      step="5"
+                      value={barDisplayPrefs.uiScalePercent}
+                      onChange={(e) =>
+                        onBarDisplayPrefsChange({
+                          ...barDisplayPrefs,
+                          uiScalePercent: Number(e.target.value),
+                        })
+                      }
+                      className="w-28 accent-amber-400 cursor-pointer"
+                    />
+                    <span className="font-mono font-bold text-amber-300 w-10 text-right">
+                      {barDisplayPrefs.uiScalePercent}%
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-4 pt-2 border-t border-decent-border/40">
+                  <div>
+                    <div className="font-semibold text-white">Bag Shortcut Pills</div>
+                    <div className="text-[11px] text-decent-muted">Quick-switch dock above active bean card</div>
+                  </div>
+                  <select
+                    value={barDisplayPrefs.bagShortcutsMode}
+                    onChange={(e) =>
+                      onBarDisplayPrefsChange({
+                        ...barDisplayPrefs,
+                        bagShortcutsMode: e.target.value as BarDisplayPrefs["bagShortcutsMode"],
+                      })
+                    }
+                    className="px-2.5 py-1.5 rounded-lg bg-decent-dark border border-decent-border text-xs text-white"
+                  >
+                    <option value="favorites_recent">Favorites + Recent</option>
+                    <option value="favorites_only">Favorites Only</option>
+                    <option value="off">Hidden</option>
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-decent-border/40">
+                  <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={barDisplayPrefs.audioCuesEnabled}
+                      onChange={(e) =>
+                        onBarDisplayPrefsChange({
+                          ...barDisplayPrefs,
+                          audioCuesEnabled: e.target.checked,
+                        })
+                      }
+                      className="accent-amber-400 rounded"
+                    />
+                    <span>Subtle audio cues (shot/ready/water)</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={barDisplayPrefs.showFullscreenPrompt}
+                      onChange={(e) =>
+                        onBarDisplayPrefsChange({
+                          ...barDisplayPrefs,
+                          showFullscreenPrompt: e.target.checked,
+                        })
+                      }
+                      className="accent-amber-400 rounded"
+                    />
+                    <span>Show fullscreen prompt (WebView)</span>
+                  </label>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -2328,6 +2430,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <span style={{ color: screensaver.separatorsColor }}>:</span>
                     <span className="text-2xl" style={{ color: screensaver.secondsColor }}>42</span>
                   </div>
+                </div>
+
+                {/* Sleep Behavior & Bar Safety Options */}
+                <div className="p-3 rounded-xl bg-decent-dark/70 border border-decent-border/60 space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                    Sleep &amp; Wake Behavior
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(screensaver.holdToWake)}
+                      onChange={(e) => updateScreensaver({ holdToWake: e.target.checked })}
+                      className="accent-amber-400 rounded"
+                    />
+                    <span>Hold-to-wake (650ms hold prevents accidental screen-wipe taps)</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={(screensaver.autoReturnDimMinutes || 0) > 0}
+                      onChange={(e) =>
+                        updateScreensaver({ autoReturnDimMinutes: e.target.checked ? 1 : 0 })
+                      }
+                      className="accent-amber-400 rounded"
+                    />
+                    <span>Auto-return to dim screen after 1 min if DE1 stays asleep</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(screensaver.nativeAndroidScreensaver)}
+                      onChange={(e) =>
+                        updateScreensaver({ nativeAndroidScreensaver: e.target.checked })
+                      }
+                      className="accent-amber-400 rounded"
+                    />
+                    <span>Hand off sleep screen to native Android screensaver</span>
+                  </label>
                 </div>
               </div>
             )}
@@ -2727,6 +2867,90 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Decaid Gateway Mode & Stop-Prediction Precision */}
+            {(gatewayMode !== null || (stopPredictionStore && onStopPredictionStoreChange)) && (
+              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
+                {gatewayMode !== null && (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                        <span>Decaid Gateway Mode</span>
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-bold border ${
+                            gatewayMode === "tracking"
+                              ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/50"
+                              : "bg-amber-500/20 text-amber-300 border-amber-500/50"
+                          }`}
+                        >
+                          {gatewayMode.toUpperCase()}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-decent-muted mt-0.5">
+                        {gatewayMode === "tracking"
+                          ? "Tracking mode active — Decaid handles Stop-at-Weight while PantaRhei renders live telemetry."
+                          : "Warning: Stop-at-Weight requires Tracking mode (Disabled hides skin shots; Full skips auto-stop)."}
+                      </p>
+                    </div>
+                    {gatewayMode !== "tracking" && onSetGatewayMode && (
+                      <button
+                        type="button"
+                        onClick={() => void onSetGatewayMode("tracking")}
+                        className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer shrink-0"
+                      >
+                        Switch to Tracking
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {stopPredictionStore && onStopPredictionStoreChange && (
+                  <div className={`space-y-2 ${gatewayMode !== null ? "pt-3 border-t border-decent-border/50" : ""}`}>
+                    <div className="text-xs font-bold text-white uppercase tracking-wider">
+                      Stop-Early Learning &amp; Virtual Scale Fallback
+                    </div>
+                    <label className="flex items-center justify-between gap-3 text-xs text-slate-200 cursor-pointer">
+                      <span>
+                        Auto-learn drip-after-stop offset per profile{" "}
+                        <span className="text-[10px] font-mono text-slate-400">
+                          ({Object.keys(stopPredictionStore.stopEarlyModels).length} learned)
+                        </span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={stopPredictionStore.stopEarlyAutoTune}
+                        onChange={(e) =>
+                          onStopPredictionStoreChange({
+                            ...stopPredictionStore,
+                            stopEarlyAutoTune: e.target.checked,
+                          })
+                        }
+                        className="accent-sky-400 rounded"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-3 text-xs text-slate-200 cursor-pointer">
+                      <span>
+                        Enable Virtual Scale (learned water-volume cutoff if scale offline){" "}
+                        <span className="text-[10px] font-mono text-slate-400">
+                          ({Object.keys(stopPredictionStore.virtualScaleModels).length} models)
+                        </span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={stopPredictionStore.virtualScaleEnabled}
+                        onChange={(e) =>
+                          onStopPredictionStoreChange({
+                            ...stopPredictionStore,
+                            virtualScaleEnabled: e.target.checked,
+                          })
+                        }
+                        className="accent-sky-400 rounded"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Machine Maintenance Section */}
             <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-4">
@@ -4339,6 +4563,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <span>{isRefreshingPlugins ? "Discovering..." : "Scan & Discover"}</span>
                   </button>
                 </div>
+
+                {barDisplayPrefs && onBarDisplayPrefsChange && (
+                  <div className="p-3.5 rounded-2xl bg-decent-card border border-decent-border/70 flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-bold text-white flex items-center gap-2">
+                        <span>Declarative Plugin Surfaces</span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30 font-mono">
+                          {activePluginSurfaceCount} active
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-decent-muted mt-0.5">
+                        Safely render validated hints &amp; buttons from <code className="font-mono text-amber-300">/api/v1/plugins/&#123;id&#125;/skin</code> with zero untrusted JS.
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={barDisplayPrefs.pluginSurfacesEnabled}
+                      onChange={(e) =>
+                        onBarDisplayPrefsChange({
+                          ...barDisplayPrefs,
+                          pluginSurfacesEnabled: e.target.checked,
+                        })
+                      }
+                      className="accent-sky-400 rounded w-4 h-4 cursor-pointer shrink-0"
+                    />
+                  </div>
+                )}
 
                 {/* Plugin Cards List */}
                 <div className="space-y-3">

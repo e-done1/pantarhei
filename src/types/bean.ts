@@ -52,6 +52,7 @@ export interface PantaBean {
   preferredBasket?: "CB" | "NB" | string; // Preferred basket geometry
   baristaNotes?: string;              // Custom notes on puck prep, water recipe, or extraction tips
   bagImageDataUrl?: string;           // Square-cropped bag avatar image captured from tablet/phone camera
+  isFavorite?: boolean;               // Pinned favorite bag for quick-switch dock pills
   archived?: boolean;                 // Soft-archived when bag is empty
   createdAt: string;                  // ISO timestamp
   updatedAt: string;                  // ISO timestamp

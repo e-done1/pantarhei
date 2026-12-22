@@ -2,6 +2,9 @@ import "./polyfills.ts";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import "./index.css";
+import { applyDemoQueryIfRequested } from "./utils/demoSeed.ts";
+
+applyDemoQueryIfRequested();
 
 const rootElement = document.getElementById("root");
 const viewParam =

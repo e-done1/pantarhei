@@ -24,6 +24,8 @@ import {
   detectChannelingEvents,
   loadChannelSensitivity,
 } from "../utils/graphAnalytics.ts";
+import { findGoldenShot, inferStepExitReasons } from "../utils/shotComparison.ts";
+import { DualShotComparePanel } from "./DualShotComparePanel.tsx";
 import type { BaristaAccount } from "../types/barista.ts";
 import type { CustomerProfile } from "../types/customer.ts";
 
@@ -129,6 +131,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
   activeBaristaId,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
+  const [compareShotB, setCompareShotB] = useState<ShotRecord | null>(null);
   const [selectedBean, setSelectedBean] = useState<string | undefined>(undefined);
   const [selectedProfile, setSelectedProfile] = useState<string | undefined>(undefined);
   const [selectedBaristaFilter, setSelectedBaristaFilter] = useState<string>("all");
@@ -1035,6 +1038,22 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
                     {/* Action Buttons Bar */}
                     <div className="flex items-center justify-between pt-2 border-t border-decent-border/40 text-xs">
                       <div className="flex items-center space-x-1.5">
+                        {/* Golden Shot Benchmark Toggle */}
+                        {onUpdateShot && (
+                          <button
+                            type="button"
+                            onClick={() => onUpdateShot({ ...shot, isGoldenShot: !shot.isGoldenShot })}
+                            className={`px-2 py-1 rounded-lg border flex items-center space-x-1 transition-all active:scale-95 cursor-pointer ${
+                              shot.isGoldenShot
+                                ? "bg-amber-500/25 border-amber-400 text-amber-200 font-bold"
+                                : "bg-decent-dark border-decent-border text-decent-muted hover:text-amber-300"
+                            }`}
+                            title={shot.isGoldenShot ? "Remove Golden Shot mark" : "Star as Golden Shot benchmark"}
+                          >
+                            <Star className={`w-3 h-3 ${shot.isGoldenShot ? "fill-amber-400 text-amber-400" : ""}`} />
+                            <span className="hidden sm:inline">{shot.isGoldenShot ? "Golden" : "Star"}</span>
+                          </button>
+                        )}
                         {/* Edit Shot Parameters */}
                         <button
                           type="button"
@@ -1119,6 +1138,50 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
                 <span>Back to History</span>
               </button>
               <div className="flex items-center space-x-2">
+                {onUpdateShot && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateShot({ ...inspectingShot, isGoldenShot: !inspectingShot.isGoldenShot })}
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-semibold flex items-center space-x-1 cursor-pointer transition-all active:scale-95 ${
+                      inspectingShot.isGoldenShot
+                        ? "bg-amber-500/25 border-amber-400 text-amber-200"
+                        : "bg-slate-900 border-slate-700 text-slate-300 hover:text-amber-300"
+                    }`}
+                    title="Star as Golden Shot benchmark for live ghost overlay & first-drop comparison"
+                  >
+                    <Star className={`w-3.5 h-3.5 ${inspectingShot.isGoldenShot ? "fill-amber-400 text-amber-400" : ""}`} />
+                    <span>{inspectingShot.isGoldenShot ? "Golden ★" : "Mark Golden"}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (compareShotB) {
+                      setCompareShotB(null);
+                      return;
+                    }
+                    const golden = findGoldenShot(
+                      shots.filter((s) => s.id !== inspectingShot.id),
+                      {
+                        beanId: inspectingShot.beanId,
+                        beanName: inspectingShot.beanName,
+                        profileTitle: inspectingShot.profileTitle,
+                      }
+                    );
+                    const fallback = shots.find(
+                      (s) => s.id !== inspectingShot.id && s.telemetry && s.telemetry.length >= 2
+                    );
+                    setCompareShotB(golden || fallback || null);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-all active:scale-95 ${
+                    compareShotB
+                      ? "bg-sky-500/25 border-sky-400 text-sky-200"
+                      : "bg-sky-500/10 border-sky-500/40 text-sky-300 hover:bg-sky-500/20"
+                  }`}
+                  title="Compare this shot against a Golden Shot or another shot aligned at first drop"
+                >
+                  {compareShotB ? "Hide Compare" : "Compare w/ Golden ★"}
+                </button>
                 <button
                   type="button"
                   onClick={() => handleStartEdit(inspectingShot)}
@@ -1194,10 +1257,43 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
               </span>
             </div>
 
-            {/* Interactive Canvas Graph */}
-            <div className="h-52 w-full rounded-2xl bg-decent-dark/90 border border-decent-border/60 overflow-hidden relative">
-              <canvas ref={inspectCanvasRef} className="w-full h-full" />
-            </div>
+            {/* Interactive Canvas Graph or Dual-Shot First-Drop Compare Overlay */}
+            {compareShotB && compareShotB.id !== inspectingShot.id ? (
+              <DualShotComparePanel
+                shotA={inspectingShot}
+                shotB={compareShotB}
+                allShots={shots}
+                onChangeShotB={(s) => setCompareShotB(s)}
+                onClose={() => setCompareShotB(null)}
+                theme={theme}
+              />
+            ) : (
+              <>
+                <div className="h-52 w-full rounded-2xl bg-decent-dark/90 border border-decent-border/60 overflow-hidden relative">
+                  <canvas ref={inspectCanvasRef} className="w-full h-full" />
+                </div>
+                {(() => {
+                  const exits = inferStepExitReasons(inspectingShot.telemetry || []);
+                  if (exits.length === 0) return null;
+                  return (
+                    <div className="flex flex-wrap gap-1.5">
+                      {exits.slice(0, 6).map((s) => (
+                        <span
+                          key={`${s.frameIndex}-${s.startTime}`}
+                          className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                            s.exitKind === "exit_condition"
+                              ? "bg-amber-500/15 border-amber-500/40 text-amber-300"
+                              : "bg-slate-800/80 border-slate-700 text-slate-300"
+                          }`}
+                        >
+                          {s.name}: {s.exitReason}
+                        </span>
+                      ))}
+                    </div>
+                  );
+                })()}
+              </>
+            )}
 
             {/* Key Extraction Metrics Grid */}
             <div className="grid grid-cols-4 gap-2 text-xs p-3 rounded-2xl bg-decent-dark/70 border border-decent-border/60 font-mono">

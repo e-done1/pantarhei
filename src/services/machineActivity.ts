@@ -87,6 +87,7 @@ export type MachineActivity =
   | { kind: "steamRinse" }
   | { kind: "cleaning"; phase: CleanPhase }
   | { kind: "descaling"; phase: CleanPhase }
+  | { kind: "airPurge" }
   | { kind: "error"; fault: string };
 
 function isErrorSubstate(substate: string): boolean {
@@ -205,7 +206,7 @@ export function deriveMachineActivity(
     return { kind: "steam", phase: "purging" };
   }
   if (stateLower === "airpurge") {
-    return { kind: "steam", phase: "purging" };
+    return { kind: "airPurge" };
   }
   if (stateLower === "cleaning") {
     return { kind: "cleaning", phase: cleanPhase(substate) };
@@ -251,7 +252,8 @@ export function isActiveOpActivity(activity: MachineActivity): boolean {
     activity.kind === "flush" ||
     activity.kind === "steamRinse" ||
     activity.kind === "cleaning" ||
-    activity.kind === "descaling"
+    activity.kind === "descaling" ||
+    activity.kind === "airPurge"
   );
 }
 
@@ -300,6 +302,8 @@ export function activityBadgeLabel(activity: MachineActivity): string {
       return `Cleaning (${activity.phase})`;
     case "descaling":
       return `Descaling (${activity.phase})`;
+    case "airPurge":
+      return "Transport Drain";
     case "error":
       return `Fault: ${activity.fault}`;
     case "idle":
