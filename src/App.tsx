@@ -46,6 +46,18 @@ import {
   type BarDisplayPrefs,
 } from "./utils/barAudioAndDisplay.ts";
 import {
+  SOUND_PREFS_STORAGE_KEY,
+  SOUND_PREFS_STORE_KEY,
+  loadSoundPreferences,
+  normalizeSoundPreferences,
+  playSoundEvent,
+  primeSoundEngine,
+  resolveEffectiveSoundPreferences,
+  saveSoundPreferences,
+  setActiveSoundPreferences,
+  type SoundPreferences,
+} from "./services/soundEngine.ts";
+import {
   pluginSurfaceManager,
   type PluginSurfaceItem,
 } from "./services/pluginSurfaces.ts";
@@ -1003,6 +1015,7 @@ export function App() {
     setActiveCustomerId(id);
     saveActiveCustomerIdToStorage(id);
     void decaidStore.set(ACTIVE_CUSTOMER_STORE_KEY, id);
+    if (id) playSoundEvent("drinker_load");
   }, []);
 
   const handlePngCardConfigChange = useCallback((cfg: PngCardConfig) => {
@@ -1074,10 +1087,50 @@ export function App() {
 
   // v1.1.2 State: Bar prefs, Stop Prediction, One-Off Don't Track, Gateway Mode, Plugin Surfaces, Fullscreen
   const [barDisplayPrefs, setBarDisplayPrefs] = useState<BarDisplayPrefs>(loadBarDisplayPrefs);
+  const [soundPrefs, setSoundPrefs] = useState<SoundPreferences>(loadSoundPreferences);
+
   const handleBarDisplayPrefsChange = useCallback((next: BarDisplayPrefs) => {
     setBarDisplayPrefs(next);
     saveBarDisplayPrefs(next);
     applyUiScalePercent(next.uiScalePercent);
+  }, []);
+
+  const handleSoundPrefsChange = useCallback((next: SoundPreferences) => {
+    const saved = saveSoundPreferences(next);
+    setSoundPrefs(saved);
+    void decaidStore.set(SOUND_PREFS_STORE_KEY, saved, {
+      legacyLocalKey: SOUND_PREFS_STORAGE_KEY,
+    });
+  }, []);
+
+  const effectiveSoundPrefs = useMemo(
+    () => resolveEffectiveSoundPreferences(soundPrefs, activeBarista?.preferences.soundOverride),
+    [soundPrefs, activeBarista]
+  );
+
+  useEffect(() => {
+    setActiveSoundPreferences(effectiveSoundPrefs);
+  }, [effectiveSoundPrefs]);
+
+  // Global gesture priming & subtle tactile button click feedback
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onPointerDown = () => primeSoundEngine();
+    const onClick = (ev: MouseEvent) => {
+      const target =
+        ev.target instanceof Element
+          ? ev.target.closest('button:not(:disabled), a[href], [role="button"]:not([aria-disabled="true"])')
+          : null;
+      if (!target) return;
+      if (target.hasAttribute("data-silent-click")) return;
+      playSoundEvent("button_click");
+    };
+    document.addEventListener("pointerdown", onPointerDown, { capture: true, passive: true });
+    document.addEventListener("click", onClick, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("click", onClick, true);
+    };
   }, []);
   useEffect(() => {
     applyUiScalePercent(barDisplayPrefs.uiScalePercent);
@@ -2014,6 +2067,7 @@ export function App() {
         } catch {}
       }
       setUlNotice(`Switched barista to ${updatedInc.name}`);
+      playSoundEvent("barista_load");
     },
     [
       baristas,
@@ -2065,6 +2119,10 @@ export function App() {
                 defaultYield: payload.defaultYield,
                 applyDefaultsOnSwitch: payload.applyDefaultsOnSwitch,
               },
+              preferences: {
+                ...b.preferences,
+                ...(payload.soundOverride ? { soundOverride: payload.soundOverride } : {}),
+              },
               updatedAt: new Date().toISOString(),
             };
           });
@@ -2091,6 +2149,7 @@ export function App() {
           fluidEnabled,
           graphVisibility: loadGraphVisibility(),
           channelSensitivity: loadChannelSensitivity(),
+          ...(payload.soundOverride ? { soundOverride: payload.soundOverride } : {}),
         },
         defaults: {
           defaultProfileId: payload.defaultProfileId,
@@ -2601,6 +2660,7 @@ export function App() {
       shotStartTimeRef.current = startedAt;
       setShotStartTime(startedAt);
       setUlNotice(null);
+      playSoundEvent("shot_start");
       if (activeTab !== "coffee") {
         setActiveTab("coffee");
       }
@@ -2720,7 +2780,7 @@ export function App() {
           setStopPredictionStore(nextPred);
           saveStopPredictionStore(nextPred);
         }
-        playBarCue("shot_done", snapCtx.barDisplayPrefs.audioCuesEnabled);
+        playSoundEvent("shot_end");
         const newRecord: ShotRecord = {
           ...baseRecord,
           ...(resolvedShotId ? { id: resolvedShotId } : {}),
@@ -3815,6 +3875,11 @@ export function App() {
         void decaidStore.set(ACTIVE_BARISTA_STORE_KEY, activeBaristaId);
       }
 
+      if (remote[SOUND_PREFS_STORE_KEY] && typeof remote[SOUND_PREFS_STORE_KEY] === "object") {
+        const sp = normalizeSoundPreferences(remote[SOUND_PREFS_STORE_KEY] as Partial<SoundPreferences>);
+        setSoundPrefs(sp);
+        saveSoundPreferences(sp);
+      }
       if (remote[BARISTA_STARTUP_STORE_KEY] && typeof remote[BARISTA_STARTUP_STORE_KEY] === "object") {
         const pol = remote[BARISTA_STARTUP_STORE_KEY] as BaristaStartupPolicy;
         setBaristaStartupPolicy(pol);
@@ -5707,6 +5772,8 @@ export function App() {
                 scaleWeightGrams={scale.weight}
                 pluginSurfaces={pluginSurfaces.filter((s) => s.kind !== "header-button")}
                 onPluginSurfaceAction={handlePluginSurfaceAction}
+                shots={shots}
+                theme={theme}
               />
             </div>
 
@@ -6444,6 +6511,8 @@ export function App() {
         onCreateDecaidGrinder={handleCreateDecaidGrinder}
         aiConfig={aiConfig}
         onAiConfigChange={handleAiConfigChange}
+        soundPrefs={soundPrefs}
+        onSoundPrefsChange={handleSoundPrefsChange}
       />
 
       {/* Pre-Shot Stop-at-Weight Scale Warning Modal */}

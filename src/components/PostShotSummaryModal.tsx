@@ -11,6 +11,7 @@ import { inferStepExitReasons } from "../utils/shotComparison.ts";
 import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
 import QRCode from "qrcode";
 import { Check, Star, Download, ArrowRight, Smartphone, Copy } from "lucide-react";
+import { TactileRulerSlider } from "./TactileRulerSlider.tsx";
 
 interface PostShotSummaryModalProps {
   history: TelemetryPoint[];
@@ -84,7 +85,10 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   const [copyError, setCopyError] = useState<string | null>(null);
   const [cardDataUrl, setCardDataUrl] = useState<string>("");
   const [isGenerating, setIsGenerating] = useState(false);
+  const [openRulerKey, setOpenRulerKey] = useState<"tds" | "rating" | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const tdsAnchorRef = useRef<HTMLDivElement | null>(null);
+  const ratingAnchorRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setGatewayLocalIp(decaid.getGatewayLocalIp());
@@ -544,39 +548,74 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
               </p>
             </div>
 
-            <div className="mt-2 flex items-center space-x-2">
-              <span className="text-xs font-mono text-decent-muted">TDS:</span>
-              <input
-                type="range"
-                min="0"
-                max="15.0"
-                step="0.1"
-                value={tds}
-                onChange={(e) => {
-                  setTds(parseFloat(e.target.value));
-                  setIsDirty(true);
-                }}
-                className="flex-1 accent-cyan-400 h-1.5 rounded bg-decent-dark cursor-pointer"
-              />
-              <span className="text-xs font-mono font-bold text-white w-12 text-right">
-                {tds > 0 ? `${tds.toFixed(1)}%` : "—"}
-              </span>
+            <div ref={tdsAnchorRef} className="mt-2">
+              <div className="flex items-center space-x-2">
+                <span className="text-xs font-mono text-decent-muted">TDS:</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="15.0"
+                  step="0.1"
+                  value={tds}
+                  onChange={(e) => {
+                    setTds(parseFloat(e.target.value));
+                    setIsDirty(true);
+                  }}
+                  className="flex-1 accent-cyan-400 h-1.5 rounded bg-decent-dark cursor-pointer"
+                />
+                <button
+                  type="button"
+                  onClick={() => setOpenRulerKey((k) => (k === "tds" ? null : "tds"))}
+                  className="text-xs font-mono font-bold text-white hover:text-cyan-300 w-14 text-right cursor-pointer flex items-center justify-end gap-0.5"
+                  title="Open precision TDS ruler"
+                >
+                  <span>{tds > 0 ? `${tds.toFixed(1)}%` : "—"}</span>
+                  <span className="text-[9px] text-cyan-400">▾</span>
+                </button>
+              </div>
+              {openRulerKey === "tds" && (
+                <TactileRulerSlider
+                  label="TDS"
+                  unit="%"
+                  value={tds}
+                  min={0}
+                  max={15.0}
+                  step={0.1}
+                  majorStep={0.5}
+                  decimals={1}
+                  accentColor="cyan"
+                  theme={theme}
+                  anchorRef={tdsAnchorRef}
+                  presets={[8.0, 9.0, 10.0, 11.0].map((v) => ({ label: `${v.toFixed(1)}%`, value: v }))}
+                  onChange={(next) => {
+                    setTds(next);
+                    setIsDirty(true);
+                  }}
+                  onClose={() => setOpenRulerKey(null)}
+                />
+              )}
             </div>
           </div>
 
           {/* Quick Rating & Sensory */}
           <div className="flex flex-col justify-between border-l border-decent-border/40 pl-3">
-            <div>
+            <div ref={ratingAnchorRef}>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-amber-400 uppercase">
                   Shot Rating
                 </span>
-                <div className="flex items-center space-x-1 text-amber-400">
+                <button
+                  type="button"
+                  onClick={() => setOpenRulerKey((k) => (k === "rating" ? null : "rating"))}
+                  className="flex items-center space-x-1 text-amber-400 cursor-pointer hover:opacity-90"
+                  title="Open precision rating ruler"
+                >
                   <Star className="w-3.5 h-3.5 fill-amber-400" />
                   <span className="font-mono font-bold text-sm text-white">
                     {rating > 0 ? rating.toFixed(1) : "—"}
                   </span>
-                </div>
+                  <span className="text-[9px] font-mono">▾</span>
+                </button>
               </div>
               <input
                 type="range"
@@ -590,6 +629,26 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
                 }}
                 className="w-full accent-amber-400 h-1.5 rounded bg-decent-dark mt-1.5 cursor-pointer"
               />
+              {openRulerKey === "rating" && (
+                <TactileRulerSlider
+                  label="Rating"
+                  value={rating}
+                  min={0}
+                  max={10.0}
+                  step={0.5}
+                  majorStep={1.0}
+                  decimals={1}
+                  accentColor="amber"
+                  theme={theme}
+                  anchorRef={ratingAnchorRef}
+                  presets={[6.0, 7.5, 8.5, 9.5].map((v) => ({ label: v.toFixed(1), value: v }))}
+                  onChange={(next) => {
+                    setRating(next);
+                    setIsDirty(true);
+                  }}
+                  onClose={() => setOpenRulerKey(null)}
+                />
+              )}
             </div>
 
             {/* Sensory Chips */}

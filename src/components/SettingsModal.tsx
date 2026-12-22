@@ -161,7 +161,18 @@ import {
   Lock,
   Smartphone,
   Mic,
+  Volume2,
+  Play,
 } from "lucide-react";
+import {
+  SOUND_EVENT_META,
+  SOUND_PACKS,
+  playSoundEvent,
+  type SoundEventId,
+  type SoundPackId,
+  type SoundPreferences,
+  type SoundVariantChoice,
+} from "../services/soundEngine.ts";
 import {
   saveScreensaverImages,
   loadScreensaverImages,
@@ -295,6 +306,8 @@ interface SettingsModalProps {
   onCreateDecaidGrinder?: (model: string) => Promise<void>;
   aiConfig?: AiConfig;
   onAiConfigChange?: (cfg: AiConfig) => void;
+  soundPrefs?: SoundPreferences;
+  onSoundPrefsChange?: (prefs: SoundPreferences) => void;
 }
 
 const FONT_OPTIONS = [
@@ -367,6 +380,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onCreateDecaidGrinder,
   aiConfig: propsAiConfig,
   onAiConfigChange,
+  soundPrefs,
+  onSoundPrefsChange,
 }) => {
   // Navigation: 2-row tabs (Appearance, Shot Card PNG, Baristas, Customers, Screensaver / Equipment, Pairing, Plugins, AI & Voice, Backup)
   const [activeTab, setActiveTab] = useState<
@@ -2105,16 +2120,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={barDisplayPrefs.audioCuesEnabled}
-                      onChange={(e) =>
+                      checked={soundPrefs ? soundPrefs.enabled : barDisplayPrefs.audioCuesEnabled}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
                         onBarDisplayPrefsChange({
                           ...barDisplayPrefs,
-                          audioCuesEnabled: e.target.checked,
-                        })
-                      }
+                          audioCuesEnabled: checked,
+                        });
+                        if (soundPrefs && onSoundPrefsChange) {
+                          onSoundPrefsChange({ ...soundPrefs, enabled: checked });
+                        }
+                      }}
                       className="accent-amber-400 rounded"
                     />
-                    <span>Subtle audio cues (shot/ready/water)</span>
+                    <span>Enable tactile sounds &amp; audio cues</span>
                   </label>
                   <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
                     <input
@@ -2130,6 +2149,178 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                     <span>Show fullscreen prompt (WebView)</span>
                   </label>
+                </div>
+              </div>
+            )}
+
+            {/* Tactile Sound Library (5 Packs + Per-Event Overrides) */}
+            {soundPrefs && onSoundPrefsChange && (
+              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                      <Volume2 className="w-4 h-4 text-amber-400" />
+                      <span>Tactile Sound Library</span>
+                    </h3>
+                    <p className="text-[11px] text-decent-muted mt-0.5">
+                      Offline synthesized Web Audio feedback for buttons, precision rulers, barista/drinker check-in, and shots.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                      <span>Vol</span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="5"
+                        value={soundPrefs.volume}
+                        onChange={(e) =>
+                          onSoundPrefsChange({ ...soundPrefs, volume: Number(e.target.value) })
+                        }
+                        className="w-24 accent-amber-400 cursor-pointer"
+                      />
+                      <span className="font-mono font-bold text-amber-300 w-9 text-right">
+                        {soundPrefs.volume}%
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      data-silent-click="true"
+                      onClick={() => onSoundPrefsChange({ ...soundPrefs, enabled: !soundPrefs.enabled })}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                        soundPrefs.enabled
+                          ? "bg-emerald-500/20 border-emerald-400 text-emerald-300"
+                          : "bg-slate-800 border-slate-700 text-slate-400"
+                      }`}
+                    >
+                      {soundPrefs.enabled ? "ON" : "MUTED"}
+                    </button>
+                  </div>
+                </div>
+
+                {activeBarista?.preferences.soundOverride &&
+                  activeBarista.preferences.soundOverride.mode !== "inherit" && (
+                    <div className="px-3 py-2 rounded-xl bg-sky-950/50 border border-sky-500/40 text-[11px] text-sky-200 flex items-center justify-between gap-2">
+                      <span>
+                        Active barista <strong>{activeBarista.name}</strong> is using a personal{" "}
+                        <strong>{activeBarista.preferences.soundOverride.mode}</strong> sound profile
+                        {activeBarista.preferences.soundOverride.mode === "custom" &&
+                        activeBarista.preferences.soundOverride.pack
+                          ? ` (${SOUND_PACKS.find((p) => p.id === activeBarista.preferences.soundOverride?.pack)?.name || ""})`
+                          : ""}.
+                      </span>
+                      {onEditBarista && (
+                        <button
+                          type="button"
+                          onClick={() => onEditBarista(activeBarista)}
+                          className="px-2 py-0.5 rounded bg-sky-500/25 hover:bg-sky-500/40 border border-sky-400/50 text-sky-100 text-[10px] font-bold cursor-pointer shrink-0"
+                        >
+                          Edit
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                {/* 5 Curated Sound Packs */}
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {SOUND_PACKS.map((pack) => {
+                    const isSelected = soundPrefs.pack === pack.id;
+                    return (
+                      <button
+                        key={pack.id}
+                        type="button"
+                        data-silent-click="true"
+                        onClick={() => {
+                          onSoundPrefsChange({ ...soundPrefs, pack: pack.id });
+                          playSoundEvent("barista_load", {
+                            packOverride: pack.id,
+                            volumeOverride: soundPrefs.volume,
+                            forceEnable: true,
+                          });
+                        }}
+                        className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                          isSelected
+                            ? "bg-amber-500/20 border-amber-400 text-amber-100 shadow-sm"
+                            : "bg-decent-dark border-decent-border text-slate-300 hover:border-slate-500"
+                        }`}
+                      >
+                        <div className="text-xs font-bold leading-tight">{pack.name}</div>
+                        <div className="text-[10px] text-decent-muted mt-0.5 leading-snug">
+                          {pack.tagline}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Per-Event Overrides with Instant Preview */}
+                <div className="space-y-1.5 pt-2 border-t border-decent-border/40">
+                  <div className="text-[10.5px] font-bold uppercase tracking-wider text-decent-muted">
+                    Per-Event Sound Overrides
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {SOUND_EVENT_META.map((ev) => {
+                      const overrideVal: SoundVariantChoice = soundPrefs.eventOverrides[ev.id] || "pack";
+                      const previewPack: SoundPackId =
+                        overrideVal !== "pack" && overrideVal !== "off"
+                          ? overrideVal
+                          : soundPrefs.pack;
+                      return (
+                        <div
+                          key={ev.id}
+                          className="p-2 rounded-xl bg-decent-dark/80 border border-decent-border/60 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[11.5px] font-semibold text-white truncate">
+                              {ev.label}
+                            </div>
+                            <div className="text-[9.5px] text-decent-muted truncate">
+                              {ev.description}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <select
+                              value={overrideVal}
+                              onChange={(e) => {
+                                const val = e.target.value as SoundVariantChoice;
+                                const nextOv = { ...soundPrefs.eventOverrides };
+                                if (val === "pack") delete nextOv[ev.id];
+                                else nextOv[ev.id] = val;
+                                onSoundPrefsChange({ ...soundPrefs, eventOverrides: nextOv });
+                              }}
+                              className="px-1.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[10px] text-slate-200 max-w-[112px]"
+                            >
+                              <option value="pack">Pack Default</option>
+                              {SOUND_PACKS.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name}
+                                </option>
+                              ))}
+                              <option value="off">Off</option>
+                            </select>
+                            <button
+                              type="button"
+                              disabled={overrideVal === "off"}
+                              data-silent-click="true"
+                              onClick={() =>
+                                playSoundEvent(ev.id as SoundEventId, {
+                                  packOverride: previewPack,
+                                  volumeOverride: soundPrefs.volume,
+                                  isMajor: ev.id === "ruler_tick",
+                                  forceEnable: true,
+                                })
+                              }
+                              title={`Preview ${ev.label}`}
+                              className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-amber-500/25 border border-slate-700 hover:border-amber-400/60 text-amber-300 flex items-center justify-center cursor-pointer disabled:opacity-35"
+                            >
+                              <Play className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             )}

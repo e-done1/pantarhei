@@ -1,6 +1,8 @@
 **PantaRhei** is a responsive, data-intensive **Decaid WebUI skin for Decent Espresso DE1 & Bengle machines**, built for home espresso enthusiasts, specialty bars, roasters, and profile developers.
 
 ### Highlights in `v1.1.2`
+- **Tactile Sound Library & Per-Barista Audio Profiles**: 100% offline Web Audio synthesis with 5 sound packs (*Studio Glass*, *Zen Woodblock*, *Mechanical Brass*, *Analog Espresso*, *Minimal Tactile*), distinct per-event sounds (`Button Click`, `Ruler Tick`, `Barista Loaded`, `Drinker Loaded`, `Shot Start`, `Shot End`, plus utility cues), per-event overrides with instant preview, master volume, and per-barista `Inherit / Custom / Muted` profiles.
+- **Precision Ruler Slider & Smart Grind Clustered Range Scanner**: Clicking Dose, Desired Yield, Grind, Steam, Water, Flush, TDS, or Shot Rating expands an inline constant-gap ruler (`0.1` resolution, `1×/5×/10×` speed, flick inertia, ratio/preset quick-jumps, tap-away + 8s auto-close) with one-tap **`⤢ Wide`** anchored flyout and built-in **`⌨` mini keypad** (keeping `±0.1/±1`, `−`, `+` intact). Smart Grind scans historical shots per grinder with 1D density clustering to filter out typo outliers and size tick gaps automatically.
 - **Decent Commons Readiness — MIT License, Privacy Disclosure & 100% Offline Fonts**:
   - Declared the **MIT License** in `LICENSE`, `package.json`, and `README.md`.
   - Added [`PRIVACY.md`](PRIVACY.md) documenting local-only defaults and every opt-in outbound connection (all **Google Gemini AI** calls — connection test, voice cockpit control, bag label scanner — plus custom OpenAI-compatible endpoints and **Visualizer.coffee**), exact payloads sent, and opt-out controls.

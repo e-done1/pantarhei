@@ -3,6 +3,7 @@
  */
 
 import type { PantaBean } from "../types/bean.ts";
+import { playSoundEvent, type SoundEventId } from "../services/soundEngine.ts";
 
 export const BAR_DISPLAY_PREFS_STORAGE_KEY = "pantarhei_bar_display_prefs_v1";
 
@@ -79,53 +80,13 @@ export type BarCueKind = "shot_done" | "machine_ready" | "water_low" | "cleaning
  */
 export function playBarCue(kind: BarCueKind, enabled: boolean): void {
   if (!enabled || typeof window === "undefined") return;
-  try {
-    const AudioCtx =
-      (window as any).AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-
-    const pattern: Record<BarCueKind, Array<{ freq: number; delay: number; dur: number; gain: number }>> = {
-      shot_done: [
-        { freq: 587.33, delay: 0, dur: 0.14, gain: 0.08 },
-        { freq: 880.0, delay: 0.12, dur: 0.24, gain: 0.08 },
-      ],
-      machine_ready: [
-        { freq: 523.25, delay: 0, dur: 0.12, gain: 0.06 },
-        { freq: 659.25, delay: 0.11, dur: 0.18, gain: 0.06 },
-      ],
-      water_low: [
-        { freq: 440.0, delay: 0, dur: 0.16, gain: 0.07 },
-        { freq: 349.23, delay: 0.18, dur: 0.22, gain: 0.07 },
-      ],
-      cleaning_due: [
-        { freq: 659.25, delay: 0, dur: 0.12, gain: 0.05 },
-        { freq: 659.25, delay: 0.16, dur: 0.14, gain: 0.05 },
-      ],
-    };
-
-    const notes = pattern[kind] || [];
-    for (const note of notes) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(note.freq, now + note.delay);
-      gain.gain.setValueAtTime(0.0001, now + note.delay);
-      gain.gain.exponentialRampToValueAtTime(note.gain, now + note.delay + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + note.delay + note.dur);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + note.delay);
-      osc.stop(now + note.delay + note.dur + 0.02);
-    }
-
-    setTimeout(() => {
-      try {
-        void ctx.close?.();
-      } catch {}
-    }, 900);
-  } catch {}
+  const eventMap: Record<BarCueKind, SoundEventId> = {
+    shot_done: "shot_end",
+    machine_ready: "machine_ready",
+    water_low: "water_low",
+    cleaning_due: "cleaning_due",
+  };
+  playSoundEvent(eventMap[kind] || "shot_end");
 }
 
 /**

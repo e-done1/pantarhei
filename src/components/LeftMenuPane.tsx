@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import type {
   CockpitTabId,
   CoffeeTabConfig,
@@ -68,6 +68,11 @@ import {
   toggleRecipeStepScale,
   type RecipeStepScale,
 } from "../utils/recipeStep.ts";
+import type { ShotRecord } from "../types/shot.ts";
+import type { AppTheme } from "../utils/themePalette.ts";
+import { computeSmartGrindRange } from "../utils/smartGrindRange.ts";
+import { computeRatioYieldPresets } from "../utils/rulerMath.ts";
+import { TactileRulerSlider } from "./TactileRulerSlider.tsx";
 
 interface LeftMenuPaneProps {
   activeTab: CockpitTabId;
@@ -133,6 +138,8 @@ interface LeftMenuPaneProps {
   scaleWeightGrams?: number;
   pluginSurfaces?: PluginSurfaceItem[];
   onPluginSurfaceAction?: (surface: PluginSurfaceItem) => void;
+  shots?: ShotRecord[];
+  theme?: AppTheme;
 }
 
 export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
@@ -193,7 +200,42 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
   scaleWeightGrams = 0,
   pluginSurfaces = [],
   onPluginSurfaceAction,
+  shots = [],
+  theme = "dark",
 }) => {
+  const [openRulerKey, setOpenRulerKey] = useState<string | null>(null);
+  const doseAnchorRef = useRef<HTMLDivElement | null>(null);
+  const yieldAnchorRef = useRef<HTMLDivElement | null>(null);
+  const grindAnchorRef = useRef<HTMLDivElement | null>(null);
+  const steamTempAnchorRef = useRef<HTMLDivElement | null>(null);
+  const purgeAnchorRef = useRef<HTMLDivElement | null>(null);
+  const steamFlowAnchorRef = useRef<HTMLDivElement | null>(null);
+  const steamDurAnchorRef = useRef<HTMLDivElement | null>(null);
+  const milkTempAnchorRef = useRef<HTMLDivElement | null>(null);
+  const waterTempAnchorRef = useRef<HTMLDivElement | null>(null);
+  const waterVolAnchorRef = useRef<HTMLDivElement | null>(null);
+  const waterFlowAnchorRef = useRef<HTMLDivElement | null>(null);
+  const flushAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  const toggleRuler = (key: string) => {
+    setOpenRulerKey((prev) => (prev === key ? null : key));
+  };
+
+  const smartGrindRange = useMemo(
+    () =>
+      computeSmartGrindRange(shots, {
+        activeGrinder: activeEquipment?.grinder,
+        currentValue: activeGrindSetting,
+        recalledValue: recalledGrindEntry?.setting,
+        beanGrind: activeBean?.targetGrind,
+      }),
+    [shots, activeEquipment?.grinder, activeGrindSetting, recalledGrindEntry?.setting, activeBean?.targetGrind]
+  );
+
+  const yieldRatioPresets = useMemo(
+    () => computeRatioYieldPresets(coffeeConfig.dose, 15.0, 100.0),
+    [coffeeConfig.dose]
+  );
   const equipmentInv = loadEquipmentInventory();
   const rest = activeBean ? calculateRestDays(activeBean, new Date(), equipmentInv.freezers) : null;
 
@@ -778,45 +820,84 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
               </button>
             )}
 
-            {/* Dose Stepper */}
-            <div className="p-3 rounded-xl bg-decent-card border border-decent-border/60 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <span className="text-xs text-decent-muted uppercase font-medium">Dose</span>
-                <div className="text-xl font-bold font-mono text-white mt-0.5">
-                  {coffeeConfig.dose.toFixed(1)} <span className="text-xs text-decent-muted font-normal">g</span>
+            {/* Dose Stepper + Option C Precision Ruler */}
+            <div>
+              <div
+                ref={doseAnchorRef}
+                className={`p-3 rounded-xl bg-decent-card border flex items-center justify-between gap-2 transition-colors ${
+                  openRulerKey === "dose"
+                    ? "border-amber-400 shadow-[0_0_0_2px_rgba(251,191,36,0.18)]"
+                    : "border-decent-border/60"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => toggleRuler("dose")}
+                  aria-expanded={openRulerKey === "dose"}
+                  title="Tap to open precision dose ruler"
+                  className="min-w-0 flex-1 text-left rounded-lg px-1.5 py-0.5 -ml-1.5 hover:bg-white/5 cursor-pointer transition-colors"
+                >
+                  <span className="text-xs text-decent-muted uppercase font-medium flex items-center gap-1.5">
+                    <span>Dose</span>
+                    <span className="text-[10px] text-amber-400/80 font-mono">▾</span>
+                  </span>
+                  <div className="text-xl font-bold font-mono text-white mt-0.5">
+                    {coffeeConfig.dose.toFixed(1)} <span className="text-xs text-decent-muted font-normal">g</span>
+                  </div>
+                </button>
+                <div className="shrink-0 flex items-center space-x-1.5">
+                  <button
+                    type="button"
+                    onClick={handleToggleDoseStep}
+                    title={`Step size: ${formatStepScaleLabel(doseStep)} g (tap to switch between ±0.1 and ±1)`}
+                    aria-label={`Dose step size ${formatStepScaleLabel(doseStep)} g`}
+                    className={`h-9 min-w-[44px] px-2 rounded-lg border text-xs font-mono font-bold transition-all active:scale-95 cursor-pointer ${
+                      doseStep === 1
+                        ? "bg-amber-500/20 border-amber-400/70 text-amber-300"
+                        : "bg-decent-dark border-decent-border text-slate-300 hover:bg-slate-800 hover:text-white"
+                    }`}
+                  >
+                    {formatStepScaleLabel(doseStep)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => stepDose(-doseStep)}
+                    aria-label={`Decrease dose by ${doseStep} g`}
+                    className="w-9 h-9 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center hover:bg-slate-800 active:scale-95 text-white cursor-pointer"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => stepDose(doseStep)}
+                    aria-label={`Increase dose by ${doseStep} g`}
+                    className="w-9 h-9 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center hover:bg-slate-800 active:scale-95 text-white cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
-              <div className="shrink-0 flex items-center space-x-1.5">
-                <button
-                  type="button"
-                  onClick={handleToggleDoseStep}
-                  title={`Step size: ${formatStepScaleLabel(doseStep)} g (tap to switch between ±0.1 and ±1)`}
-                  aria-label={`Dose step size ${formatStepScaleLabel(doseStep)} g`}
-                  className={`h-9 min-w-[44px] px-2 rounded-lg border text-xs font-mono font-bold transition-all active:scale-95 cursor-pointer ${
-                    doseStep === 1
-                      ? "bg-amber-500/20 border-amber-400/70 text-amber-300"
-                      : "bg-decent-dark border-decent-border text-slate-300 hover:bg-slate-800 hover:text-white"
-                  }`}
-                >
-                  {formatStepScaleLabel(doseStep)}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => stepDose(-doseStep)}
-                  aria-label={`Decrease dose by ${doseStep} g`}
-                  className="w-9 h-9 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center hover:bg-slate-800 active:scale-95 text-white cursor-pointer"
-                >
-                  <Minus className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => stepDose(doseStep)}
-                  aria-label={`Increase dose by ${doseStep} g`}
-                  className="w-9 h-9 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center hover:bg-slate-800 active:scale-95 text-white cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
-              </div>
+              {openRulerKey === "dose" && (
+                <TactileRulerSlider
+                  label="Dose"
+                  unit="g"
+                  value={coffeeConfig.dose}
+                  min={10.0}
+                  max={26.0}
+                  step={0.1}
+                  majorStep={0.5}
+                  decimals={1}
+                  accentColor="amber"
+                  theme={theme}
+                  anchorRef={doseAnchorRef}
+                  presets={[15, 18, 20, 22].map((g) => ({ label: `${g}g`, value: g }))}
+                  onChange={(next) => {
+                    const ratio = (coffeeConfig.targetYield / next).toFixed(1);
+                    onCoffeeConfigChange({ ...coffeeConfig, dose: next, ratioText: `1:${ratio}` });
+                  }}
+                  onClose={() => setOpenRulerKey(null)}
+                />
+              )}
             </div>
 
             {/* Profile Selection Card */}
@@ -831,50 +912,92 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
               </div>
             </div>
 
-            {/* Desired Yield (Target Weight) Stepper */}
-            <div className="p-3 rounded-xl bg-decent-card border border-decent-border/60 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-x-1.5">
-                  <span className="text-xs text-decent-muted uppercase font-medium">Desired Yield</span>
-                  <span className="text-xs text-amber-400 font-mono font-semibold">
-                    {coffeeConfig.ratioText}
-                  </span>
-                </div>
-                <div className="text-xl font-bold font-mono text-white mt-0.5">
-                  {coffeeConfig.targetYield.toFixed(1)} <span className="text-xs text-decent-muted font-normal">g</span>
+            {/* Desired Yield (Target Weight) Stepper + Option C Precision Ruler */}
+            <div>
+              <div
+                ref={yieldAnchorRef}
+                className={`p-3 rounded-xl bg-decent-card border flex items-center justify-between gap-2 transition-colors ${
+                  openRulerKey === "yield"
+                    ? "border-amber-400 shadow-[0_0_0_2px_rgba(251,191,36,0.18)]"
+                    : "border-decent-border/60"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => toggleRuler("yield")}
+                  aria-expanded={openRulerKey === "yield"}
+                  title="Tap to open precision yield ruler"
+                  className="min-w-0 flex-1 text-left rounded-lg px-1.5 py-0.5 -ml-1.5 hover:bg-white/5 cursor-pointer transition-colors"
+                >
+                  <div className="flex flex-wrap items-center gap-x-1.5">
+                    <span className="text-xs text-decent-muted uppercase font-medium">Desired Yield</span>
+                    <span className="text-xs text-amber-400 font-mono font-semibold">
+                      {coffeeConfig.ratioText}
+                    </span>
+                    <span className="text-[10px] text-amber-400/80 font-mono">▾</span>
+                  </div>
+                  <div className="text-xl font-bold font-mono text-white mt-0.5">
+                    {coffeeConfig.targetYield.toFixed(1)} <span className="text-xs text-decent-muted font-normal">g</span>
+                  </div>
+                </button>
+                <div className="shrink-0 flex items-center space-x-1.5">
+                  <button
+                    type="button"
+                    onClick={handleToggleYieldStep}
+                    title={`Step size: ${formatStepScaleLabel(yieldStep)} g/ml (tap to switch between ±0.1 and ±1)`}
+                    aria-label={`Desired yield step size ${formatStepScaleLabel(yieldStep)} g/ml`}
+                    className={`h-9 min-w-[44px] px-2 rounded-lg border text-xs font-mono font-bold transition-all active:scale-95 cursor-pointer ${
+                      yieldStep === 1
+                        ? "bg-amber-500/20 border-amber-400/70 text-amber-300"
+                        : "bg-decent-dark border-decent-border text-slate-300 hover:bg-slate-800 hover:text-white"
+                    }`}
+                  >
+                    {formatStepScaleLabel(yieldStep)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => stepYield(-yieldStep)}
+                    aria-label={`Decrease desired yield by ${yieldStep} g`}
+                    className="w-9 h-9 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center hover:bg-slate-800 active:scale-95 text-white cursor-pointer"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => stepYield(yieldStep)}
+                    aria-label={`Increase desired yield by ${yieldStep} g`}
+                    className="w-9 h-9 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center hover:bg-slate-800 active:scale-95 text-white cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
-              <div className="shrink-0 flex items-center space-x-1.5">
-                <button
-                  type="button"
-                  onClick={handleToggleYieldStep}
-                  title={`Step size: ${formatStepScaleLabel(yieldStep)} g/ml (tap to switch between ±0.1 and ±1)`}
-                  aria-label={`Desired yield step size ${formatStepScaleLabel(yieldStep)} g/ml`}
-                  className={`h-9 min-w-[44px] px-2 rounded-lg border text-xs font-mono font-bold transition-all active:scale-95 cursor-pointer ${
-                    yieldStep === 1
-                      ? "bg-amber-500/20 border-amber-400/70 text-amber-300"
-                      : "bg-decent-dark border-decent-border text-slate-300 hover:bg-slate-800 hover:text-white"
-                  }`}
-                >
-                  {formatStepScaleLabel(yieldStep)}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => stepYield(-yieldStep)}
-                  aria-label={`Decrease desired yield by ${yieldStep} g`}
-                  className="w-9 h-9 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center hover:bg-slate-800 active:scale-95 text-white cursor-pointer"
-                >
-                  <Minus className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => stepYield(yieldStep)}
-                  aria-label={`Increase desired yield by ${yieldStep} g`}
-                  className="w-9 h-9 rounded-lg bg-decent-dark border border-decent-border flex items-center justify-center hover:bg-slate-800 active:scale-95 text-white cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
-              </div>
+              {openRulerKey === "yield" && (
+                <TactileRulerSlider
+                  label="Desired Yield"
+                  unit="g"
+                  value={coffeeConfig.targetYield}
+                  min={15.0}
+                  max={100.0}
+                  step={0.1}
+                  majorStep={0.5}
+                  decimals={1}
+                  accentColor="amber"
+                  theme={theme}
+                  anchorRef={yieldAnchorRef}
+                  badgeText={coffeeConfig.ratioText}
+                  presets={yieldRatioPresets.map((p) => ({
+                    label: p.label,
+                    wideLabel: p.wideLabel,
+                    value: p.value,
+                  }))}
+                  onChange={(next) => {
+                    const ratio = (next / coffeeConfig.dose).toFixed(1);
+                    onCoffeeConfigChange({ ...coffeeConfig, targetYield: next, ratioText: `1:${ratio}` });
+                  }}
+                  onClose={() => setOpenRulerKey(null)}
+                />
+              )}
             </div>
 
             {/* Next Shot Equipment & Prep Bubble */}
@@ -921,62 +1044,117 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
               </div>
             </div>
 
-            {/* Smart Grind Setting & Recall Bar */}
+            {/* Smart Grind Setting & Recall Bar + Smart Clustered Range Ruler */}
             {onGrindSettingChange && (
-              <div className="p-2.5 rounded-xl bg-decent-card border border-decent-border/60 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-decent-muted uppercase font-semibold">
-                    Grind Setting
-                  </span>
-                  {recalledGrindEntry && (
-                    <span
-                      className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono truncate max-w-[175px]"
-                      title={`Auto-recalled from memory (${recalledGrindEntry.profileTitle})`}
-                    >
-                      Recalled · {recalledGrindEntry.profileTitle}
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center space-x-2">
-                  <input
-                    type="text"
-                    value={activeGrindSetting}
-                    onChange={(e) => onGrindSettingChange(e.target.value)}
-                    placeholder="e.g. 5.2"
-                    className="flex-1 px-2.5 py-1 rounded-lg bg-decent-dark border border-decent-border text-xs font-mono font-bold text-white focus:outline-none focus:border-amber-400"
-                  />
-                  {connectedGrinderName && activeGrindSetting.trim() && onSendGrindToConnectedGrinder && (
+              <div>
+                <div
+                  ref={grindAnchorRef}
+                  className={`p-2.5 rounded-xl bg-decent-card border space-y-1.5 transition-colors ${
+                    openRulerKey === "grind"
+                      ? "border-amber-400 shadow-[0_0_0_2px_rgba(251,191,36,0.18)]"
+                      : "border-decent-border/60"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => void onSendGrindToConnectedGrinder()}
-                      className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 text-[10px] font-bold cursor-pointer shrink-0"
-                      title={`Send setting to connected grinder: ${connectedGrinderName}`}
+                      onClick={() => toggleRuler("grind")}
+                      aria-expanded={openRulerKey === "grind"}
+                      className="text-[11px] text-decent-muted hover:text-amber-300 uppercase font-semibold flex items-center gap-1 cursor-pointer"
+                      title="Open smart clustered grind ruler"
                     >
-                      Send → {connectedGrinderName}
+                      <span>Grind Setting</span>
+                      <span className="text-[10px] text-amber-400/80 font-mono">▾ Ruler</span>
                     </button>
+                    {recalledGrindEntry ? (
+                      <span
+                        className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono truncate max-w-[165px]"
+                        title={`Auto-recalled from memory (${recalledGrindEntry.profileTitle})`}
+                      >
+                        Recalled · {recalledGrindEntry.profileTitle}
+                      </span>
+                    ) : smartGrindRange.hasCluster ? (
+                      <span className="text-[9.5px] px-1.5 py-0.5 rounded-full bg-slate-800/80 text-slate-300 font-mono truncate max-w-[155px]">
+                        {smartGrindRange.summaryBadge}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    <input
+                      type="text"
+                      value={activeGrindSetting}
+                      onChange={(e) => onGrindSettingChange(e.target.value)}
+                      onFocus={() => setOpenRulerKey("grind")}
+                      placeholder="e.g. 5.2"
+                      className="flex-1 px-2.5 py-1 rounded-lg bg-decent-dark border border-decent-border text-xs font-mono font-bold text-white focus:outline-none focus:border-amber-400"
+                    />
+                    {connectedGrinderName && activeGrindSetting.trim() && onSendGrindToConnectedGrinder && (
+                      <button
+                        type="button"
+                        onClick={() => void onSendGrindToConnectedGrinder()}
+                        className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 text-[10px] font-bold cursor-pointer shrink-0"
+                        title={`Send setting to connected grinder: ${connectedGrinderName}`}
+                      >
+                        Send → {connectedGrinderName}
+                      </button>
+                    )}
+                  </div>
+                  {/* Optional Declarative Plugin Surfaces for Grind Tile */}
+                  {pluginSurfaces.filter((s) => s.tile === "grind").length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {pluginSurfaces
+                        .filter((s) => s.tile === "grind")
+                        .map((s) => (
+                          <button
+                            key={`${s.pluginId}:${s.id}`}
+                            type="button"
+                            onClick={() => s.action && onPluginSurfaceAction?.(s)}
+                            title={s.title || s.text}
+                            className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors ${
+                              s.active
+                                ? "bg-sky-500/25 border-sky-400 text-sky-200 font-bold"
+                                : "bg-slate-900 border-slate-700 text-slate-300"
+                            } ${s.action ? "cursor-pointer hover:border-sky-400" : "cursor-default"}`}
+                          >
+                            {s.text}
+                          </button>
+                        ))}
+                    </div>
                   )}
                 </div>
-                {/* Optional Declarative Plugin Surfaces for Grind Tile */}
-                {pluginSurfaces.filter((s) => s.tile === "grind").length > 0 && (
-                  <div className="flex flex-wrap gap-1 pt-1">
-                    {pluginSurfaces
-                      .filter((s) => s.tile === "grind")
-                      .map((s) => (
-                        <button
-                          key={`${s.pluginId}:${s.id}`}
-                          type="button"
-                          onClick={() => s.action && onPluginSurfaceAction?.(s)}
-                          title={s.title || s.text}
-                          className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors ${
-                            s.active
-                              ? "bg-sky-500/25 border-sky-400 text-sky-200 font-bold"
-                              : "bg-slate-900 border-slate-700 text-slate-300"
-                          } ${s.action ? "cursor-pointer hover:border-sky-400" : "cursor-default"}`}
-                        >
-                          {s.text}
-                        </button>
-                      ))}
-                  </div>
+                {openRulerKey === "grind" && (
+                  <TactileRulerSlider
+                    label="Grind Setting"
+                    value={
+                      Number.isFinite(parseFloat(activeGrindSetting))
+                        ? parseFloat(activeGrindSetting)
+                        : smartGrindRange.coreMin + (smartGrindRange.coreMax - smartGrindRange.coreMin) / 2
+                    }
+                    min={smartGrindRange.min}
+                    max={smartGrindRange.max}
+                    step={smartGrindRange.step}
+                    majorStep={smartGrindRange.majorStep}
+                    decimals={smartGrindRange.decimals}
+                    accentColor="amber"
+                    theme={theme}
+                    anchorRef={grindAnchorRef}
+                    badgeText={smartGrindRange.summaryBadge}
+                    presets={smartGrindRange.presets.map((val) => ({
+                      label:
+                        smartGrindRange.decimals > 0
+                          ? val.toFixed(smartGrindRange.decimals)
+                          : String(Math.round(val)),
+                      value: val,
+                    }))}
+                    onChange={(next) =>
+                      onGrindSettingChange(
+                        smartGrindRange.decimals > 0
+                          ? next.toFixed(smartGrindRange.decimals)
+                          : String(Math.round(next))
+                      )
+                    }
+                    onClose={() => setOpenRulerKey(null)}
+                  />
                 )}
               </div>
             )}
@@ -1032,14 +1210,27 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
               );
             })()}
 
-            {/* Steam Temperature (Dynamic Presets that wrap to lines below and expand card bubble) */}
-            <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60 transition-all">
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-xs text-amber-400 uppercase font-semibold">Steam Temperature</span>
-                <span className="text-xl font-bold font-mono text-white">
-                  {steamConfig.temperature} <span className="text-xs text-decent-muted font-normal">°C</span>
-                </span>
-              </div>
+            {/* Steam Temperature (Dynamic Presets + Option C Ruler) */}
+            <div>
+              <div ref={steamTempAnchorRef} className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60 transition-all">
+                <div className="flex items-center justify-between mb-1">
+                  <button
+                    type="button"
+                    onClick={() => toggleRuler("steam_temp")}
+                    className="text-xs text-amber-400 uppercase font-semibold flex items-center gap-1 cursor-pointer hover:underline"
+                    title="Open precision ruler"
+                  >
+                    <span>Steam Temperature</span>
+                    <span className="font-mono text-[10px]">▾</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleRuler("steam_temp")}
+                    className="text-xl font-bold font-mono text-white cursor-pointer hover:text-amber-300"
+                  >
+                    {steamConfig.temperature} <span className="text-xs text-decent-muted font-normal">°C</span>
+                  </button>
+                </div>
               <input
                 type="range"
                 min="140"
@@ -1111,6 +1302,27 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                 </button>
               </div>
             </div>
+            {openRulerKey === "steam_temp" && (
+              <TactileRulerSlider
+                label="Steam Temp"
+                unit="°C"
+                value={steamConfig.temperature}
+                min={140}
+                max={170}
+                step={1}
+                majorStep={5}
+                decimals={0}
+                accentColor="amber"
+                theme={theme}
+                anchorRef={steamTempAnchorRef}
+                presets={steamTempPresets.map((t) => ({ label: `${t}°`, value: t }))}
+                onChange={(next) =>
+                  onSteamConfigChange({ ...steamConfig, temperature: next, activePresetId: undefined })
+                }
+                onClose={() => setOpenRulerKey(null)}
+              />
+            )}
+            </div>
 
             {/* Auto-Purge & Timeout Setting */}
             <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60 transition-all">
@@ -1137,12 +1349,23 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
               </div>
 
               {steamConfig.autoPurge && (
-                <div className="mt-3 pt-2.5 border-t border-decent-border/50 animate-in fade-in duration-150">
+                <div ref={purgeAnchorRef} className="mt-3 pt-2.5 border-t border-decent-border/50 animate-in fade-in duration-150">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-decent-muted font-medium">Purge Timeout</span>
-                    <span className="font-bold font-mono text-white">
+                    <button
+                      type="button"
+                      onClick={() => toggleRuler("purge")}
+                      className="text-decent-muted font-medium hover:text-amber-300 cursor-pointer flex items-center gap-1"
+                    >
+                      <span>Purge Timeout</span>
+                      <span className="font-mono text-[10px] text-amber-400">▾</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleRuler("purge")}
+                      className="font-bold font-mono text-white hover:text-amber-300 cursor-pointer"
+                    >
                       {steamConfig.autoPurgeSeconds ?? 3} <span className="text-[10px] text-decent-muted">s</span>
-                    </span>
+                    </button>
                   </div>
                   <input
                     type="range"
@@ -1163,76 +1386,160 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                     <span>3s</span>
                     <span>10s (Extended)</span>
                   </div>
+                  {openRulerKey === "purge" && (
+                    <TactileRulerSlider
+                      label="Purge Timeout"
+                      unit="s"
+                      value={steamConfig.autoPurgeSeconds ?? 3}
+                      min={1}
+                      max={10}
+                      step={1}
+                      majorStep={2}
+                      decimals={0}
+                      accentColor="amber"
+                      theme={theme}
+                      anchorRef={purgeAnchorRef}
+                      presets={[1, 3, 5, 8].map((s) => ({ label: `${s}s`, value: s }))}
+                      onChange={(next) =>
+                        onSteamConfigChange({ ...steamConfig, autoPurgeSeconds: next })
+                      }
+                      onClose={() => setOpenRulerKey(null)}
+                    />
+                  )}
                 </div>
               )}
             </div>
 
             {/* Steam Flow Rate */}
-            <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60">
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-decent-muted uppercase font-medium">Steam Flow Rate</span>
-                <span className="text-lg font-bold font-mono text-white">
-                  {steamConfig.flowRate.toFixed(1)} <span className="text-xs text-decent-muted font-normal">ml/s</span>
-                </span>
+            <div>
+              <div ref={steamFlowAnchorRef} className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60">
+                <div className="flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() => toggleRuler("steam_flow")}
+                    className="text-xs text-decent-muted uppercase font-medium hover:text-amber-300 cursor-pointer flex items-center gap-1"
+                  >
+                    <span>Steam Flow Rate</span>
+                    <span className="font-mono text-[10px] text-amber-400">▾</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleRuler("steam_flow")}
+                    className="text-lg font-bold font-mono text-white hover:text-amber-300 cursor-pointer"
+                  >
+                    {steamConfig.flowRate.toFixed(1)} <span className="text-xs text-decent-muted font-normal">ml/s</span>
+                  </button>
+                </div>
+                <input
+                  type="range"
+                  min="0.8"
+                  max="2.5"
+                  step="0.1"
+                  value={steamConfig.flowRate}
+                  onChange={(e) =>
+                    onSteamConfigChange({ ...steamConfig, flowRate: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-amber-400 h-1.5 rounded bg-decent-dark mt-2.5 cursor-pointer"
+                />
               </div>
-              <input
-                type="range"
-                min="0.8"
-                max="2.5"
-                step="0.1"
-                value={steamConfig.flowRate}
-                onChange={(e) =>
-                  onSteamConfigChange({ ...steamConfig, flowRate: parseFloat(e.target.value) })
-                }
-                className="w-full accent-amber-400 h-1.5 rounded bg-decent-dark mt-2.5 cursor-pointer"
-              />
+              {openRulerKey === "steam_flow" && (
+                <TactileRulerSlider
+                  label="Steam Flow"
+                  unit="ml/s"
+                  value={steamConfig.flowRate}
+                  min={0.8}
+                  max={2.5}
+                  step={0.1}
+                  majorStep={0.5}
+                  decimals={1}
+                  accentColor="amber"
+                  theme={theme}
+                  anchorRef={steamFlowAnchorRef}
+                  presets={[0.8, 1.2, 1.6, 2.0].map((v) => ({ label: v.toFixed(1), value: v }))}
+                  onChange={(next) => onSteamConfigChange({ ...steamConfig, flowRate: next })}
+                  onClose={() => setOpenRulerKey(null)}
+                />
+              )}
             </div>
 
             {/* Steam Duration Cutoff (1 second increments) + Milk Weight Auto-Timer */}
-            <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-decent-muted uppercase font-medium">Auto-Cutoff Timer</span>
-                <div className="flex items-center gap-2">
+            <div>
+              <div ref={steamDurAnchorRef} className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60 space-y-2">
+                <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
-                    disabled={scaleWeightGrams < 20}
-                    onClick={() => {
-                      const secs = calculateSteamSecondsFromMilkWeight(
-                        scaleWeightGrams,
-                        steamConfig.flowRate,
-                        steamConfig.temperature
-                      );
-                      onSteamConfigChange({
-                        ...steamConfig,
-                        durationSeconds: secs,
-                        activePresetId: undefined,
-                      });
-                    }}
-                    title="Set steam cutoff timer from current milk weight on the scale"
-                    className="px-2 py-0.5 rounded-md bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 border border-sky-400/50 text-sky-300 text-[10px] font-bold cursor-pointer"
+                    onClick={() => toggleRuler("steam_dur")}
+                    className="text-xs text-decent-muted uppercase font-medium hover:text-amber-300 cursor-pointer flex items-center gap-1"
                   >
-                    From Scale{scaleWeightGrams >= 20 ? ` (${Math.round(scaleWeightGrams)}g)` : ""}
+                    <span>Auto-Cutoff Timer</span>
+                    <span className="font-mono text-[10px] text-amber-400">▾</span>
                   </button>
-                  <span className="text-lg font-bold font-mono text-white">
-                    {steamConfig.durationSeconds} <span className="text-xs text-decent-muted font-normal">s</span>
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={scaleWeightGrams < 20}
+                      onClick={() => {
+                        const secs = calculateSteamSecondsFromMilkWeight(
+                          scaleWeightGrams,
+                          steamConfig.flowRate,
+                          steamConfig.temperature
+                        );
+                        onSteamConfigChange({
+                          ...steamConfig,
+                          durationSeconds: secs,
+                          activePresetId: undefined,
+                        });
+                      }}
+                      title="Set steam cutoff timer from current milk weight on the scale"
+                      className="px-2 py-0.5 rounded-md bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 border border-sky-400/50 text-sky-300 text-[10px] font-bold cursor-pointer"
+                    >
+                      From Scale{scaleWeightGrams >= 20 ? ` (${Math.round(scaleWeightGrams)}g)` : ""}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleRuler("steam_dur")}
+                      className="text-lg font-bold font-mono text-white hover:text-amber-300 cursor-pointer"
+                    >
+                      {steamConfig.durationSeconds} <span className="text-xs text-decent-muted font-normal">s</span>
+                    </button>
+                  </div>
                 </div>
+                <input
+                  type="range"
+                  min="10"
+                  max="90"
+                  step="1"
+                  value={steamConfig.durationSeconds}
+                  onChange={(e) =>
+                    onSteamConfigChange({
+                      ...steamConfig,
+                      durationSeconds: parseInt(e.target.value, 10),
+                      activePresetId: undefined,
+                    })
+                  }
+                  className="w-full accent-amber-400 h-1.5 rounded bg-decent-dark cursor-pointer"
+                />
               </div>
-              <input
-                type="range"
-                min="10"
-                max="90"
-                step="1"
-                value={steamConfig.durationSeconds}
-                onChange={(e) =>
-                  onSteamConfigChange({
-                    ...steamConfig,
-                    durationSeconds: parseInt(e.target.value, 10),
-                    activePresetId: undefined,
-                  })
-                }
-                className="w-full accent-amber-400 h-1.5 rounded bg-decent-dark cursor-pointer"
-              />
+              {openRulerKey === "steam_dur" && (
+                <TactileRulerSlider
+                  label="Auto-Cutoff"
+                  unit="s"
+                  value={steamConfig.durationSeconds}
+                  min={10}
+                  max={90}
+                  step={1}
+                  majorStep={5}
+                  decimals={0}
+                  accentColor="amber"
+                  theme={theme}
+                  anchorRef={steamDurAnchorRef}
+                  presets={[20, 35, 45, 60].map((s) => ({ label: `${s}s`, value: s }))}
+                  onChange={(next) =>
+                    onSteamConfigChange({ ...steamConfig, durationSeconds: next, activePresetId: undefined })
+                  }
+                  onClose={() => setOpenRulerKey(null)}
+                />
+              )}
             </div>
 
             {/* Named Milk-Pitcher Steam Timers & Stop-at-Temp */}
@@ -1273,14 +1580,25 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                     );
                   })}
                 </div>
-                <div>
+                <div ref={milkTempAnchorRef}>
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-decent-muted uppercase">Stop At Milk Temp</span>
-                    <span className="font-mono font-bold text-white">
+                    <button
+                      type="button"
+                      onClick={() => toggleRuler("milk_temp")}
+                      className="text-decent-muted uppercase hover:text-amber-300 cursor-pointer flex items-center gap-1"
+                    >
+                      <span>Stop At Milk Temp</span>
+                      <span className="font-mono text-[10px] text-amber-400">▾</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleRuler("milk_temp")}
+                      className="font-mono font-bold text-white hover:text-amber-300 cursor-pointer"
+                    >
                       {steamConfig.stopAtTemperature && steamConfig.stopAtTemperature > 0
                         ? `${steamConfig.stopAtTemperature}°C`
                         : "Timer Only"}
-                    </span>
+                    </button>
                   </div>
                   <input
                     type="range"
@@ -1297,6 +1615,30 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                     }
                     className="w-full accent-amber-400 h-1.5 rounded bg-decent-dark mt-1.5 cursor-pointer"
                   />
+                  {openRulerKey === "milk_temp" && (
+                    <TactileRulerSlider
+                      label="Milk Temp"
+                      unit="°C"
+                      value={steamConfig.stopAtTemperature ?? 0}
+                      min={0}
+                      max={75}
+                      step={1}
+                      majorStep={5}
+                      decimals={0}
+                      accentColor="amber"
+                      theme={theme}
+                      anchorRef={milkTempAnchorRef}
+                      presets={[0, 55, 60, 65].map((t) => ({ label: t === 0 ? "Off" : `${t}°`, value: t }))}
+                      onChange={(next) =>
+                        onSteamConfigChange({
+                          ...steamConfig,
+                          stopAtTemperature: next,
+                          activePresetId: undefined,
+                        })
+                      }
+                      onClose={() => setOpenRulerKey(null)}
+                    />
+                  )}
                 </div>
               </div>
             )}
@@ -1306,14 +1648,26 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
         {/* Tab 3: Water Content */}
         {activeTab === "water" && (
           <div className="space-y-3.5">
-            {/* Dispense Temperature (Dynamic Presets that wrap to lines below and expand card bubble) */}
-            <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60 transition-all">
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-xs text-sky-400 uppercase font-semibold">Dispense Temperature</span>
-                <span className="text-xl font-bold font-mono text-white">
-                  {waterConfig.temperature} <span className="text-xs text-decent-muted font-normal">°C</span>
-                </span>
-              </div>
+            {/* Dispense Temperature (Dynamic Presets + Option C Ruler) */}
+            <div>
+              <div ref={waterTempAnchorRef} className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60 transition-all">
+                <div className="flex items-center justify-between mb-1">
+                  <button
+                    type="button"
+                    onClick={() => toggleRuler("water_temp")}
+                    className="text-xs text-sky-400 uppercase font-semibold flex items-center gap-1 cursor-pointer hover:underline"
+                  >
+                    <span>Dispense Temperature</span>
+                    <span className="font-mono text-[10px]">▾</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleRuler("water_temp")}
+                    className="text-xl font-bold font-mono text-white cursor-pointer hover:text-sky-300"
+                  >
+                    {waterConfig.temperature} <span className="text-xs text-decent-muted font-normal">°C</span>
+                  </button>
+                </div>
               <input
                 type="range"
                 min="70"
@@ -1381,15 +1735,46 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                 </button>
               </div>
             </div>
+            {openRulerKey === "water_temp" && (
+              <TactileRulerSlider
+                label="Water Temp"
+                unit="°C"
+                value={waterConfig.temperature}
+                min={70}
+                max={98}
+                step={1}
+                majorStep={5}
+                decimals={0}
+                accentColor="sky"
+                theme={theme}
+                anchorRef={waterTempAnchorRef}
+                presets={waterTempPresets.map((t) => ({ label: `${t}°`, value: t }))}
+                onChange={(next) => onWaterConfigChange({ ...waterConfig, temperature: next })}
+                onClose={() => setOpenRulerKey(null)}
+              />
+            )}
+            </div>
 
-            {/* Target Volume (1 ml slider increments and dynamic wrapping presets) */}
-            <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60 transition-all">
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-xs text-sky-400 uppercase font-semibold">Target Volume</span>
-                <span className="text-xl font-bold font-mono text-white">
-                  {waterConfig.volumeMl} <span className="text-xs text-decent-muted font-normal">ml</span>
-                </span>
-              </div>
+            {/* Target Volume (1 ml slider increments + Option C Ruler) */}
+            <div>
+              <div ref={waterVolAnchorRef} className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60 transition-all">
+                <div className="flex items-center justify-between mb-1">
+                  <button
+                    type="button"
+                    onClick={() => toggleRuler("water_vol")}
+                    className="text-xs text-sky-400 uppercase font-semibold flex items-center gap-1 cursor-pointer hover:underline"
+                  >
+                    <span>Target Volume</span>
+                    <span className="font-mono text-[10px]">▾</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleRuler("water_vol")}
+                    className="text-xl font-bold font-mono text-white cursor-pointer hover:text-sky-300"
+                  >
+                    {waterConfig.volumeMl} <span className="text-xs text-decent-muted font-normal">ml</span>
+                  </button>
+                </div>
               <input
                 type="range"
                 min="30"
@@ -1457,26 +1842,76 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                 </button>
               </div>
             </div>
-
-            {/* Water Flow Rate (0.1 ml/s slider increments) */}
-            <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60">
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-decent-muted uppercase font-medium">Water Flow Rate</span>
-                <span className="text-lg font-bold font-mono text-white">
-                  {waterConfig.flowRate.toFixed(1)} <span className="text-xs text-decent-muted font-normal">ml/s</span>
-                </span>
-              </div>
-              <input
-                type="range"
-                min="1.0"
-                max="8.0"
-                step="0.1"
-                value={waterConfig.flowRate}
-                onChange={(e) =>
-                  onWaterConfigChange({ ...waterConfig, flowRate: parseFloat(e.target.value) })
-                }
-                className="w-full accent-sky-400 h-1.5 rounded bg-decent-dark mt-2.5 cursor-pointer"
+            {openRulerKey === "water_vol" && (
+              <TactileRulerSlider
+                label="Water Vol"
+                unit="ml"
+                value={waterConfig.volumeMl}
+                min={30}
+                max={450}
+                step={1}
+                majorStep={10}
+                decimals={0}
+                accentColor="sky"
+                theme={theme}
+                anchorRef={waterVolAnchorRef}
+                presets={waterVolPresets.map((v) => ({ label: `${v}`, value: v }))}
+                onChange={(next) => onWaterConfigChange({ ...waterConfig, volumeMl: next })}
+                onClose={() => setOpenRulerKey(null)}
               />
+            )}
+            </div>
+
+            {/* Water Flow Rate (0.1 ml/s slider increments + Option C Ruler) */}
+            <div>
+              <div ref={waterFlowAnchorRef} className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60">
+                <div className="flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() => toggleRuler("water_flow")}
+                    className="text-xs text-decent-muted uppercase font-medium hover:text-sky-300 cursor-pointer flex items-center gap-1"
+                  >
+                    <span>Water Flow Rate</span>
+                    <span className="font-mono text-[10px] text-sky-400">▾</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleRuler("water_flow")}
+                    className="text-lg font-bold font-mono text-white hover:text-sky-300 cursor-pointer"
+                  >
+                    {waterConfig.flowRate.toFixed(1)} <span className="text-xs text-decent-muted font-normal">ml/s</span>
+                  </button>
+                </div>
+                <input
+                  type="range"
+                  min="1.0"
+                  max="8.0"
+                  step="0.1"
+                  value={waterConfig.flowRate}
+                  onChange={(e) =>
+                    onWaterConfigChange({ ...waterConfig, flowRate: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-sky-400 h-1.5 rounded bg-decent-dark mt-2.5 cursor-pointer"
+                />
+              </div>
+              {openRulerKey === "water_flow" && (
+                <TactileRulerSlider
+                  label="Water Flow"
+                  unit="ml/s"
+                  value={waterConfig.flowRate}
+                  min={1.0}
+                  max={8.0}
+                  step={0.1}
+                  majorStep={0.5}
+                  decimals={1}
+                  accentColor="sky"
+                  theme={theme}
+                  anchorRef={waterFlowAnchorRef}
+                  presets={[2, 4, 6, 8].map((v) => ({ label: `${v.toFixed(1)}`, value: v }))}
+                  onChange={(next) => onWaterConfigChange({ ...waterConfig, flowRate: next })}
+                  onClose={() => setOpenRulerKey(null)}
+                />
+              )}
             </div>
           </div>
         )}
@@ -1509,14 +1944,23 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
           })();
           return (
           <div className="space-y-3">
-            <div className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <span className="text-xs text-emerald-400 font-semibold uppercase">Shower Screen Flush</span>
-                  <div className="text-sm font-bold text-white mt-0.5">
-                    {maintenanceConfig.flushDurationSeconds}s Flush ({maintenanceConfig.flushVolumeMl}ml)
-                  </div>
-                </div>
+            <div>
+              <div ref={flushAnchorRef} className="p-3.5 rounded-xl bg-decent-card border border-decent-border/60 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleRuler("flush_dur")}
+                    className="text-left cursor-pointer group"
+                    title="Open flush duration ruler"
+                  >
+                    <span className="text-xs text-emerald-400 font-semibold uppercase flex items-center gap-1">
+                      <span>Shower Screen Flush</span>
+                      <span className="font-mono text-[10px]">▾</span>
+                    </span>
+                    <div className="text-sm font-bold text-white group-hover:text-emerald-300 mt-0.5">
+                      {maintenanceConfig.flushDurationSeconds}s Flush ({maintenanceConfig.flushVolumeMl}ml)
+                    </div>
+                  </button>
                 <div className="flex items-center space-x-1.5">
                   <button
                     type="button"
@@ -1558,6 +2002,27 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
               >
                 Quick 20s Cleaning Flush
               </button>
+              </div>
+              {openRulerKey === "flush_dur" && (
+                <TactileRulerSlider
+                  label="Flush Time"
+                  unit="s"
+                  value={maintenanceConfig.flushDurationSeconds}
+                  min={1}
+                  max={10}
+                  step={1}
+                  majorStep={2}
+                  decimals={0}
+                  accentColor="emerald"
+                  theme={theme}
+                  anchorRef={flushAnchorRef}
+                  presets={[2, 4, 6, 10].map((s) => ({ label: `${s}s`, value: s }))}
+                  onChange={(next) =>
+                    onMaintenanceConfigChange({ ...maintenanceConfig, flushDurationSeconds: next })
+                  }
+                  onClose={() => setOpenRulerKey(null)}
+                />
+              )}
             </div>
 
             {/* Live Group Head Cleaning Card */}

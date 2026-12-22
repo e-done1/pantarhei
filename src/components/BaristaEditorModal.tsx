@@ -10,7 +10,16 @@ import {
   Check,
   ZoomIn,
   Move,
+  Volume2,
+  Play,
 } from "lucide-react";
+import {
+  SOUND_PACKS,
+  normalizeBaristaSoundOverride,
+  playSoundEvent,
+  type BaristaSoundOverride,
+  type SoundPackId,
+} from "../services/soundEngine.ts";
 import type {
   BaristaAccount,
   BaristaAvatar,
@@ -44,6 +53,7 @@ export interface BaristaEditorSavePayload {
   defaultYield?: number;
   applyDefaultsOnSwitch: boolean;
   isAdmin?: boolean;
+  soundOverride?: BaristaSoundOverride;
 }
 
 interface BaristaEditorModalProps {
@@ -90,6 +100,9 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
   const [defaultYield, setDefaultYield] = useState<string>("36.0");
   const [applyDefaultsOnSwitch, setApplyDefaultsOnSwitch] = useState(true);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [soundMode, setSoundMode] = useState<"inherit" | "custom" | "muted">("inherit");
+  const [soundPack, setSoundPack] = useState<SoundPackId>("studio_glass");
+  const [soundVolume, setSoundVolume] = useState<number>(70);
   const [formError, setFormError] = useState<string | null>(null);
 
   const [badgeQrUrl, setBadgeQrUrl] = useState<string>("");
@@ -133,6 +146,10 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
       );
       setApplyDefaultsOnSwitch(latest.defaults.applyDefaultsOnSwitch);
       setIsAdmin(latest.isAdmin);
+      const ov = normalizeBaristaSoundOverride(latest.preferences.soundOverride);
+      setSoundMode(ov?.mode || "inherit");
+      setSoundPack(ov?.pack || "studio_glass");
+      setSoundVolume(ov?.volume ?? 70);
     } else {
       setSavedAccount(null);
       setName("");
@@ -147,6 +164,9 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
       setDefaultYield("36.0");
       setApplyDefaultsOnSwitch(true);
       setIsAdmin(existingBaristas.length === 0);
+      setSoundMode("inherit");
+      setSoundPack("studio_glass");
+      setSoundVolume(70);
     }
   }, [isOpen, editingBarista?.id, editingBarista?.qrToken, editingBarista?.personId]);
 
@@ -277,6 +297,12 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
       defaultYield: Number.isFinite(parsedYield) && parsedYield > 0 ? parsedYield : undefined,
       applyDefaultsOnSwitch,
       isAdmin,
+      soundOverride:
+        soundMode === "inherit"
+          ? { mode: "inherit" }
+          : soundMode === "muted"
+          ? { mode: "muted" }
+          : { mode: "custom", pack: soundPack, volume: soundVolume },
     });
     setSavedAccount(saved);
     if (shouldClose) onClose();
@@ -680,6 +706,84 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
                   <ShieldCheck className="w-3.5 h-3.5" />
                   <span>Designate as Administrator Barista (can remove tools globally)</span>
                 </label>
+              )}
+            </div>
+
+            {/* Per-Barista Tactile Sound Override */}
+            <div className="p-3 rounded-2xl bg-decent-card border border-decent-border/70 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
+                  <Volume2 className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Tactile Sound Profile</span>
+                </span>
+                <div className="inline-flex p-0.5 rounded-lg bg-decent-dark border border-decent-border text-[10.5px] font-bold">
+                  {(
+                    [
+                      { id: "inherit", label: "Inherit Global" },
+                      { id: "custom", label: "Custom" },
+                      { id: "muted", label: "Muted" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-silent-click="true"
+                      onClick={() => setSoundMode(opt.id)}
+                      className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                        soundMode === opt.id
+                          ? opt.id === "muted"
+                            ? "bg-rose-600 text-white"
+                            : "bg-sky-500 text-slate-950"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {soundMode === "custom" && (
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center pt-1">
+                  <select
+                    value={soundPack}
+                    onChange={(e) => setSoundPack(e.target.value as SoundPackId)}
+                    className="sm:col-span-5 px-2.5 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-xs text-white"
+                  >
+                    {SOUND_PACKS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="sm:col-span-5 flex items-center gap-2 text-[11px] text-slate-300">
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      step="5"
+                      value={soundVolume}
+                      onChange={(e) => setSoundVolume(Number(e.target.value))}
+                      className="flex-1 accent-sky-400 cursor-pointer"
+                    />
+                    <span className="font-mono w-9 text-right">{soundVolume}%</span>
+                  </div>
+                  <button
+                    type="button"
+                    data-silent-click="true"
+                    onClick={() =>
+                      playSoundEvent("barista_load", {
+                        packOverride: soundPack,
+                        volumeOverride: soundVolume,
+                        forceEnable: true,
+                      })
+                    }
+                    className="sm:col-span-2 py-1.5 px-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 text-sky-200 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>Test</span>
+                  </button>
+                </div>
               )}
             </div>
           </div>

@@ -20,6 +20,10 @@ import {
   type GraphSeriesVisibility,
 } from "../utils/graphAnalytics.ts";
 import type { AppTheme } from "../utils/themePalette.ts";
+import {
+  normalizeBaristaSoundOverride,
+  type BaristaSoundOverride,
+} from "../services/soundEngine.ts";
 
 export type BaristaAvatarPack = "dojo" | "zen";
 
@@ -84,6 +88,7 @@ export interface BaristaPreferences {
   graphVisibility: GraphSeriesVisibility;
   channelSensitivity: ChannelSensitivity;
   headerConfig?: CafeHeaderConfig;
+  soundOverride?: BaristaSoundOverride;
 }
 
 export interface BaristaDefaults {
@@ -255,6 +260,9 @@ export function createBaristaAccount(params: {
       channelSensitivity: params.preferences?.channelSensitivity || "moderate",
       ...(params.preferences?.headerConfig
         ? { headerConfig: params.preferences.headerConfig }
+        : {}),
+      ...(params.preferences?.soundOverride
+        ? { soundOverride: normalizeBaristaSoundOverride(params.preferences.soundOverride) }
         : {}),
     },
     profileState: {
