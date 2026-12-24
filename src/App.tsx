@@ -117,6 +117,18 @@ import { BeanDrawer, type NewBagFormPayload } from "./components/BeanDrawer.tsx"
 import { ProfileDrawer } from "./components/ProfileDrawer.tsx";
 import { ShotHistoryDrawer } from "./components/ShotHistoryDrawer.tsx";
 import { SettingsModal } from "./components/SettingsModal.tsx";
+import {
+  REF_ALERT_CONFIG_STORE_KEY,
+  REF_PINNED_REGISTRY_STORE_KEY,
+  loadPinnedRefRegistry,
+  loadRefAlertConfig,
+  normalizePinnedRefRegistry,
+  normalizeRefAlertConfig,
+  savePinnedRefRegistry,
+  saveRefAlertConfig,
+  type PinnedReferenceRegistry,
+  type ReferenceAlertConfig,
+} from "./utils/referenceEnvelope.ts";
 import { MaintenanceAssistantModal } from "./components/MaintenanceAssistantModal.tsx";
 import { DeviceStatusPopover } from "./components/DeviceStatusPopover.tsx";
 import { ScreensaverOverlay } from "./components/ScreensaverOverlay.tsx";
@@ -1088,6 +1100,25 @@ export function App() {
   // v1.1.2 State: Bar prefs, Stop Prediction, One-Off Don't Track, Gateway Mode, Plugin Surfaces, Fullscreen
   const [barDisplayPrefs, setBarDisplayPrefs] = useState<BarDisplayPrefs>(loadBarDisplayPrefs);
   const [soundPrefs, setSoundPrefs] = useState<SoundPreferences>(loadSoundPreferences);
+  const [refAlertConfig, setRefAlertConfig] = useState<ReferenceAlertConfig>(loadRefAlertConfig);
+  const [pinnedRefRegistry, setPinnedRefRegistry] = useState<PinnedReferenceRegistry>(loadPinnedRefRegistry);
+  const [pendingCompareShotIds, setPendingCompareShotIds] = useState<string[] | null>(null);
+
+  const handleUpdateRefAlertConfig = useCallback((next: ReferenceAlertConfig) => {
+    setRefAlertConfig(saveRefAlertConfig(next));
+  }, []);
+
+  const handleUpdatePinnedRefRegistry = useCallback((next: PinnedReferenceRegistry) => {
+    setPinnedRefRegistry(savePinnedRefRegistry(next));
+  }, []);
+
+  const handleOpenInMultiShotComparator = useCallback((shotIds: string[]) => {
+    if (!Array.isArray(shotIds) || shotIds.length < 2) return;
+    setSummaryShot(null);
+    setShowSummaryModal(false);
+    setPendingCompareShotIds(shotIds);
+    setMainPaneView("history");
+  }, []);
 
   const handleBarDisplayPrefsChange = useCallback((next: BarDisplayPrefs) => {
     setBarDisplayPrefs(next);
@@ -3880,6 +3911,16 @@ export function App() {
         setSoundPrefs(sp);
         saveSoundPreferences(sp);
       }
+      if (remote[REF_ALERT_CONFIG_STORE_KEY] && typeof remote[REF_ALERT_CONFIG_STORE_KEY] === "object") {
+        const rc = normalizeRefAlertConfig(remote[REF_ALERT_CONFIG_STORE_KEY] as Partial<ReferenceAlertConfig>);
+        setRefAlertConfig(rc);
+        try { localStorage.setItem("pantarhei_ref_alert_config_v1", JSON.stringify(rc)); } catch {}
+      }
+      if (remote[REF_PINNED_REGISTRY_STORE_KEY] && typeof remote[REF_PINNED_REGISTRY_STORE_KEY] === "object") {
+        const pr = normalizePinnedRefRegistry(remote[REF_PINNED_REGISTRY_STORE_KEY]);
+        setPinnedRefRegistry(pr);
+        try { localStorage.setItem("pantarhei_ref_pinned_shots_v1", JSON.stringify(pr)); } catch {}
+      }
       if (remote[BARISTA_STARTUP_STORE_KEY] && typeof remote[BARISTA_STARTUP_STORE_KEY] === "object") {
         const pol = remote[BARISTA_STARTUP_STORE_KEY] as BaristaStartupPolicy;
         setBaristaStartupPolicy(pol);
@@ -5517,6 +5558,10 @@ export function App() {
           profileTitle={activeProfileTitle}
           profileSteps={activeProfile?.steps}
           goldenShot={activeGoldenShot}
+          allShots={shots}
+          refAlertConfig={refAlertConfig}
+          pinnedRefRegistry={pinnedRefRegistry}
+          isSimplicityMode={isSimplicityMode}
           theme={theme}
         />
       ) : (
@@ -5868,6 +5913,14 @@ export function App() {
                     }
                     customerName={activeCustomer?.fullName}
                     isLiveConnected={machineStatus === "connected"}
+                    allShots={shots}
+                    lastShotId={shots[0]?.id}
+                    refAlertConfig={refAlertConfig}
+                    onUpdateRefAlertConfig={handleUpdateRefAlertConfig}
+                    pinnedRefRegistry={pinnedRefRegistry}
+                    onUpdatePinnedRefRegistry={handleUpdatePinnedRefRegistry}
+                    onOpenInComparator={handleOpenInMultiShotComparator}
+                    isSimplicityMode={isSimplicityMode}
                     footerControls={bottomQuickControls}
                   />
                 )
@@ -6090,6 +6143,13 @@ export function App() {
                   embedded={true}
                   onClose={() => setMainPaneView("graph")}
                   shots={shots}
+                  activeBeanName={activeBean?.name}
+                  refAlertConfig={refAlertConfig}
+                  onUpdateRefAlertConfig={handleUpdateRefAlertConfig}
+                  pinnedRefRegistry={pinnedRefRegistry}
+                  onUpdatePinnedRefRegistry={handleUpdatePinnedRefRegistry}
+                  initialCompareShotIds={pendingCompareShotIds}
+                  onConsumeInitialCompare={() => setPendingCompareShotIds(null)}
                   onSelectShotAsReference={(selectedShot) => {
                     setCompletedShotHistory(selectedShot.telemetry);
                     const matchingBean: PantaBean = beans.find((b) => b.id === selectedShot.beanId) || createNewBeanEntry({
@@ -6429,6 +6489,12 @@ export function App() {
                 setSummaryShot(updated);
               }
             }}
+            allShots={shots}
+            refAlertConfig={refAlertConfig}
+            onUpdateRefAlertConfig={handleUpdateRefAlertConfig}
+            pinnedRefRegistry={pinnedRefRegistry}
+            onUpdatePinnedRefRegistry={handleUpdatePinnedRefRegistry}
+            onOpenInComparator={handleOpenInMultiShotComparator}
           />
         );
       })()}
@@ -6513,6 +6579,8 @@ export function App() {
         onAiConfigChange={handleAiConfigChange}
         soundPrefs={soundPrefs}
         onSoundPrefsChange={handleSoundPrefsChange}
+        refAlertConfig={refAlertConfig}
+        onUpdateRefAlertConfig={handleUpdateRefAlertConfig}
       />
 
       {/* Pre-Shot Stop-at-Weight Scale Warning Modal */}

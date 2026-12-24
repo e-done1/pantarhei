@@ -1,7 +1,7 @@
 {
   "name": "pantarhei",
   "private": true,
-  "version": "1.1.2",
+  "version": "1.1.3",
   "license": "MIT",
   "type": "module",
   "description": "Decaid WebUI skin for Decent Espresso DE1 & Bengle machines featuring 60 FPS telemetry, channeling detection, Simplicity Mode, offline QR PNG shot cards, and bean cellar physics",
@@ -28,7 +28,7 @@
     "typecheck": "tsc --noEmit",
     "sync:version": "node scripts/sync-version.mjs",
     "verify:pkg": "node scripts/verify-zip-package.mjs",
-    "test": "tsx tests/bean_search.test.ts && tsx tests/cafe_header.test.ts && tsx tests/cockpit_workflow.test.ts && tsx tests/needle_gauge_and_shot_lifecycle.test.ts && tsx tests/step_indications.test.ts && tsx tests/channeling_and_derivative.test.ts && tsx tests/profile_management.test.ts && tsx tests/shot_history.test.ts && tsx tests/cockpit_enhancements.test.ts && tsx tests/device_and_screensaver.test.ts && tsx tests/backup_and_plugins.test.ts && tsx tests/equipment_and_resolution.test.ts && tsx tests/migration_and_deduplication.test.ts && tsx tests/machine_activity_and_api_contract.test.ts && tsx tests/simplicity_presets.test.ts && tsx tests/shot_card_share.test.ts && tsx tests/audit_bug_hunting.test.ts && tsx tests/kv_store_and_theme.test.ts && tsx tests/users_customers_companion.test.ts && tsx tests/hardware_grinders_and_target_curves.test.ts && tsx tests/water_level.test.ts && tsx tests/recipe_step.test.ts && tsx tests/codex_review_fixes.test.ts && tsx tests/tablet_search_and_notes.test.ts && tsx tests/profile_seeding_and_sync.test.ts && tsx tests/companion_workflows_and_identity.test.ts && tsx tests/ai_voice_and_companion_wrapper.test.ts && tsx tests/deep_audit_hardening.test.ts && tsx tests/maintenance_assistant.test.ts && tsx tests/setup_progress.test.ts && tsx tests/v112_extraction_and_prediction.test.ts && tsx tests/v112_bar_workflow_and_plugins.test.ts && tsx tests/tactile_sound_and_ruler.test.ts"
+    "test": "tsx tests/bean_search.test.ts && tsx tests/cafe_header.test.ts && tsx tests/cockpit_workflow.test.ts && tsx tests/needle_gauge_and_shot_lifecycle.test.ts && tsx tests/step_indications.test.ts && tsx tests/channeling_and_derivative.test.ts && tsx tests/profile_management.test.ts && tsx tests/shot_history.test.ts && tsx tests/cockpit_enhancements.test.ts && tsx tests/device_and_screensaver.test.ts && tsx tests/backup_and_plugins.test.ts && tsx tests/equipment_and_resolution.test.ts && tsx tests/migration_and_deduplication.test.ts && tsx tests/machine_activity_and_api_contract.test.ts && tsx tests/simplicity_presets.test.ts && tsx tests/shot_card_share.test.ts && tsx tests/audit_bug_hunting.test.ts && tsx tests/kv_store_and_theme.test.ts && tsx tests/users_customers_companion.test.ts && tsx tests/hardware_grinders_and_target_curves.test.ts && tsx tests/water_level.test.ts && tsx tests/recipe_step.test.ts && tsx tests/codex_review_fixes.test.ts && tsx tests/tablet_search_and_notes.test.ts && tsx tests/profile_seeding_and_sync.test.ts && tsx tests/companion_workflows_and_identity.test.ts && tsx tests/ai_voice_and_companion_wrapper.test.ts && tsx tests/deep_audit_hardening.test.ts && tsx tests/maintenance_assistant.test.ts && tsx tests/setup_progress.test.ts && tsx tests/v112_extraction_and_prediction.test.ts && tsx tests/v112_bar_workflow_and_plugins.test.ts && tsx tests/tactile_sound_and_ruler.test.ts && tsx tests/history_browser_and_multishot_compare.test.ts && tsx tests/reference_envelope_and_deviation_alerts.test.ts"
   },
   "dependencies": {
     "jsqr": "^1.4.0",

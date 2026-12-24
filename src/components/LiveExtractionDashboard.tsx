@@ -27,6 +27,17 @@ import {
   type ChannelSensitivity,
   type GraphSeriesVisibility,
 } from "../utils/graphAnalytics.ts";
+import { playSoundEvent } from "../services/soundEngine.ts";
+import {
+  DEFAULT_REF_ALERT_CONFIG,
+  buildReferenceEnvelope,
+  detectReferenceDeviations,
+  resolveReferenceShots,
+  type PinnedReferenceRegistry,
+  type ReferenceAlertConfig,
+  type ReferenceDeviationAlert,
+} from "../utils/referenceEnvelope.ts";
+import { FloatingDeviationBadges } from "./ReferenceOverlayControls.tsx";
 
 interface LiveExtractionDashboardProps {
   currentPoint: TelemetryPoint;
@@ -41,6 +52,10 @@ interface LiveExtractionDashboardProps {
   profileTitle?: string;
   profileSteps?: ProfileStep[];
   goldenShot?: ShotRecord | null;
+  allShots?: ShotRecord[];
+  refAlertConfig?: ReferenceAlertConfig;
+  pinnedRefRegistry?: PinnedReferenceRegistry;
+  isSimplicityMode?: boolean;
   theme?: AppTheme;
 }
 
@@ -56,10 +71,17 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
   profileTitle,
   profileSteps,
   goldenShot,
+  allShots = [],
+  refAlertConfig,
+  pinnedRefRegistry,
+  isSimplicityMode = false,
   theme = "dark",
 }) => {
   const pal = getCanvasThemePalette(theme);
   const chartCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [liveCanvasSize, setLiveCanvasSize] = useState({ width: 960, height: 340 });
+  const soundedEpisodesRef = useRef<Set<string>>(new Set());
+  const lastAlertSoundMsRef = useRef<number>(0);
 
   // Defensive normalization of incoming telemetry
   const safeTime = typeof currentPoint?.timeSeconds === "number" && !isNaN(currentPoint.timeSeconds) ? currentPoint.timeSeconds : 0;
@@ -116,6 +138,76 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
   );
   const latestDRdt =
     dRdtSeries.length > 0 ? dRdtSeries[dRdtSeries.length - 1].dRdt : 0;
+
+  // Reference Envelope & live passive deviation alerts
+  const effectiveRefConfig = refAlertConfig || DEFAULT_REF_ALERT_CONFIG;
+  const refResolution = useMemo(
+    () =>
+      resolveReferenceShots(allShots, bean?.name, profileTitle, {
+        registry: pinnedRefRegistry,
+        maxRefs: effectiveRefConfig.maxRefs,
+      }),
+    [allShots, bean?.name, profileTitle, pinnedRefRegistry, effectiveRefConfig.maxRefs]
+  );
+  const refEnvelope = useMemo(
+    () =>
+      buildReferenceEnvelope(refResolution.refShots, history, {
+        key: refResolution.key,
+        mode: refResolution.mode,
+      }),
+    [refResolution, history]
+  );
+  const liveDeviationAlerts: ReferenceDeviationAlert[] = useMemo(() => {
+    if (isSimplicityMode || !effectiveRefConfig.enabled) return [];
+    return detectReferenceDeviations(history, refEnvelope, effectiveRefConfig);
+  }, [isSimplicityMode, effectiveRefConfig, history, refEnvelope]);
+
+  // Reset sounded alert episodes on each new shot
+  useEffect(() => {
+    soundedEpisodesRef.current.clear();
+    lastAlertSoundMsRef.current = 0;
+  }, [shotStartTime]);
+
+  // Subtle dual-tone audio cue once per new live deviation episode (4s cooldown)
+  useEffect(() => {
+    if (
+      isSimplicityMode ||
+      !effectiveRefConfig.enabled ||
+      !effectiveRefConfig.liveSoundEnabled ||
+      liveDeviationAlerts.length === 0
+    ) {
+      return;
+    }
+    const now = Date.now();
+    for (const alert of liveDeviationAlerts) {
+      const epKey = `${alert.metric}:${Math.round(alert.startTime / 3)}`;
+      if (soundedEpisodesRef.current.has(epKey)) continue;
+      if (now - lastAlertSoundMsRef.current < 4000) continue;
+      soundedEpisodesRef.current.add(epKey);
+      lastAlertSoundMsRef.current = now;
+      playSoundEvent("deviation_alert");
+      break;
+    }
+  }, [liveDeviationAlerts, isSimplicityMode, effectiveRefConfig.enabled, effectiveRefConfig.liveSoundEnabled]);
+
+  useEffect(() => {
+    const el = chartCanvasRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const r = entries[0]?.contentRect;
+      if (r && r.width > 0 && r.height > 0) {
+        setLiveCanvasSize({ width: r.width, height: r.height });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const liveLastHistTime =
+    history.length > 0 && typeof history[history.length - 1]?.timeSeconds === "number"
+      ? history[history.length - 1].timeSeconds
+      : safeTime;
+  const liveMaxSeconds = Math.max(35, Math.ceil(((Number.isFinite(liveLastHistTime) ? liveLastHistTime : 0) + 2) / 5) * 5);
 
   // Extract real-time step transitions from live telemetry
   const stepMarkers = useMemo(
@@ -798,6 +890,27 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
         {/* Canvas Render Area */}
         <div className="flex-1 w-full h-full relative">
           <canvas ref={chartCanvasRef} className="w-full h-full block" />
+          <FloatingDeviationBadges
+            alerts={liveDeviationAlerts}
+            interactive={false}
+            theme={theme}
+            getLeftPct={(t) => {
+              const w = Math.max(100, liveCanvasSize.width);
+              const padL = 48;
+              const plotW = Math.max(10, w - padL - 44);
+              return ((padL + (t / liveMaxSeconds) * plotW) / w) * 100;
+            }}
+            getTopPct={(alert) => {
+              const h = Math.max(100, liveCanvasSize.height);
+              const padT = 24;
+              const plotH = Math.max(10, h - padT - 26);
+              const y =
+                alert.metric === "pressure"
+                  ? padT + plotH - (alert.value / 9) * plotH
+                  : padT + plotH - (alert.value / 8) * plotH;
+              return (y / h) * 100;
+            }}
+          />
         </div>
       </div>
     </div>

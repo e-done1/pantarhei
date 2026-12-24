@@ -39,6 +39,22 @@ import {
   type ChannelingEvent,
 } from "../utils/graphAnalytics.ts";
 export type { ChannelingEvent, ChannelSensitivity, DerivativePoint };
+import type { ShotRecord } from "../types/shot.ts";
+import {
+  DEFAULT_REF_ALERT_CONFIG,
+  buildReferenceEnvelope,
+  detectReferenceDeviations,
+  drawReferenceEnvelopeOnCanvas,
+  resolveReferenceShots,
+  type PinnedReferenceRegistry,
+  type ReferenceAlertConfig,
+  type ReferenceDeviationAlert,
+} from "../utils/referenceEnvelope.ts";
+import {
+  FloatingDeviationBadges,
+  RefOverlayDiagnosticBar,
+  RefPillAndPopover,
+} from "./ReferenceOverlayControls.tsx";
 import {
   Thermometer,
   Gauge,
@@ -75,6 +91,14 @@ interface CenterStatusPaneProps {
   baristaAvatarPresetId?: number | null;
   customerName?: string | null;
   isLiveConnected?: boolean;
+  allShots?: ShotRecord[];
+  lastShotId?: string;
+  refAlertConfig?: ReferenceAlertConfig;
+  onUpdateRefAlertConfig?: (next: ReferenceAlertConfig) => void;
+  pinnedRefRegistry?: PinnedReferenceRegistry;
+  onUpdatePinnedRefRegistry?: (next: PinnedReferenceRegistry) => void;
+  onOpenInComparator?: (shotIds: string[]) => void;
+  isSimplicityMode?: boolean;
   footerControls?: React.ReactNode;
 }
 
@@ -94,8 +118,18 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   baristaAvatarPresetId,
   customerName,
   isLiveConnected = false,
+  allShots = [],
+  lastShotId,
+  refAlertConfig,
+  onUpdateRefAlertConfig,
+  pinnedRefRegistry,
+  onUpdatePinnedRefRegistry,
+  onOpenInComparator,
+  isSimplicityMode = false,
   footerControls,
 }) => {
+  const [showRefOverlay, setShowRefOverlay] = useState(false);
+  const [activeRefAlert, setActiveRefAlert] = useState<ReferenceDeviationAlert | null>(null);
   const [waterUnit, setWaterUnit] = useState<WaterDisplayUnit>(() => loadWaterDisplayUnit());
   const isPlumbed = Boolean(machine.hasRefillKit);
   const isWaterLow = isWaterLevelLow({
@@ -199,6 +233,43 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     () => detectChannelingEvents(lastShotHistory, dRdtSeries, channelSensitivity),
     [lastShotHistory, dRdtSeries, channelSensitivity]
   );
+
+  // Reference Envelope & percentage-based deviation alerts (shared per bean + profile)
+  const effectiveRefConfig = refAlertConfig || DEFAULT_REF_ALERT_CONFIG;
+  const effectiveLastShotId = lastShotId || lastShotSummary?.id;
+  const refResolution = React.useMemo(
+    () =>
+      resolveReferenceShots(allShots, lastShotBean?.name, lastShotProfileTitle, {
+        excludeShotId: effectiveLastShotId,
+        registry: pinnedRefRegistry,
+        maxRefs: effectiveRefConfig.maxRefs,
+      }),
+    [allShots, lastShotBean?.name, lastShotProfileTitle, effectiveLastShotId, pinnedRefRegistry, effectiveRefConfig.maxRefs]
+  );
+  const refEnvelope = React.useMemo(
+    () =>
+      buildReferenceEnvelope(refResolution.refShots, lastShotHistory, {
+        key: refResolution.key,
+        mode: refResolution.mode,
+      }),
+    [refResolution, lastShotHistory]
+  );
+  const refDeviationAlerts: ReferenceDeviationAlert[] = React.useMemo(() => {
+    if (isSimplicityMode || !effectiveRefConfig.enabled || lastShotHistory.length < 5) return [];
+    return detectReferenceDeviations(lastShotHistory, refEnvelope, effectiveRefConfig);
+  }, [isSimplicityMode, effectiveRefConfig, lastShotHistory, refEnvelope]);
+
+  // Reset active overlay alert when shot changes
+  useEffect(() => {
+    setActiveRefAlert(null);
+    setShowRefOverlay(false);
+  }, [effectiveLastShotId]);
+
+  const staticFinalTime =
+    lastShotHistory.length > 0
+      ? lastShotHistory[lastShotHistory.length - 1].timeSeconds
+      : lastShotSummary?.extractionTime || 28;
+  const staticMaxSeconds = Math.max(25, Math.ceil(staticFinalTime / 5) * 5);
 
   // Generate QR Code on mount, shot update, or graph line toggle (points directly to ?view=shot-card)
   const [gatewayLocalIp, setGatewayLocalIp] = useState<string>(() => decaid.getGatewayLocalIp());
@@ -444,6 +515,21 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
         getYFlow,
         canvasPalette.targetFlow
       );
+    }
+
+    // 3.9 Optional Reference Envelope Band + Faint Curves (behind primary curves)
+    if (showRefOverlay && refEnvelope) {
+      drawReferenceEnvelopeOnCanvas(ctx, refEnvelope, {
+        getX,
+        getYPressure,
+        getYFlow,
+        showPressure: visibility.pressure,
+        showFlow: visibility.waterFlow,
+        theme,
+        padLeft,
+        plotW,
+        activeAlert: activeRefAlert,
+      });
     }
 
     // 4. Draw Curves (respecting visibility toggles)
@@ -702,7 +788,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       ctx.textBaseline = "middle";
       ctx.fillText("Cockpit Standby · Telemetry live · Ready to brew", padLeft + plotW / 2, padTop + plotH / 2);
     }
-  }, [lastShotHistory, lastShotSummary, visibility, stepMarkers, hoveredPoint, dRdtSeries, channelingEvents, canvasSize, theme]);
+  }, [lastShotHistory, lastShotSummary, visibility, stepMarkers, hoveredPoint, dRdtSeries, channelingEvents, canvasSize, theme, showRefOverlay, refEnvelope, activeRefAlert]);
 
   // Pointer & Touch Handlers for Non-Obscured Continuous Graph Scrubbing
   const handlePointerInteraction = (clientX: number) => {
@@ -994,8 +1080,8 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
         )}
 
         {/* Interactive Legend Bar with Click-to-Toggle Visibility */}
-        <div className="flex items-center justify-between py-1 px-1.5 lg:py-1.5 lg:px-2 bg-decent-dark/70 rounded-xl border border-decent-border/40 my-1 shrink-0 overflow-x-auto">
-          <div className="flex items-center space-x-1 sm:space-x-1.5 text-[9px] sm:text-[10px] lg:text-[10.5px] font-mono">
+        <div className="flex items-center justify-between gap-1.5 py-1 px-1.5 lg:py-1.5 lg:px-2 bg-decent-dark/70 rounded-xl border border-decent-border/40 my-1 shrink-0">
+          <div className="flex items-center space-x-1 sm:space-x-1.5 text-[9px] sm:text-[10px] lg:text-[10.5px] font-mono overflow-x-auto min-w-0">
             {/* 1. Pressure Toggle (Green #10b981) */}
             <button
               type="button"
@@ -1090,7 +1176,42 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
               {visibility.channelFlags ? <Eye className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5" />}
             </button>
           </div>
+          {!isSimplicityMode && allShots.length > 0 && lastShotBean?.name && lastShotProfileTitle && (
+            <RefPillAndPopover
+              resolution={refResolution}
+              alertCount={refDeviationAlerts.length}
+              showOverlay={showRefOverlay}
+              onToggleOverlay={() => setShowRefOverlay((v) => !v)}
+              config={effectiveRefConfig}
+              onUpdateConfig={onUpdateRefAlertConfig}
+              registry={pinnedRefRegistry || {}}
+              onUpdateRegistry={onUpdatePinnedRefRegistry}
+              currentShotId={effectiveLastShotId}
+              onOpenInComparator={onOpenInComparator}
+              beanName={lastShotBean.name}
+              profileTitle={lastShotProfileTitle}
+              theme={theme}
+            />
+          )}
         </div>
+
+        {/* Optional Reference Overlay Diagnostic Bar */}
+        {showRefOverlay && refResolution.refShots.length > 0 && (
+          <div className="mb-1 shrink-0">
+            <RefOverlayDiagnosticBar
+              refShots={refResolution.refShots}
+              activeAlert={activeRefAlert}
+              alignmentShiftActive={refEnvelope?.alignmentShiftActive}
+              currentShotId={effectiveLastShotId}
+              onOpenInComparator={onOpenInComparator}
+              onClose={() => {
+                setShowRefOverlay(false);
+                setActiveRefAlert(null);
+              }}
+              theme={theme}
+            />
+          </div>
+        )}
 
         {/* 3. Expanded Full-Size Telemetry Graph Canvas (Dominates the Middle Pane, Adapts Dynamically) */}
         <div className="flex-1 w-full min-h-0 relative rounded-xl overflow-hidden shadow-inner mt-0.5 touch-none">
@@ -1106,6 +1227,41 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
             onPointerUp={() => setHoveredPoint(null)}
             onPointerLeave={() => setHoveredPoint(null)}
           />
+
+          {/* Interactive Floating Δ Alert Pills (click to reveal reference min–max band + faint curves) */}
+          {!isSimplicityMode && refDeviationAlerts.length > 0 && (
+            <FloatingDeviationBadges
+              alerts={refDeviationAlerts}
+              interactive={true}
+              activeAlertId={showRefOverlay ? activeRefAlert?.id : null}
+              theme={theme}
+              onSelectAlert={(alert) => {
+                if (showRefOverlay && activeRefAlert?.id === alert.id) {
+                  setShowRefOverlay(false);
+                  setActiveRefAlert(null);
+                } else {
+                  setActiveRefAlert(alert);
+                  setShowRefOverlay(true);
+                }
+              }}
+              getLeftPct={(t) => {
+                const w = Math.max(120, canvasSize.width || 800);
+                const padL = 48;
+                const plotW = Math.max(10, w - padL - 44);
+                return ((padL + (t / staticMaxSeconds) * plotW) / w) * 100;
+              }}
+              getTopPct={(alert) => {
+                const h = Math.max(100, canvasSize.height || 360);
+                const padT = 24;
+                const plotH = Math.max(10, h - padT - 26);
+                const y =
+                  alert.metric === "pressure"
+                    ? padT + plotH - (alert.value / 9) * plotH
+                    : padT + plotH - (alert.value / 8) * plotH;
+                return (y / h) * 100;
+              }}
+            />
+          )}
 
           {/* Non-blocking Touch / Hover Inspect Hint inside Plot Area */}
           {lastShotHistory.length > 0 && (

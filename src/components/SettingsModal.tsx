@@ -230,6 +230,11 @@ import {
   generateIdentityQrPng,
 } from "../utils/baristaAvatars.ts";
 import type { ChannelSensitivity, GraphSeriesVisibility } from "../utils/graphAnalytics.ts";
+import {
+  REF_PRESET_THRESHOLDS,
+  type ReferenceAlertConfig,
+  type ReferenceAlertPreset,
+} from "../utils/referenceEnvelope.ts";
 import type { TelemetryPoint } from "../services/telemetrySimulator.ts";
 
 interface SettingsModalProps {
@@ -308,6 +313,8 @@ interface SettingsModalProps {
   onAiConfigChange?: (cfg: AiConfig) => void;
   soundPrefs?: SoundPreferences;
   onSoundPrefsChange?: (prefs: SoundPreferences) => void;
+  refAlertConfig?: ReferenceAlertConfig;
+  onUpdateRefAlertConfig?: (next: ReferenceAlertConfig) => void;
 }
 
 const FONT_OPTIONS = [
@@ -382,6 +389,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onAiConfigChange,
   soundPrefs,
   onSoundPrefsChange,
+  refAlertConfig,
+  onUpdateRefAlertConfig,
 }) => {
   // Navigation: 2-row tabs (Appearance, Shot Card PNG, Baristas, Customers, Screensaver / Equipment, Pairing, Plugins, AI & Voice, Backup)
   const [activeTab, setActiveTab] = useState<
@@ -2148,6 +2157,116 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="accent-amber-400 rounded"
                     />
                     <span>Show fullscreen prompt (WebView)</span>
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {/* Reference Envelope & % Deviation Alerts */}
+            {refAlertConfig && onUpdateRefAlertConfig && (
+              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                      Reference Envelope &amp; % Deviation Alerts
+                    </h3>
+                    <p className="text-[11px] text-decent-muted mt-0.5">
+                      Compare live &amp; static shots against 2–3 matching (Bean + Profile) references using percentage thresholds.
+                    </p>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={refAlertConfig.enabled}
+                      onChange={(e) =>
+                        onUpdateRefAlertConfig({ ...refAlertConfig, enabled: e.target.checked })
+                      }
+                      className="accent-amber-400 rounded"
+                    />
+                    <span>Enabled</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                  {(["strict", "normal", "relaxed"] as const).map((preset: Exclude<ReferenceAlertPreset, "custom">) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() =>
+                        onUpdateRefAlertConfig({
+                          ...refAlertConfig,
+                          preset,
+                          pressurePct: REF_PRESET_THRESHOLDS[preset].pressurePct,
+                          flowPct: REF_PRESET_THRESHOLDS[preset].flowPct,
+                        })
+                      }
+                      className={`px-3 py-1 rounded-lg border font-bold capitalize cursor-pointer ${
+                        refAlertConfig.preset === preset
+                          ? "bg-amber-500/25 border-amber-400 text-amber-200"
+                          : "bg-decent-dark border-decent-border text-decent-muted hover:text-white"
+                      }`}
+                    >
+                      {preset} ({REF_PRESET_THRESHOLDS[preset].pressurePct}%/{REF_PRESET_THRESHOLDS[preset].flowPct}%)
+                    </button>
+                  ))}
+                  <label className="flex items-center gap-1.5 ml-auto text-slate-200 cursor-pointer text-xs font-sans">
+                    <input
+                      type="checkbox"
+                      checked={refAlertConfig.liveSoundEnabled}
+                      onChange={(e) =>
+                        onUpdateRefAlertConfig({
+                          ...refAlertConfig,
+                          liveSoundEnabled: e.target.checked,
+                        })
+                      }
+                      className="accent-sky-400 rounded"
+                    />
+                    <span>Live Audio Cue</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono">
+                  <label className="space-y-1">
+                    <div className="flex justify-between">
+                      <span className="text-decent-muted">Pressure Threshold</span>
+                      <span className="font-bold text-emerald-400">±{refAlertConfig.pressurePct}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={5}
+                      max={40}
+                      step={1}
+                      value={refAlertConfig.pressurePct}
+                      onChange={(e) =>
+                        onUpdateRefAlertConfig({
+                          ...refAlertConfig,
+                          preset: "custom",
+                          pressurePct: parseInt(e.target.value, 10),
+                        })
+                      }
+                      className="w-full accent-emerald-400 cursor-pointer"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <div className="flex justify-between">
+                      <span className="text-decent-muted">Flow Threshold</span>
+                      <span className="font-bold text-sky-400">±{refAlertConfig.flowPct}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={5}
+                      max={50}
+                      step={1}
+                      value={refAlertConfig.flowPct}
+                      onChange={(e) =>
+                        onUpdateRefAlertConfig({
+                          ...refAlertConfig,
+                          preset: "custom",
+                          flowPct: parseInt(e.target.value, 10),
+                        })
+                      }
+                      className="w-full accent-sky-400 cursor-pointer"
+                    />
                   </label>
                 </div>
               </div>

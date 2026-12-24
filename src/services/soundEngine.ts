@@ -23,7 +23,8 @@ export type SoundEventId =
   | "shot_end"
   | "machine_ready"
   | "water_low"
-  | "cleaning_due";
+  | "cleaning_due"
+  | "deviation_alert";
 
 export type SoundVariantChoice = "pack" | SoundPackId | "off";
 
@@ -75,6 +76,7 @@ export const SOUND_EVENT_META: readonly SoundEventMeta[] = [
   { id: "machine_ready", label: "Machine Ready", description: "Warm-up complete notification", primary: false },
   { id: "water_low", label: "Water Low", description: "Gentle refill alert", primary: false },
   { id: "cleaning_due", label: "Cleaning Due", description: "Subtle maintenance reminder", primary: false },
+  { id: "deviation_alert", label: "Ref Deviation Alert", description: "Subtle dual-tone cue when live shot drifts from reference band", primary: false },
 ] as const;
 
 const VALID_PACK_IDS = new Set<SoundPackId>(SOUND_PACKS.map((p) => p.id));
@@ -356,6 +358,23 @@ function buildPattern(event: SoundEventId, pack: SoundPackId, isMajor = false): 
       return [
         { freq: base, delay: 0, dur: 0.12, gain: 0.065 * volMul, type: "sine" },
         { freq: base * 1.26, delay: 0.11, dur: 0.19, gain: 0.065 * volMul, type: wave },
+      ];
+    }
+    case "deviation_alert": {
+      const base =
+        pack === "zen_woodblock"
+          ? 520
+          : pack === "mechanical_brass"
+          ? 640
+          : pack === "analog_espresso"
+          ? 415
+          : pack === "minimal_tactile"
+          ? 440
+          : 587.33;
+      const ratio = pack === "mechanical_brass" ? 0.84 : 0.89;
+      return [
+        { freq: base, delay: 0, dur: 0.075, gain: 0.06 * volMul, type: wave },
+        { freq: base * ratio, delay: 0.085, dur: 0.11, gain: 0.055 * volMul, type: "sine" },
       ];
     }
     case "water_low": {

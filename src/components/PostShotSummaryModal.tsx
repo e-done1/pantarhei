@@ -1,16 +1,32 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import type { TelemetryPoint } from "../services/telemetrySimulator.ts";
 import { decaid } from "../services/decaidConnection.ts";
 import type { PantaBean } from "../types/bean.ts";
 import type { CustomerProfile } from "../types/customer.ts";
 import type { PngCardConfig } from "../types/pngCardConfig.ts";
+import type { ShotRecord } from "../types/shot.ts";
 import { generateShotCardBlob } from "../services/shotCardGenerator.ts";
 import { buildShotCardShareUrl } from "../services/shotCardShare.ts";
 import { loadChannelSensitivity, loadGraphVisibility } from "../utils/graphAnalytics.ts";
 import { inferStepExitReasons } from "../utils/shotComparison.ts";
 import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
+import {
+  DEFAULT_REF_ALERT_CONFIG,
+  buildReferenceEnvelope,
+  detectReferenceDeviations,
+  drawReferenceEnvelopeOnCanvas,
+  resolveReferenceShots,
+  type PinnedReferenceRegistry,
+  type ReferenceAlertConfig,
+  type ReferenceDeviationAlert,
+} from "../utils/referenceEnvelope.ts";
+import {
+  FloatingDeviationBadges,
+  RefOverlayDiagnosticBar,
+  RefPillAndPopover,
+} from "./ReferenceOverlayControls.tsx";
 import QRCode from "qrcode";
-import { Check, Star, Download, ArrowRight, Smartphone, Copy } from "lucide-react";
+import { Check, Star, Download, ArrowRight, Smartphone, Copy, Layers } from "lucide-react";
 import { TactileRulerSlider } from "./TactileRulerSlider.tsx";
 
 interface PostShotSummaryModalProps {
@@ -38,6 +54,12 @@ interface PostShotSummaryModalProps {
   customerId?: string | null;
   customers?: CustomerProfile[];
   onCustomerChange?: (customerId: string | null) => void;
+  allShots?: ShotRecord[];
+  refAlertConfig?: ReferenceAlertConfig;
+  onUpdateRefAlertConfig?: (next: ReferenceAlertConfig) => void;
+  pinnedRefRegistry?: PinnedReferenceRegistry;
+  onUpdatePinnedRefRegistry?: (next: PinnedReferenceRegistry) => void;
+  onOpenInComparator?: (shotIds: string[]) => void;
 }
 
 export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
@@ -65,7 +87,15 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   customerId,
   customers = [],
   onCustomerChange,
+  allShots = [],
+  refAlertConfig,
+  onUpdateRefAlertConfig,
+  pinnedRefRegistry,
+  onUpdatePinnedRefRegistry,
+  onOpenInComparator,
 }) => {
+  const [showRefOverlay, setShowRefOverlay] = useState(false);
+  const [activeRefAlert, setActiveRefAlert] = useState<ReferenceDeviationAlert | null>(null);
   const [tds, setTds] = useState<number>(() =>
     typeof initialTds === "number" && Number.isFinite(initialTds) && initialTds > 0 ? initialTds : 0
   );
@@ -119,6 +149,67 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     history.length > 0
       ? history.reduce((sum, pt) => sum + pt.flow, 0) / history.length
       : 0;
+
+  const effectiveRefConfig = refAlertConfig || DEFAULT_REF_ALERT_CONFIG;
+  const refResolution = useMemo(
+    () =>
+      resolveReferenceShots(allShots, bean?.name, profileTitle, {
+        excludeShotId: shotId,
+        registry: pinnedRefRegistry,
+        maxRefs: effectiveRefConfig.maxRefs,
+      }),
+    [allShots, bean?.name, profileTitle, shotId, pinnedRefRegistry, effectiveRefConfig.maxRefs]
+  );
+  const refEnvelope = useMemo(
+    () =>
+      buildReferenceEnvelope(refResolution.refShots, history, {
+        key: refResolution.key,
+        mode: refResolution.mode,
+      }),
+    [refResolution, history]
+  );
+  const refDeviationAlerts: ReferenceDeviationAlert[] = useMemo(() => {
+    if (!effectiveRefConfig.enabled || history.length < 5) return [];
+    return detectReferenceDeviations(history, refEnvelope, effectiveRefConfig);
+  }, [effectiveRefConfig, history, refEnvelope]);
+
+  const isPinnedInRefs = useMemo(() => {
+    if (!shotId || !refResolution.key) return false;
+    const entry = pinnedRefRegistry?.[refResolution.key];
+    return Boolean(entry?.mode === "pinned" && entry.shotIds.includes(shotId));
+  }, [shotId, refResolution.key, pinnedRefRegistry]);
+
+  const handleTogglePinCurrentShot = () => {
+    if (!shotId || !refResolution.key || !onUpdatePinnedRefRegistry) return;
+    const current = pinnedRefRegistry?.[refResolution.key];
+    const baseIds =
+      current?.mode === "pinned"
+        ? [...current.shotIds]
+        : refResolution.refShots.map((s) => s.id);
+    const nextIds = isPinnedInRefs
+      ? baseIds.filter((id) => id !== shotId)
+      : [shotId, ...baseIds.filter((id) => id !== shotId)].slice(0, 3);
+    const nextReg: PinnedReferenceRegistry = { ...(pinnedRefRegistry || {}) };
+    if (nextIds.length === 0) delete nextReg[refResolution.key];
+    else nextReg[refResolution.key] = { mode: "pinned", shotIds: nextIds, updatedAt: Date.now() };
+    onUpdatePinnedRefRegistry(nextReg);
+  };
+
+  const summaryMaxSeconds = Math.max(30, extractionTime + 1);
+  const summaryMaxPressureAxis = Math.max(
+    9,
+    Math.ceil(
+      history.reduce(
+        (max, pt) =>
+          Math.max(
+            max,
+            Number.isFinite(Number(pt?.pressure)) ? Number(pt.pressure) : 0,
+            Number.isFinite(Number(pt?.targetPressure)) ? Number(pt.targetPressure) : 0
+          ),
+        peakPressure || 0
+      )
+    )
+  );
 
   // Instant EY% Calculator: EY% = (Yield * TDS) / Dose
   const calculatedEy = dose > 0 && tds > 0 ? ((finalYield * tds) / dose).toFixed(2) : "—";
@@ -204,6 +295,20 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     const getYWeight = (w: number) => height - (w / maxWeight) * height;
 
     // Target Pressure (dashed)
+    if (showRefOverlay && refEnvelope) {
+      drawReferenceEnvelopeOnCanvas(ctx, refEnvelope, {
+        getX,
+        getYPressure,
+        getYFlow,
+        showPressure: true,
+        showFlow: true,
+        theme,
+        padLeft: 0,
+        plotW: width,
+        activeAlert: activeRefAlert,
+      });
+    }
+
     ctx.save();
     ctx.setLineDash([3, 3]);
     ctx.strokeStyle = pal.targetPressure;
@@ -265,7 +370,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
       else ctx.lineTo(x, y);
     });
     ctx.stroke();
-  }, [history, extractionTime, finalYield, theme]);
+  }, [history, extractionTime, finalYield, theme, showRefOverlay, refEnvelope, activeRefAlert]);
 
   // Generate the 1200x675 Card and Scannable QR Code pointing directly to latest_shot.png
   useEffect(() => {
@@ -517,16 +622,90 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
         {/* Completed Shot Telemetry Curve Graph (0-9 bar) */}
         <div className="w-full my-1.5 rounded-2xl overflow-hidden border border-decent-border/60 bg-decent-dark/90 shadow-md">
           <div className="flex items-center justify-between px-3 py-1.5 border-b border-decent-border/40 text-[10px] font-mono">
+          <div className="flex items-center space-x-3 flex-wrap">
             <div className="flex items-center space-x-3">
               <span className="text-emerald-400 font-semibold">● Pressure (0-9 bar)</span>
               <span className="text-sky-400 font-semibold">● Water Flow (ml/s)</span>
               <span className="text-amber-500 font-semibold">● Weight Flow (g/s)</span>
               <span className="text-purple-400 font-semibold">● Weight (g)</span>
             </div>
-            <span className="text-decent-muted">Telemetry Curve</span>
           </div>
+          <div className="flex items-center gap-1.5">
+            {shotId && onUpdatePinnedRefRegistry && refResolution.key && (
+              <button
+                type="button"
+                onClick={handleTogglePinCurrentShot}
+                className={`px-2 py-0.5 rounded-md border text-[9.5px] font-bold flex items-center gap-1 cursor-pointer ${
+                  isPinnedInRefs
+                    ? "bg-cyan-500/25 border-cyan-400 text-cyan-300"
+                    : "bg-decent-surface border-decent-border text-decent-muted hover:text-cyan-300"
+                }`}
+                title="Pin or unpin this shot in the (Bean + Profile) Reference Set"
+              >
+                <Layers className="w-2.5 h-2.5" />
+                <span>{isPinnedInRefs ? "Pinned Ref" : "Pin to Refs"}</span>
+              </button>
+            )}
+            {allShots.length > 0 && bean?.name && profileTitle && (
+              <RefPillAndPopover
+                resolution={refResolution}
+                alertCount={refDeviationAlerts.length}
+                showOverlay={showRefOverlay}
+                onToggleOverlay={() => setShowRefOverlay((v) => !v)}
+                config={effectiveRefConfig}
+                onUpdateConfig={onUpdateRefAlertConfig}
+                registry={pinnedRefRegistry || {}}
+                onUpdateRegistry={onUpdatePinnedRefRegistry}
+                currentShotId={shotId}
+                onOpenInComparator={onOpenInComparator}
+                beanName={bean.name}
+                profileTitle={profileTitle}
+                theme={theme}
+              />
+            )}
+          </div>
+          </div>
+          {showRefOverlay && refResolution.refShots.length > 0 && (
+            <div className="px-2 py-1 border-b border-decent-border/40">
+              <RefOverlayDiagnosticBar
+                refShots={refResolution.refShots}
+                activeAlert={activeRefAlert}
+                alignmentShiftActive={refEnvelope?.alignmentShiftActive}
+                currentShotId={shotId}
+                onOpenInComparator={onOpenInComparator}
+                onClose={() => {
+                  setShowRefOverlay(false);
+                  setActiveRefAlert(null);
+                }}
+                theme={theme}
+              />
+            </div>
+          )}
           <div className="w-full h-28 relative">
             <canvas ref={canvasRef} className="w-full h-full block" />
+            {refDeviationAlerts.length > 0 && (
+              <FloatingDeviationBadges
+                alerts={refDeviationAlerts}
+                interactive={true}
+                activeAlertId={showRefOverlay ? activeRefAlert?.id : null}
+                theme={theme}
+                onSelectAlert={(alert) => {
+                  if (showRefOverlay && activeRefAlert?.id === alert.id) {
+                    setShowRefOverlay(false);
+                    setActiveRefAlert(null);
+                  } else {
+                    setActiveRefAlert(alert);
+                    setShowRefOverlay(true);
+                  }
+                }}
+                getLeftPct={(t) => (t / summaryMaxSeconds) * 100}
+                getTopPct={(alert) =>
+                  alert.metric === "pressure"
+                    ? (1 - alert.value / summaryMaxPressureAxis) * 100
+                    : (1 - alert.value / 8) * 100
+                }
+              />
+            )}
           </div>
         </div>
 

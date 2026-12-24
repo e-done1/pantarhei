@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from "react";
+import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import type { ShotRecord, ShotFilterOptions } from "../types/shot.ts";
 import { searchShotHistory } from "../types/shot.ts";
 import {
@@ -10,12 +10,21 @@ import {
   Check,
   AlertTriangle,
   RotateCcw,
-  Maximize2,
   Trash2,
   Coffee,
   Plus,
   Pencil,
   Wrench,
+  Eye,
+  EyeOff,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  SlidersHorizontal,
+  Layers,
+  LayoutList,
+  Rows3,
 } from "lucide-react";
 import { formatEquipmentSummary } from "../types/equipment.ts";
 import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
@@ -23,9 +32,37 @@ import {
   computeDRdtSeries,
   detectChannelingEvents,
   loadChannelSensitivity,
+  loadGraphVisibility,
+  saveChannelSensitivity,
+  type ChannelSensitivity,
 } from "../utils/graphAnalytics.ts";
 import { findGoldenShot, inferStepExitReasons } from "../utils/shotComparison.ts";
-import { DualShotComparePanel } from "./DualShotComparePanel.tsx";
+import {
+  MAX_COMPARE_SHOTS,
+  computeHistoryKpiSummary,
+  findLastNShotsOfSameBean,
+  getShotColorHex,
+  groupHistoryShots,
+  type CompareChannelVisibility,
+  type HistoryGroupMode,
+} from "../utils/multiShotComparison.ts";
+import { shouldAutoFocusSearch } from "../utils/tabletSearch.ts";
+import { MultiShotComparePanel } from "./MultiShotComparePanel.tsx";
+import {
+  DEFAULT_REF_ALERT_CONFIG,
+  buildReferenceEnvelope,
+  detectReferenceDeviations,
+  drawReferenceEnvelopeOnCanvas,
+  resolveReferenceShots,
+  type PinnedReferenceRegistry,
+  type ReferenceAlertConfig,
+  type ReferenceDeviationAlert,
+} from "../utils/referenceEnvelope.ts";
+import {
+  FloatingDeviationBadges,
+  RefOverlayDiagnosticBar,
+  RefPillAndPopover,
+} from "./ReferenceOverlayControls.tsx";
 import type { BaristaAccount } from "../types/barista.ts";
 import type { CustomerProfile } from "../types/customer.ts";
 
@@ -42,22 +79,24 @@ interface ShotHistoryDrawerProps {
   baristas?: BaristaAccount[];
   customers?: CustomerProfile[];
   activeBaristaId?: string | null;
+  activeBeanName?: string;
+  refAlertConfig?: ReferenceAlertConfig;
+  onUpdateRefAlertConfig?: (next: ReferenceAlertConfig) => void;
+  pinnedRefRegistry?: PinnedReferenceRegistry;
+  onUpdatePinnedRefRegistry?: (next: PinnedReferenceRegistry) => void;
+  initialCompareShotIds?: string[] | null;
+  onConsumeInitialCompare?: () => void;
 }
 
 /**
- * Thumbnail canvas displaying a mini pressure & flow curve for each shot card
+ * Thumbnail canvas displaying a mini pressure & flow curve for each shot row.
  */
 const ShotMiniCurve: React.FC<{
   telemetry: ShotRecord["telemetry"];
   width?: number;
   height?: number;
   theme?: AppTheme;
-}> = ({
-  telemetry,
-  width = 120,
-  height = 42,
-  theme = "dark",
-}) => {
+}> = ({ telemetry, width = 88, height = 30, theme = "dark" }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -74,15 +113,13 @@ const ShotMiniCurve: React.FC<{
       canvas.height = targetH;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
     ctx.clearRect(0, 0, width, height);
 
     const pal = getCanvasThemePalette(theme);
     const maxT = Math.max(1, telemetry[telemetry.length - 1]?.timeSeconds || 30);
-    const maxP = 12; // bar
-    const maxF = 8;  // ml/s
+    const maxP = 12;
+    const maxF = 8;
 
-    // Draw Pressure curve
     ctx.beginPath();
     ctx.strokeStyle = pal.pressure;
     ctx.lineWidth = 1.6;
@@ -94,10 +131,9 @@ const ShotMiniCurve: React.FC<{
     });
     ctx.stroke();
 
-    // Draw Flow curve
     ctx.beginPath();
     ctx.strokeStyle = pal.waterFlow;
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.3;
     telemetry.forEach((pt, idx) => {
       const x = (pt.timeSeconds / maxT) * width;
       const y = height - (Math.min(maxF, pt.flow) / maxF) * (height - 4) - 2;
@@ -111,7 +147,11 @@ const ShotMiniCurve: React.FC<{
     <canvas
       ref={canvasRef}
       style={{ width, height }}
-      className="rounded bg-black/40 border border-white/5"
+      className={`rounded border shrink-0 ${
+        theme === "light"
+          ? "bg-slate-100 border-slate-300/80"
+          : "bg-black/40 border-white/10"
+      }`}
     />
   );
 };
@@ -129,17 +169,86 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
   baristas = [],
   customers = [],
   activeBaristaId,
+  activeBeanName,
+  refAlertConfig,
+  onUpdateRefAlertConfig,
+  pinnedRefRegistry,
+  onUpdatePinnedRefRegistry,
+  initialCompareShotIds,
+  onConsumeInitialCompare,
 }) => {
+  const isLight = theme === "light";
+  const [showRefOverlay, setShowRefOverlay] = useState(false);
+  const [activeRefAlert, setActiveRefAlert] = useState<ReferenceDeviationAlert | null>(null);
+
+  // Theme-aware surface helpers
+  const cPanel = isLight
+    ? "bg-white/95 border-slate-300 text-slate-900"
+    : "bg-slate-900/95 border-slate-700/80 text-white";
+  const cSub = isLight
+    ? "bg-slate-50 border-slate-200"
+    : "bg-decent-dark/70 border-decent-border/60";
+  const cInput = isLight
+    ? "bg-white border-slate-300 text-slate-900 placeholder-slate-400"
+    : "bg-decent-dark border-decent-border text-white placeholder-decent-muted";
+  const cText = isLight ? "text-slate-900" : "text-white";
+  const cMuted = isLight ? "text-slate-500" : "text-decent-muted";
+  const cBorder = isLight ? "border-slate-200" : "border-decent-border/60";
+  const cPillIdle = isLight
+    ? "bg-white border-slate-300 text-slate-600 hover:border-slate-400 hover:text-slate-900"
+    : "bg-decent-dark border-decent-border text-decent-muted hover:border-slate-500 hover:text-slate-200";
+  const cRowIdle = isLight
+    ? "bg-white border-slate-200 hover:border-slate-400"
+    : "bg-decent-card border-decent-border/60 hover:border-slate-500";
+  const cRowActive = isLight
+    ? "bg-amber-50/90 border-amber-500 ring-1 ring-amber-400/50"
+    : "bg-amber-500/10 border-amber-400/80 ring-1 ring-amber-400/40";
+  const cLegendOff = isLight
+    ? "bg-slate-100 border-slate-300 text-slate-400 opacity-60 line-through"
+    : "bg-decent-surface border-decent-border/40 text-decent-muted opacity-45 line-through";
+
+  // Filter & browser state
   const [searchQuery, setSearchQuery] = useState("");
-  const [compareShotB, setCompareShotB] = useState<ShotRecord | null>(null);
   const [selectedBean, setSelectedBean] = useState<string | undefined>(undefined);
   const [selectedProfile, setSelectedProfile] = useState<string | undefined>(undefined);
   const [selectedBaristaFilter, setSelectedBaristaFilter] = useState<string>("all");
   const [selectedCustomerFilter, setSelectedCustomerFilter] = useState<string>("all");
   const [minRating, setMinRating] = useState<number | undefined>(undefined);
   const [channelFilter, setChannelFilter] = useState<"all" | "channeled" | "clean">("all");
+  const [goldenOnly, setGoldenOnly] = useState(false);
   const [dateRange, setDateRange] = useState<"all" | "today" | "week" | "month">("all");
-  const [sortBy, setSortBy] = useState<"newest" | "oldest" | "rating" | "time" | "fastest" | "yield">("newest");
+  const [sortBy, setSortBy] = useState<
+    "newest" | "oldest" | "rating" | "time" | "fastest" | "yield"
+  >("newest");
+  const [groupBy, setGroupBy] = useState<HistoryGroupMode>("day");
+  const [density, setDensity] = useState<"compact" | "cards">("compact");
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+
+  // Split-pane selection & multi-shot compare state
+  const [selectedShotId, setSelectedShotId] = useState<string | null>(null);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [baselineShotId, setBaselineShotId] = useState<string | null>(null);
+  const [rightPaneMode, setRightPaneMode] = useState<"inspect" | "compare">("inspect");
+  const [compareLimitToast, setCompareLimitToast] = useState(false);
+
+  // Single-shot inspector channel visibility & sensitivity
+  const [inspectVisibility, setInspectVisibility] = useState<CompareChannelVisibility>(() => {
+    const saved = loadGraphVisibility();
+    return {
+      pressure: saved.pressure,
+      waterFlow: saved.waterFlow,
+      weightFlow: saved.weightFlow,
+      weight: saved.weight,
+      temperature: false,
+      dRdt: saved.dRdt,
+      channelFlags: saved.channelFlags,
+    };
+  });
+  const [inspectSensitivity, setInspectSensitivity] = useState<ChannelSensitivity>(() =>
+    loadChannelSensitivity()
+  );
+  const [inspectScrubTime, setInspectScrubTime] = useState<number | null>(null);
+  const inspectCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Custom Coffee and Profile Filter Tags persisted in localStorage
   const [customCoffeeTags, setCustomCoffeeTags] = useState<string[]>(() => {
@@ -162,6 +271,34 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
   const [isAddingProfileTag, setIsAddingProfileTag] = useState(false);
   const [newProfileTagInput, setNewProfileTagInput] = useState("");
 
+  // Edit Shot state
+  const [editingShot, setEditingShot] = useState<ShotRecord | null>(null);
+  const [editBeanName, setEditBeanName] = useState("");
+  const [editRoaster, setEditRoaster] = useState("");
+  const [editCountry, setEditCountry] = useState("");
+  const [editProcess, setEditProcess] = useState("");
+  const [editRoastDate, setEditRoastDate] = useState("");
+  const [editGrindSetting, setEditGrindSetting] = useState("");
+  const [editBasket, setEditBasket] = useState("");
+  const [editGrinder, setEditGrinder] = useState("");
+  const [editBurrs, setEditBurrs] = useState("");
+  const [editScale, setEditScale] = useState("");
+  const [editTampers, setEditTampers] = useState("");
+  const [editDistributors, setEditDistributors] = useState("");
+  const [editWdt, setEditWdt] = useState("");
+  const [editRdt, setEditRdt] = useState("");
+  const [editWaterTemp, setEditWaterTemp] = useState(93.0);
+  const [editActualDose, setEditActualDose] = useState(18.0);
+  const [editActualYield, setEditActualYield] = useState(36.0);
+  const [editTds, setEditTds] = useState(9.4);
+  const [editEy, setEditEy] = useState(18.8);
+  const [editRating, setEditRating] = useState(8.5);
+  const [editTags, setEditTags] = useState<string[]>([]);
+  const [editBaristaNotes, setEditBaristaNotes] = useState("");
+  const [isAddingEditTag, setIsAddingEditTag] = useState(false);
+  const [newEditTagInput, setNewEditTagInput] = useState("");
+  const [showSavedToast, setShowSavedToast] = useState(false);
+
   const handleAddCoffeeTag = (tag: string) => {
     const trimmed = tag.trim();
     if (!trimmed) return;
@@ -183,9 +320,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     try {
       localStorage.setItem("pantarhei_history_custom_coffee_tags", JSON.stringify(updated));
     } catch {}
-    if (selectedBean === tag) {
-      setSelectedBean(undefined);
-    }
+    if (selectedBean === tag) setSelectedBean(undefined);
   };
 
   const handleAddProfileTag = (tag: string) => {
@@ -209,178 +344,10 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     try {
       localStorage.setItem("pantarhei_history_custom_profile_tags", JSON.stringify(updated));
     } catch {}
-    if (selectedProfile === tag) {
-      setSelectedProfile(undefined);
-    }
+    if (selectedProfile === tag) setSelectedProfile(undefined);
   };
 
-  // Inspecting specific shot in detail
-  const [inspectingShot, setInspectingShot] = useState<ShotRecord | null>(null);
-  const [inspectCanvasTab, setInspectCanvasTab] = useState<"all" | "pressure" | "flow">("all");
-  const inspectCanvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  const inspectingChannelEvents = useMemo(() => {
-    const pts = inspectingShot?.telemetry;
-    if (!pts || pts.length < 5) return [];
-    const series = computeDRdtSeries(pts);
-    return detectChannelingEvents(pts, series, loadChannelSensitivity());
-  }, [inspectingShot]);
-
-  // Editing specific shot in detail
-  const [editingShot, setEditingShot] = useState<ShotRecord | null>(null);
-
-  // Edit form states
-  const [editBeanName, setEditBeanName] = useState("");
-  const [editRoaster, setEditRoaster] = useState("");
-  const [editCountry, setEditCountry] = useState("");
-  const [editProcess, setEditProcess] = useState("");
-  const [editRoastDate, setEditRoastDate] = useState("");
-
-  const [editGrindSetting, setEditGrindSetting] = useState("");
-  const [editBasket, setEditBasket] = useState("");
-  const [editGrinder, setEditGrinder] = useState("");
-  const [editBurrs, setEditBurrs] = useState("");
-  const [editScale, setEditScale] = useState("");
-  const [editTampers, setEditTampers] = useState("");
-  const [editDistributors, setEditDistributors] = useState("");
-  const [editWdt, setEditWdt] = useState("");
-  const [editRdt, setEditRdt] = useState("");
-  const [editWaterTemp, setEditWaterTemp] = useState(93.0);
-  const [editActualDose, setEditActualDose] = useState(18.0);
-  const [editActualYield, setEditActualYield] = useState(36.0);
-
-  const [editTds, setEditTds] = useState(9.4);
-  const [editEy, setEditEy] = useState(18.8);
-
-  const [editRating, setEditRating] = useState(8.5);
-  const [editTags, setEditTags] = useState<string[]>([]);
-  const [editBaristaNotes, setEditBaristaNotes] = useState("");
-
-  const [isAddingEditTag, setIsAddingEditTag] = useState(false);
-  const [newEditTagInput, setNewEditTagInput] = useState("");
-  const [showSavedToast, setShowSavedToast] = useState(false);
-
-  const handleStartEdit = (shot: ShotRecord) => {
-    setEditingShot(shot);
-    setEditBeanName(shot.beanName);
-    setEditRoaster(shot.roaster);
-    setEditCountry(shot.countryOfOrigin || "");
-    setEditProcess(shot.process || "");
-    setEditRoastDate(shot.roastDate || "");
-
-    setEditGrindSetting(shot.grindSetting);
-    setEditBasket(shot.basket || (shot.equipment?.basket || "CB 18g"));
-    setEditGrinder(shot.equipment?.grinder || "");
-    setEditBurrs(shot.equipment?.burrs || "");
-    setEditScale(shot.equipment?.scale || "");
-    setEditTampers(shot.equipment?.tampers ? shot.equipment.tampers.join(", ") : "");
-    setEditDistributors(shot.equipment?.distributors ? shot.equipment.distributors.join(", ") : "");
-    setEditWdt(shot.equipment?.wdt ? shot.equipment.wdt.join(", ") : "");
-    setEditRdt(shot.equipment?.rdt ? shot.equipment.rdt.join(", ") : "");
-    setEditWaterTemp(shot.waterTemperature || 93.0);
-    setEditActualDose(shot.actualDose);
-    setEditActualYield(shot.actualYield);
-
-    const initialTds = shot.tds ?? 9.4;
-    setEditTds(initialTds);
-    const initialEy = shot.ey ?? (shot.actualDose > 0 ? Math.round(((shot.actualYield * initialTds) / shot.actualDose) * 100) / 100 : 0);
-    setEditEy(initialEy);
-
-    setEditRating(shot.rating);
-    setEditTags(shot.tags ? [...shot.tags] : []);
-    setEditBaristaNotes(shot.baristaNotes || "");
-    setIsAddingEditTag(false);
-    setNewEditTagInput("");
-    setShowSavedToast(false);
-  };
-
-  const handleTdsChange = (newTds: number) => {
-    setEditTds(newTds);
-    if (editActualDose > 0) {
-      const recalculated = Math.round(((editActualYield * newTds) / editActualDose) * 100) / 100;
-      setEditEy(recalculated);
-    }
-  };
-
-  const handleYieldChange = (newYield: number) => {
-    setEditActualYield(newYield);
-    if (editActualDose > 0 && editTds > 0) {
-      const recalculated = Math.round(((newYield * editTds) / editActualDose) * 100) / 100;
-      setEditEy(recalculated);
-    }
-  };
-
-  const handleDoseChange = (newDose: number) => {
-    setEditActualDose(newDose);
-    if (newDose > 0 && editTds > 0) {
-      const recalculated = Math.round(((editActualYield * editTds) / newDose) * 100) / 100;
-      setEditEy(recalculated);
-    }
-  };
-
-  const handleAddEditTag = (tag: string) => {
-    const trimmed = tag.trim();
-    if (!trimmed) return;
-    if (!editTags.includes(trimmed)) {
-      setEditTags([...editTags, trimmed]);
-    }
-    setNewEditTagInput("");
-    setIsAddingEditTag(false);
-  };
-
-  const handleRemoveEditTag = (tag: string) => {
-    setEditTags(editTags.filter((t) => t !== tag));
-  };
-
-  const handleSaveEdit = () => {
-    if (!editingShot) return;
-
-    const updated: ShotRecord = {
-      ...editingShot,
-      beanName: editBeanName.trim() || editingShot.beanName,
-      roaster: editRoaster.trim() || editingShot.roaster,
-      countryOfOrigin: editCountry.trim() || undefined,
-      process: editProcess.trim() || undefined,
-      roastDate: editRoastDate.trim() || undefined,
-      grindSetting: editGrindSetting.trim() || editingShot.grindSetting,
-      basket: editBasket.trim() || editingShot.basket,
-      waterTemperature: editWaterTemp,
-      actualDose: editActualDose,
-      actualYield: editActualYield,
-      ratio: editActualDose > 0 ? Math.round((editActualYield / editActualDose) * 100) / 100 : editingShot.ratio,
-      tds: editTds,
-      ey: editEy,
-      rating: editRating,
-      tags: editTags,
-      baristaNotes: editBaristaNotes.trim() || undefined,
-      equipment: {
-        grinder: editGrinder.trim() || undefined,
-        burrs: editBurrs.trim() || undefined,
-        basket: editBasket.trim() || undefined,
-        scale: editScale.trim() || undefined,
-        tampers: editTampers ? editTampers.split(",").map((s) => s.trim()).filter(Boolean) : (editingShot.equipment?.tampers || []),
-        distributors: editDistributors ? editDistributors.split(",").map((s) => s.trim()).filter(Boolean) : (editingShot.equipment?.distributors || []),
-        wdt: editWdt ? editWdt.split(",").map((s) => s.trim()).filter(Boolean) : (editingShot.equipment?.wdt || []),
-        rdt: editRdt ? editRdt.split(",").map((s) => s.trim()).filter(Boolean) : (editingShot.equipment?.rdt || []),
-      },
-    };
-
-    if (onUpdateShot) {
-      onUpdateShot(updated);
-    }
-
-    if (inspectingShot && inspectingShot.id === updated.id) {
-      setInspectingShot(updated);
-    }
-
-    setShowSavedToast(true);
-    setTimeout(() => {
-      setShowSavedToast(false);
-      setEditingShot(null);
-    }, 700);
-  };
-
-  // Facet options extracted from shots
+  // Facets
   const distinctBeans = useMemo(() => {
     const map = new Map<string, string>();
     shots.forEach((s) => map.set(s.beanName, s.roaster));
@@ -393,7 +360,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     return Array.from(set);
   }, [shots]);
 
-  // Reactive filtered & sorted list
+  // Filtered & sorted list
   const filteredShots = useMemo(() => {
     const filters: ShotFilterOptions = {
       beanName: selectedBean,
@@ -404,6 +371,9 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
       sortBy,
     };
     let result = searchShotHistory(shots, searchQuery, filters);
+    if (goldenOnly) {
+      result = result.filter((s) => Boolean(s.isGoldenShot));
+    }
     if (selectedBaristaFilter === "mine" && activeBaristaId) {
       result = result.filter((s) => s.extras?.baristaId === activeBaristaId);
     } else if (selectedBaristaFilter !== "all" && selectedBaristaFilter !== "mine") {
@@ -420,6 +390,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     selectedProfile,
     minRating,
     channelFilter,
+    goldenOnly,
     dateRange,
     sortBy,
     selectedBaristaFilter,
@@ -427,9 +398,394 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     activeBaristaId,
   ]);
 
-  // Large Inspection Canvas Renderer
+  const groupedShots = useMemo(
+    () => groupHistoryShots(filteredShots, groupBy),
+    [filteredShots, groupBy]
+  );
+
+  const kpiSummary = useMemo(() => computeHistoryKpiSummary(filteredShots), [filteredShots]);
+
+  const advancedFilterCount = useMemo(() => {
+    let n = 0;
+    if (selectedBean) n++;
+    if (selectedProfile) n++;
+    if (selectedBaristaFilter !== "all") n++;
+    if (selectedCustomerFilter !== "all") n++;
+    if (dateRange !== "all") n++;
+    return n;
+  }, [selectedBean, selectedProfile, selectedBaristaFilter, selectedCustomerFilter, dateRange]);
+
+  // Keep selectedShot synced to a valid shot in filteredShots (or all shots)
   useEffect(() => {
-    if (!inspectingShot || !inspectCanvasRef.current) return;
+    if (filteredShots.length === 0) {
+      setSelectedShotId(null);
+      return;
+    }
+    if (!selectedShotId || !filteredShots.some((s) => s.id === selectedShotId)) {
+      setSelectedShotId(filteredShots[0].id);
+      setInspectScrubTime(null);
+    }
+  }, [filteredShots, selectedShotId]);
+
+  // Prune deleted shots from compareIds
+  useEffect(() => {
+    setCompareIds((prev) => {
+      const next = prev.filter((id) => shots.some((s) => s.id === id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [shots]);
+
+  const selectedShot = useMemo(() => {
+    if (!selectedShotId) return filteredShots[0] || null;
+    return filteredShots.find((s) => s.id === selectedShotId) || shots.find((s) => s.id === selectedShotId) || null;
+  }, [selectedShotId, filteredShots, shots]);
+
+  const selectedShotIndex = useMemo(
+    () => (selectedShot ? filteredShots.findIndex((s) => s.id === selectedShot.id) : -1),
+    [selectedShot, filteredShots]
+  );
+
+  const compareShots = useMemo(() => {
+    const byId = new Map(shots.map((s) => [s.id, s]));
+    return compareIds.map((id) => byId.get(id)).filter((s): s is ShotRecord => Boolean(s));
+  }, [compareIds, shots]);
+
+  const effectiveBaselineId = useMemo(() => {
+    if (baselineShotId && compareShots.some((s) => s.id === baselineShotId)) return baselineShotId;
+    return compareShots.find((s) => s.isGoldenShot)?.id || compareShots[0]?.id || "";
+  }, [baselineShotId, compareShots]);
+
+  // Auto-fallback to inspect mode if fewer than 2 compare shots remain
+  useEffect(() => {
+    if (rightPaneMode === "compare" && compareShots.length < 2) {
+      setRightPaneMode("inspect");
+    }
+  }, [rightPaneMode, compareShots.length]);
+
+  const handleToggleCompare = useCallback((shotId: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(shotId)) {
+        return prev.filter((id) => id !== shotId);
+      }
+      if (prev.length >= MAX_COMPARE_SHOTS) {
+        setCompareLimitToast(true);
+        setTimeout(() => setCompareLimitToast(false), 1800);
+        return prev;
+      }
+      return [...prev, shotId];
+    });
+  }, []);
+
+  const handleRemoveCompareShot = useCallback((shotId: string) => {
+    setCompareIds((prev) => prev.filter((id) => id !== shotId));
+  }, []);
+
+  const handleClearCompare = useCallback(() => {
+    setCompareIds([]);
+    setBaselineShotId(null);
+    setRightPaneMode("inspect");
+  }, []);
+
+  const handleCompareLast3 = useCallback(() => {
+    const targetBean = selectedBean || activeBeanName || selectedShot?.beanName;
+    const trio = findLastNShotsOfSameBean(shots, targetBean, 3);
+    if (trio.length < 2) return;
+    setCompareIds(trio.map((s) => s.id));
+    const golden = trio.find((s) => s.isGoldenShot);
+    setBaselineShotId(golden?.id || trio[0].id);
+    setEditingShot(null);
+    setRightPaneMode("compare");
+  }, [shots, selectedBean, activeBeanName, selectedShot?.beanName]);
+
+  const handleCompareVsGolden = useCallback(
+    (shot: ShotRecord) => {
+      const golden = findGoldenShot(
+        shots.filter((s) => s.id !== shot.id),
+        {
+          beanId: shot.beanId,
+          beanName: shot.beanName,
+          profileTitle: shot.profileTitle,
+        }
+      );
+      const other =
+        golden ||
+        shots.find((s) => s.id !== shot.id && Array.isArray(s.telemetry) && s.telemetry.length >= 2);
+      if (!other) return;
+      setCompareIds([shot.id, other.id]);
+      setBaselineShotId(other.id);
+      setEditingShot(null);
+      setRightPaneMode("compare");
+    },
+    [shots]
+  );
+
+  const handleSelectPrevNext = (delta: number) => {
+    if (filteredShots.length === 0) return;
+    const nextIdx = Math.max(0, Math.min(filteredShots.length - 1, selectedShotIndex + delta));
+    setSelectedShotId(filteredShots[nextIdx].id);
+    setInspectScrubTime(null);
+  };
+
+  const toggleInspectSeries = (key: keyof CompareChannelVisibility) => {
+    setInspectVisibility((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleInspectSensitivityChange = (next: ChannelSensitivity) => {
+    setInspectSensitivity(next);
+    saveChannelSensitivity(next);
+  };
+
+  // Single-shot dR/dt and channeling analytics
+  const inspectingDRdt = useMemo(() => {
+    const pts = selectedShot?.telemetry;
+    if (!pts || pts.length < 2) return [];
+    return computeDRdtSeries(pts);
+  }, [selectedShot]);
+
+  const inspectingChannelEvents = useMemo(() => {
+    const pts = selectedShot?.telemetry;
+    if (!pts || pts.length < 5) return [];
+    return detectChannelingEvents(pts, inspectingDRdt, inspectSensitivity);
+  }, [selectedShot, inspectingDRdt, inspectSensitivity]);
+
+  const inspectingStepExits = useMemo(() => {
+    const pts = selectedShot?.telemetry;
+    if (!pts || pts.length < 2) return [];
+    return inferStepExitReasons(pts);
+  }, [selectedShot]);
+
+  // Consume deep-link compare request (e.g. "Open in Multi-Shot Comparator" from Last Shot / Summary)
+  useEffect(() => {
+    if (!initialCompareShotIds || initialCompareShotIds.length === 0) return;
+    const valid = initialCompareShotIds
+      .filter((id) => shots.some((s) => s.id === id))
+      .slice(0, MAX_COMPARE_SHOTS);
+    if (valid.length >= 2) {
+      setCompareIds(valid);
+      setBaselineShotId(valid[1] || valid[0]);
+      setEditingShot(null);
+      setRightPaneMode("compare");
+    } else if (valid.length === 1) {
+      setSelectedShotId(valid[0]);
+      setRightPaneMode("inspect");
+    }
+    onConsumeInitialCompare?.();
+  }, [initialCompareShotIds, shots, onConsumeInitialCompare]);
+
+  // Reference Envelope & % deviation alerts for single-shot Inspector
+  const effectiveRefConfig = refAlertConfig || DEFAULT_REF_ALERT_CONFIG;
+  const inspectRefResolution = useMemo(
+    () =>
+      resolveReferenceShots(shots, selectedShot?.beanName, selectedShot?.profileTitle, {
+        excludeShotId: selectedShot?.id,
+        registry: pinnedRefRegistry,
+        maxRefs: effectiveRefConfig.maxRefs,
+      }),
+    [shots, selectedShot?.beanName, selectedShot?.profileTitle, selectedShot?.id, pinnedRefRegistry, effectiveRefConfig.maxRefs]
+  );
+  const inspectRefEnvelope = useMemo(
+    () =>
+      selectedShot?.telemetry?.length
+        ? buildReferenceEnvelope(inspectRefResolution.refShots, selectedShot.telemetry, {
+            key: inspectRefResolution.key,
+            mode: inspectRefResolution.mode,
+          })
+        : null,
+    [inspectRefResolution, selectedShot?.telemetry]
+  );
+  const inspectDeviationAlerts = useMemo(() => {
+    if (!effectiveRefConfig.enabled || !selectedShot?.telemetry?.length) return [];
+    return detectReferenceDeviations(selectedShot.telemetry, inspectRefEnvelope, effectiveRefConfig);
+  }, [effectiveRefConfig, selectedShot?.telemetry, inspectRefEnvelope]);
+
+  useEffect(() => {
+    setActiveRefAlert(null);
+    setShowRefOverlay(false);
+  }, [selectedShot?.id]);
+
+  const isSelectedPinnedRef = useMemo(() => {
+    if (!selectedShot?.id || !inspectRefResolution.key) return false;
+    const entry = pinnedRefRegistry?.[inspectRefResolution.key];
+    return Boolean(entry?.mode === "pinned" && entry.shotIds.includes(selectedShot.id));
+  }, [selectedShot?.id, inspectRefResolution.key, pinnedRefRegistry]);
+
+  const handleTogglePinSelectedShot = () => {
+    if (!selectedShot?.id || !inspectRefResolution.key || !onUpdatePinnedRefRegistry) return;
+    const current = pinnedRefRegistry?.[inspectRefResolution.key];
+    const baseIds =
+      current?.mode === "pinned"
+        ? [...current.shotIds]
+        : inspectRefResolution.refShots.map((s) => s.id);
+    const nextIds = isSelectedPinnedRef
+      ? baseIds.filter((id) => id !== selectedShot.id)
+      : [selectedShot.id, ...baseIds.filter((id) => id !== selectedShot.id)].slice(0, 3);
+    const nextReg: PinnedReferenceRegistry = { ...(pinnedRefRegistry || {}) };
+    if (nextIds.length === 0) delete nextReg[inspectRefResolution.key];
+    else nextReg[inspectRefResolution.key] = { mode: "pinned", shotIds: nextIds, updatedAt: Date.now() };
+    onUpdatePinnedRefRegistry(nextReg);
+  };
+
+  const inspectMaxT = useMemo(() => {
+    const pts = selectedShot?.telemetry;
+    if (!pts || pts.length < 2) return 30;
+    const finalT = Math.max(1, pts[pts.length - 1].timeSeconds);
+    return Math.ceil(finalT / 5) * 5;
+  }, [selectedShot?.telemetry]);
+
+  // Edit handlers
+  const handleStartEdit = (shot: ShotRecord) => {
+    setEditingShot(shot);
+    setEditBeanName(shot.beanName);
+    setEditRoaster(shot.roaster);
+    setEditCountry(shot.countryOfOrigin || "");
+    setEditProcess(shot.process || "");
+    setEditRoastDate(shot.roastDate || "");
+    setEditGrindSetting(shot.grindSetting);
+    setEditBasket(shot.basket || shot.equipment?.basket || "CB 18g");
+    setEditGrinder(shot.equipment?.grinder || "");
+    setEditBurrs(shot.equipment?.burrs || "");
+    setEditScale(shot.equipment?.scale || "");
+    setEditTampers(shot.equipment?.tampers ? shot.equipment.tampers.join(", ") : "");
+    setEditDistributors(shot.equipment?.distributors ? shot.equipment.distributors.join(", ") : "");
+    setEditWdt(shot.equipment?.wdt ? shot.equipment.wdt.join(", ") : "");
+    setEditRdt(shot.equipment?.rdt ? shot.equipment.rdt.join(", ") : "");
+    setEditWaterTemp(shot.waterTemperature || 93.0);
+    setEditActualDose(shot.actualDose);
+    setEditActualYield(shot.actualYield);
+    const initialTds = shot.tds ?? 9.4;
+    setEditTds(initialTds);
+    const initialEy =
+      shot.ey ??
+      (shot.actualDose > 0
+        ? Math.round(((shot.actualYield * initialTds) / shot.actualDose) * 100) / 100
+        : 0);
+    setEditEy(initialEy);
+    setEditRating(shot.rating);
+    setEditTags(shot.tags ? [...shot.tags] : []);
+    setEditBaristaNotes(shot.baristaNotes || "");
+    setIsAddingEditTag(false);
+    setNewEditTagInput("");
+    setShowSavedToast(false);
+  };
+
+  const handleTdsChange = (newTds: number) => {
+    setEditTds(newTds);
+    if (editActualDose > 0) {
+      setEditEy(Math.round(((editActualYield * newTds) / editActualDose) * 100) / 100);
+    }
+  };
+
+  const handleYieldChange = (newYield: number) => {
+    setEditActualYield(newYield);
+    if (editActualDose > 0 && editTds > 0) {
+      setEditEy(Math.round(((newYield * editTds) / editActualDose) * 100) / 100);
+    }
+  };
+
+  const handleDoseChange = (newDose: number) => {
+    setEditActualDose(newDose);
+    if (newDose > 0 && editTds > 0) {
+      setEditEy(Math.round(((editActualYield * editTds) / newDose) * 100) / 100);
+    }
+  };
+
+  const handleAddEditTag = (tag: string) => {
+    const trimmed = tag.trim();
+    if (!trimmed) return;
+    if (!editTags.includes(trimmed)) setEditTags([...editTags, trimmed]);
+    setNewEditTagInput("");
+    setIsAddingEditTag(false);
+  };
+
+  const handleRemoveEditTag = (tag: string) => {
+    setEditTags(editTags.filter((t) => t !== tag));
+  };
+
+  const handleSaveEdit = () => {
+    if (!editingShot) return;
+    const updated: ShotRecord = {
+      ...editingShot,
+      beanName: editBeanName.trim() || editingShot.beanName,
+      roaster: editRoaster.trim() || editingShot.roaster,
+      countryOfOrigin: editCountry.trim() || undefined,
+      process: editProcess.trim() || undefined,
+      roastDate: editRoastDate.trim() || undefined,
+      grindSetting: editGrindSetting.trim() || editingShot.grindSetting,
+      basket: editBasket.trim() || editingShot.basket,
+      waterTemperature: editWaterTemp,
+      actualDose: editActualDose,
+      actualYield: editActualYield,
+      ratio:
+        editActualDose > 0
+          ? Math.round((editActualYield / editActualDose) * 100) / 100
+          : editingShot.ratio,
+      tds: editTds,
+      ey: editEy,
+      rating: editRating,
+      tags: editTags,
+      baristaNotes: editBaristaNotes.trim() || undefined,
+      equipment: {
+        grinder: editGrinder.trim() || undefined,
+        burrs: editBurrs.trim() || undefined,
+        basket: editBasket.trim() || undefined,
+        scale: editScale.trim() || undefined,
+        tampers: editTampers
+          ? editTampers.split(",").map((s) => s.trim()).filter(Boolean)
+          : editingShot.equipment?.tampers || [],
+        distributors: editDistributors
+          ? editDistributors.split(",").map((s) => s.trim()).filter(Boolean)
+          : editingShot.equipment?.distributors || [],
+        wdt: editWdt
+          ? editWdt.split(",").map((s) => s.trim()).filter(Boolean)
+          : editingShot.equipment?.wdt || [],
+        rdt: editRdt
+          ? editRdt.split(",").map((s) => s.trim()).filter(Boolean)
+          : editingShot.equipment?.rdt || [],
+      },
+    };
+    onUpdateShot?.(updated);
+    setSelectedShotId(updated.id);
+    setShowSavedToast(true);
+    setTimeout(() => {
+      setShowSavedToast(false);
+      setEditingShot(null);
+    }, 650);
+  };
+
+  // Single-shot scrubbed readout helper
+  const inspectScrubbedSample = useMemo(() => {
+    if (inspectScrubTime === null || !selectedShot?.telemetry?.length) return null;
+    const pts = selectedShot.telemetry;
+    let best = pts[0];
+    let bestDist = Math.abs(pts[0].timeSeconds - inspectScrubTime);
+    for (let i = 1; i < pts.length; i++) {
+      const d = Math.abs(pts[i].timeSeconds - inspectScrubTime);
+      if (d < bestDist) {
+        best = pts[i];
+        bestDist = d;
+      }
+    }
+    let drVal: number | null = null;
+    if (inspectingDRdt.length > 0) {
+      let bestDr = inspectingDRdt[0];
+      let drDist = Math.abs(bestDr.timeSeconds - best.timeSeconds);
+      for (let i = 1; i < inspectingDRdt.length; i++) {
+        const d = Math.abs(inspectingDRdt[i].timeSeconds - best.timeSeconds);
+        if (d < drDist) {
+          bestDr = inspectingDRdt[i];
+          drDist = d;
+        }
+      }
+      drVal = bestDr.valid === false ? null : bestDr.dRdt;
+    }
+    return { pt: best, dRdt: drVal };
+  }, [inspectScrubTime, selectedShot, inspectingDRdt]);
+
+  // High-DPI Single-Shot Inspector Canvas Renderer
+  useEffect(() => {
+    if (rightPaneMode !== "inspect" || editingShot || !selectedShot || !inspectCanvasRef.current) {
+      return;
+    }
     const canvas = inspectCanvasRef.current;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
@@ -445,105 +801,235 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
       canvas.height = targetH;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
     ctx.clearRect(0, 0, w, h);
+
+    const pal = getCanvasThemePalette(theme);
+    ctx.fillStyle = pal.plotBg;
+    ctx.fillRect(0, 0, w, h);
 
     const padLeft = 40;
     const padBottom = 26;
     const padTop = 18;
-    const padRight = 30;
-    const plotW = w - padLeft - padRight;
-    const plotH = h - padTop - padBottom;
+    const padRight = inspectVisibility.weight || inspectVisibility.temperature ? 38 : 18;
+    const plotW = Math.max(40, w - padLeft - padRight);
+    const plotH = Math.max(40, h - padTop - padBottom);
 
-    const pts = inspectingShot.telemetry;
+    const pts = selectedShot.telemetry || [];
     if (pts.length < 2) return;
 
     const finalT = Math.max(1, pts[pts.length - 1].timeSeconds);
     const maxT = Math.ceil(finalT / 5) * 5;
-    const maxP = 12; // bar
-    const maxF = 8;  // ml/s
-    const maxW = Math.max(45, inspectingShot.actualYield * 1.15);
+    const maxP = 12;
+    const maxF = 8;
+    const maxW = Math.max(45, (selectedShot.actualYield || 36) * 1.15);
+    const minTemp = 75;
+    const maxTemp = 100;
 
-    const pal = getCanvasThemePalette(theme);
+    const toX = (t: number) => padLeft + (t / maxT) * plotW;
+    const toYP = (p: number) => padTop + plotH - (Math.max(0, Math.min(maxP, p)) / maxP) * plotH;
+    const toYF = (f: number) => padTop + plotH - (Math.max(0, Math.min(maxF, f)) / maxF) * plotH;
+    const toYW = (wt: number) => padTop + plotH - (Math.max(0, Math.min(maxW, wt)) / maxW) * plotH;
+    const toYTemp = (tmp: number) =>
+      padTop + plotH - (Math.max(0, Math.min(1, (tmp - minTemp) / (maxTemp - minTemp)))) * plotH;
+    const toYDR = (dr: number) => {
+      const clamped = Math.max(-2.5, Math.min(2.5, dr));
+      return padTop + plotH * (0.5 - clamped / 5.0);
+    };
 
-    // Grid lines
+    // Gridlines
     ctx.strokeStyle = pal.gridMajor;
     ctx.lineWidth = 1;
+    ctx.font = "9.5px monospace";
     for (let p = 0; p <= maxP; p += 3) {
-      const y = padTop + plotH - (p / maxP) * plotH;
+      const y = toYP(p);
       ctx.beginPath();
       ctx.moveTo(padLeft, y);
       ctx.lineTo(padLeft + plotW, y);
       ctx.stroke();
-
       ctx.fillStyle = pal.textMuted;
-      ctx.font = "9px monospace";
-      ctx.fillText(`${p}b`, padLeft - 22, y + 3);
+      ctx.textAlign = "right";
+      ctx.fillText(`${p}b`, padLeft - 6, y + 3);
     }
 
-    // Time Axis labels
-    for (let t = 0; t <= maxT; t += 5) {
-      const x = padLeft + (t / maxT) * plotW;
+    // Time ticks
+    ctx.textAlign = "center";
+    const tStep = maxT > 45 ? 10 : 5;
+    for (let t = 0; t <= maxT; t += tStep) {
+      const x = toX(t);
       ctx.beginPath();
       ctx.moveTo(x, padTop + plotH);
       ctx.lineTo(x, padTop + plotH + 4);
       ctx.stroke();
-
       ctx.fillStyle = pal.textMuted;
-      ctx.font = "9px monospace";
-      ctx.fillText(`${t}s`, x - 6, padTop + plotH + 16);
+      ctx.fillText(`${t}s`, x, padTop + plotH + 16);
     }
 
-    // Weight curve (Dark Brown #78350f)
-    ctx.beginPath();
-    ctx.strokeStyle = pal.weightFlow;
-    ctx.lineWidth = 2;
-    pts.forEach((pt, idx) => {
-      const x = padLeft + (pt.timeSeconds / maxT) * plotW;
-      const y = padTop + plotH - (pt.weight / maxW) * plotH;
-      if (idx === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
+    // Right axis labels for Weight or Temperature
+    const tempColor = isLight ? "#ea580c" : "#fb923c";
+    if (inspectVisibility.weight || inspectVisibility.temperature) {
+      ctx.textAlign = "left";
+      ctx.fillStyle = inspectVisibility.weight ? pal.weight : tempColor;
+      const steps = [0, 0.5, 1];
+      steps.forEach((frac) => {
+        const y = padTop + plotH * (1 - frac);
+        const label = inspectVisibility.weight
+          ? `${Math.round(maxW * frac)}g`
+          : `${Math.round(minTemp + (maxTemp - minTemp) * frac)}°`;
+        ctx.fillText(label, padLeft + plotW + 5, y + 3);
+      });
+    }
 
-    // Flow curve
-    if (inspectCanvasTab === "all" || inspectCanvasTab === "flow") {
+    // Step boundary dashed verticals
+    if (inspectingStepExits.length > 1) {
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = isLight ? "rgba(100,116,139,0.35)" : "rgba(148,163,184,0.28)";
+      ctx.lineWidth = 1;
+      inspectingStepExits.forEach((step, idx) => {
+        if (idx === 0 || step.startTime <= 0.2) return;
+        const x = toX(step.startTime);
+        if (x > padLeft + 4 && x < padLeft + plotW - 4) {
+          ctx.beginPath();
+          ctx.moveTo(x, padTop);
+          ctx.lineTo(x, padTop + plotH);
+          ctx.stroke();
+        }
+      });
+      ctx.restore();
+    }
+
+    // Optional Reference Envelope Band + Faint Curves (behind primary trace)
+    if (showRefOverlay && inspectRefEnvelope) {
+      drawReferenceEnvelopeOnCanvas(ctx, inspectRefEnvelope, {
+        getX: toX,
+        getYPressure: toYP,
+        getYFlow: toYF,
+        showPressure: inspectVisibility.pressure,
+        showFlow: inspectVisibility.waterFlow,
+        theme,
+        padLeft,
+        plotW,
+        activeAlert: activeRefAlert,
+      });
+    }
+
+    // Helper to plot series
+    const drawCurve = (
+      color: string,
+      widthPx: number,
+      getY: (pt: ShotRecord["telemetry"][number]) => number,
+      dash: number[] = []
+    ) => {
+      ctx.save();
       ctx.beginPath();
-      ctx.strokeStyle = pal.waterFlow;
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = widthPx;
+      ctx.setLineDash(dash);
       pts.forEach((pt, idx) => {
-        const x = padLeft + (pt.timeSeconds / maxT) * plotW;
-        const y = padTop + plotH - (pt.flow / maxF) * plotH;
+        const x = toX(pt.timeSeconds);
+        const y = getY(pt);
         if (idx === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       });
       ctx.stroke();
-    }
+      ctx.restore();
+    };
 
-    // Pressure curve
-    if (inspectCanvasTab === "all" || inspectCanvasTab === "pressure") {
+    if (inspectVisibility.weight) drawCurve(pal.weight, 1.8, (pt) => toYW(pt.weight || 0), [2, 3]);
+    if (inspectVisibility.temperature) {
+      drawCurve(tempColor, 1.5, (pt) => toYTemp(pt.groupTemperature || 93), [2, 2]);
+    }
+    if (inspectVisibility.weightFlow) drawCurve(pal.weightFlow, 2.0, (pt) => toYF(pt.weightFlow || 0), [3, 3]);
+    if (inspectVisibility.waterFlow) drawCurve(pal.waterFlow, 2.0, (pt) => toYF(pt.flow || 0));
+    if (inspectVisibility.pressure) drawCurve(pal.pressure, 2.4, (pt) => toYP(pt.pressure || 0));
+
+    // dR/dt curve
+    if (inspectVisibility.dRdt && inspectingDRdt.length >= 2) {
+      ctx.save();
       ctx.beginPath();
-      ctx.strokeStyle = pal.pressure;
-      ctx.lineWidth = 2.5;
-      pts.forEach((pt, idx) => {
-        const x = padLeft + (pt.timeSeconds / maxT) * plotW;
-        const y = padTop + plotH - (pt.pressure / maxP) * plotH;
-        if (idx === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+      ctx.strokeStyle = isLight ? "#e11d48" : "#fb7185";
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 3, 2, 3]);
+      let started = false;
+      inspectingDRdt.forEach((dr) => {
+        if (dr.valid === false || !Number.isFinite(dr.dRdt)) {
+          started = false;
+          return;
+        }
+        const x = toX(dr.timeSeconds);
+        const y = toYDR(dr.dRdt);
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
       });
       ctx.stroke();
+      ctx.restore();
     }
 
-    // Channeling Flags from unified post-hoc detector
-    inspectingChannelEvents.forEach((ev) => {
-      const x = padLeft + (ev.timeSeconds / maxT) * plotW;
-      const y = padTop + plotH - (ev.pressure / maxP) * plotH;
-      ctx.fillStyle = pal.channelFlag;
+    // Channeling flags
+    if (inspectVisibility.channelFlags) {
+      inspectingChannelEvents.forEach((ev) => {
+        const x = toX(ev.timeSeconds);
+        const y = toYP(ev.pressure);
+        ctx.fillStyle = pal.channelFlag;
+        ctx.beginPath();
+        ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = isLight ? "#ffffff" : "#020617";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      });
+    }
+
+    // Hover crosshair
+    if (inspectScrubTime !== null && inspectScrubTime >= 0 && inspectScrubTime <= maxT) {
+      const cx = toX(inspectScrubTime);
+      ctx.save();
+      ctx.strokeStyle = isLight ? "rgba(15,23,42,0.45)" : "rgba(248,250,252,0.45)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
       ctx.beginPath();
-      ctx.arc(x, y, 4, 0, Math.PI * 2);
-      ctx.fill();
-    });
-  }, [inspectingShot, inspectCanvasTab, theme, inspectingChannelEvents]);
+      ctx.moveTo(cx, padTop);
+      ctx.lineTo(cx, padTop + plotH);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }, [
+    rightPaneMode,
+    editingShot,
+    selectedShot,
+    inspectVisibility,
+    inspectingDRdt,
+    inspectingChannelEvents,
+    inspectingStepExits,
+    inspectScrubTime,
+    showRefOverlay,
+    inspectRefEnvelope,
+    activeRefAlert,
+    theme,
+    isLight,
+  ]);
+
+  const handleInspectPointer = (clientX: number) => {
+    const canvas = inspectCanvasRef.current;
+    if (!canvas || !selectedShot?.telemetry?.length) return;
+    const rect = canvas.getBoundingClientRect();
+    const padLeft = 40;
+    const padRight = inspectVisibility.weight || inspectVisibility.temperature ? 38 : 18;
+    const plotW = Math.max(40, rect.width - padLeft - padRight);
+    const rel = Math.max(0, Math.min(1, (clientX - rect.left - padLeft) / plotW));
+    const finalT = Math.max(1, selectedShot.telemetry[selectedShot.telemetry.length - 1].timeSeconds);
+    const maxT = Math.ceil(finalT / 5) * 5;
+    setInspectScrubTime(rel * maxT);
+  };
+
+  const canCompareLast3 = useMemo(() => {
+    const targetBean = selectedBean || activeBeanName || selectedShot?.beanName;
+    return findLastNShotsOfSameBean(shots, targetBean, 3).length >= 2;
+  }, [shots, selectedBean, activeBeanName, selectedShot?.beanName]);
 
   if (!isOpen) return null;
 
@@ -551,1174 +1037,998 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     <div
       className={
         embedded
-          ? "w-full h-full flex flex-col min-h-0 bg-slate-900/95 border border-slate-700/80 rounded-2xl p-4 lg:p-5 shadow-2xl overflow-hidden select-none"
-          : "w-[550px] h-full bg-decent-surface border-r border-decent-border shadow-2xl flex flex-col p-5 min-h-0 select-none"
+          ? `w-full h-full flex flex-col min-h-0 border rounded-2xl p-3 lg:p-4 shadow-2xl overflow-hidden select-none ${cPanel}`
+          : `w-[min(1180px,96vw)] h-full border-r shadow-2xl flex flex-col p-4 min-h-0 select-none ${cPanel}`
       }
     >
-        {/* VIEW 1: SHOT LIST & SEARCH */}
-        {!inspectingShot && !editingShot && (
-          <>
-            {/* Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-decent-border/60 shrink-0">
-              <div>
-                <h2 className="text-base font-bold text-white flex items-center space-x-2">
-                  <History className="w-4 h-4 text-amber-500" />
-                  <span>Shot History & Dial-in Archive</span>
-                </h2>
-                <div className="text-xs text-decent-muted mt-0.5">
-                  {shots.length} shots recorded · Multi-Field Search & Filter
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-600 text-xs font-semibold flex items-center space-x-1 cursor-pointer transition-colors shadow-sm"
-                title="Return to cockpit graph"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span className="hidden sm:inline">Back to Graph</span>
-              </button>
-            </div>
-
-            {/* Free-Text Search Input */}
-            <div className="my-2.5 relative shrink-0">
-              <Search className="w-4 h-4 absolute left-3 top-2.5 text-decent-muted" />
-              <input
-                type="text"
-                autoFocus
-                placeholder="Search coffee, roaster, profile, notes, grind, or sensory tags..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-8 py-2 rounded-xl bg-decent-dark border border-decent-border text-xs text-white placeholder-decent-muted focus:outline-none focus:border-amber-500/70"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery("")}
-                  className="absolute right-2.5 top-2.5 text-decent-muted hover:text-white"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+      {/* TOP HEADER & KPI STRIP */}
+      <div className={`flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b shrink-0 ${cBorder}`}>
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="min-w-0">
+            <h2 className={`text-sm sm:text-base font-bold flex items-center space-x-2 ${cText}`}>
+              <History className="w-4 h-4 text-amber-500 shrink-0" />
+              <span className="truncate">Shot History & Multi-Shot Comparator</span>
+            </h2>
+            <div className={`text-[10.5px] font-mono flex flex-wrap items-center gap-x-2 mt-0.5 ${cMuted}`}>
+              <span>
+                <strong className={cText}>{kpiSummary.count}</strong> shots
+              </span>
+              {kpiSummary.avgDuration > 0 && (
+                <span>
+                  · Avg <strong className={cText}>{kpiSummary.avgDuration.toFixed(1)}s</strong>
+                </span>
+              )}
+              {kpiSummary.avgEy !== null && (
+                <span>
+                  · Avg EY <strong className="text-amber-500">{kpiSummary.avgEy.toFixed(1)}%</strong>
+                </span>
+              )}
+              {kpiSummary.bestShot && (
+                <span>
+                  · Best{" "}
+                  <strong className="text-amber-500">
+                    ★ {(kpiSummary.bestShot.rating || 0).toFixed(1)}
+                  </strong>
+                  {kpiSummary.topGrind ? ` @ ${kpiSummary.topGrind}` : ""}
+                </span>
               )}
             </div>
+          </div>
+        </div>
 
-            {/* Filter Pills with Wrapped Lines & Add/Remove Tags */}
-            <div className="space-y-2 pb-2.5 border-b border-decent-border/40 shrink-0 text-xs">
-              {/* Coffee Bean Filter Chips (Wrapped with Add/Remove) */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[10px] text-amber-400 font-semibold uppercase tracking-wider mr-1">
-                  Coffee:
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            disabled={!canCompareLast3}
+            onClick={handleCompareLast3}
+            className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold flex items-center space-x-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              isLight
+                ? "bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-800"
+                : "bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/50 text-amber-300"
+            }`}
+            title="Select & overlay the last 3 shots of the active or selected coffee bean"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Compare Last 3</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center space-x-1 cursor-pointer transition-colors shadow-sm ${
+              isLight
+                ? "bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300"
+                : "bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border-slate-600"
+            }`}
+            title="Return to cockpit graph"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Back</span>
+          </button>
+        </div>
+      </div>
+
+      {/* STICKY MULTI-SHOT COMPARE TRAY (hidden in compare mode since MultiShotComparePanel renders the rich interactive legend) */}
+      {compareIds.length > 0 && rightPaneMode !== "compare" && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 my-2 px-2.5 py-1.5 rounded-xl border shrink-0 ${
+            isLight
+              ? "bg-slate-50 border-slate-300"
+              : "bg-slate-950/75 border-slate-700/80"
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span className={`text-[10px] font-mono uppercase font-bold tracking-wider ${cMuted}`}>
+              Compare ({compareIds.length}/{MAX_COMPARE_SHOTS}):
+            </span>
+            {compareShots.map((shot, idx) => {
+              const colorHex = getShotColorHex(idx, theme);
+              return (
+                <span
+                  key={shot.id}
+                  className={`inline-flex items-center space-x-1 pl-1.5 pr-1 py-0.5 rounded-lg border text-[10.5px] font-mono ${
+                    isLight ? "bg-white text-slate-800 border-slate-300" : "bg-slate-900 text-slate-100 border-slate-700"
+                  }`}
+                  style={{ borderColor: colorHex }}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: colorHex }}
+                  />
+                  <span className="font-bold" style={{ color: colorHex }}>
+                    #{idx + 1}
+                  </span>
+                  <span className="truncate max-w-[110px]">{shot.beanName}</span>
+                  <span className={`text-[9.5px] ${cMuted}`}>@{shot.grindSetting}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveCompareShot(shot.id)}
+                    className="ml-0.5 p-0.5 rounded hover:bg-rose-500/20 hover:text-rose-400 cursor-pointer"
+                    title="Remove from comparison"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
                 </span>
+              );
+            })}
+            {compareLimitToast && (
+              <span className="text-[10px] font-semibold text-rose-400">
+                Max {MAX_COMPARE_SHOTS} shots
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={compareShots.length < 2}
+              onClick={() => {
+                setEditingShot(null);
+                setRightPaneMode("compare");
+              }}
+              className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] flex items-center space-x-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+              title={
+                compareShots.length < 2
+                  ? "Select at least 2 shots to overlay"
+                  : "Open Multi-Shot Graph Overlay Comparator"
+              }
+            >
+              <Layers className="w-3 h-3" />
+              <span>Overlay ({compareShots.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleClearCompare}
+              className={`px-2 py-1 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${cPillIdle}`}
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* SPLIT-PANE MASTER-DETAIL BODY */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 min-h-0 flex-1 overflow-hidden mt-2">
+        {/* LEFT MASTER LIST */}
+        <div className="lg:col-span-5 flex flex-col min-h-0 overflow-hidden pr-0.5">
+          {/* Search Input (touch-safe autoFocus) */}
+          <div className="relative shrink-0">
+            <Search className={`w-3.5 h-3.5 absolute left-2.5 top-2.5 ${cMuted}`} />
+            <input
+              type="text"
+              autoFocus={shouldAutoFocusSearch()}
+              placeholder="Search coffee, roaster, profile, notes, grind..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className={`w-full pl-8 pr-7 py-1.5 rounded-xl border text-xs focus:outline-none focus:border-amber-500/70 ${cInput}`}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className={`absolute right-2 top-2 cursor-pointer ${cMuted} hover:text-amber-500`}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Quick Filter Pills */}
+          <div className="flex flex-wrap items-center gap-1 my-1.5 shrink-0 text-[10px]">
+            {activeBeanName && (
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedBean(selectedBean === activeBeanName ? undefined : activeBeanName)
+                }
+                className={`px-2 py-0.5 rounded-md border font-semibold cursor-pointer transition-all ${
+                  selectedBean === activeBeanName
+                    ? "bg-amber-500/25 border-amber-400 text-amber-500 font-bold"
+                    : cPillIdle
+                }`}
+              >
+                Active Bean
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setGoldenOnly((v) => !v)}
+              className={`px-2 py-0.5 rounded-md border font-semibold flex items-center space-x-1 cursor-pointer transition-all ${
+                goldenOnly
+                  ? "bg-amber-500/25 border-amber-400 text-amber-500 font-bold"
+                  : cPillIdle
+              }`}
+            >
+              <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
+              <span>Golden</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMinRating(minRating === 9.0 ? undefined : 9.0)}
+              className={`px-2 py-0.5 rounded-md border font-semibold cursor-pointer transition-all ${
+                minRating === 9.0
+                  ? "bg-amber-500/25 border-amber-400 text-amber-500 font-bold"
+                  : cPillIdle
+              }`}
+            >
+              9.0+
+            </button>
+            <button
+              type="button"
+              onClick={() => setChannelFilter(channelFilter === "clean" ? "all" : "clean")}
+              className={`px-2 py-0.5 rounded-md border font-semibold cursor-pointer transition-all ${
+                channelFilter === "clean"
+                  ? "bg-emerald-500/20 border-emerald-500 text-emerald-500 font-bold"
+                  : cPillIdle
+              }`}
+            >
+              Clean
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setChannelFilter(channelFilter === "channeled" ? "all" : "channeled")
+              }
+              className={`px-2 py-0.5 rounded-md border font-semibold flex items-center space-x-0.5 cursor-pointer transition-all ${
+                channelFilter === "channeled"
+                  ? "bg-rose-500/20 border-rose-500 text-rose-400 font-bold"
+                  : cPillIdle
+              }`}
+            >
+              <AlertTriangle className="w-2.5 h-2.5" />
+              <span>Channeled</span>
+            </button>
+            {activeBaristaId && (
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedBaristaFilter(selectedBaristaFilter === "mine" ? "all" : "mine")
+                }
+                className={`px-2 py-0.5 rounded-md border font-semibold cursor-pointer transition-all ${
+                  selectedBaristaFilter === "mine"
+                    ? "bg-cyan-500/20 border-cyan-400 text-cyan-400 font-bold"
+                    : cPillIdle
+                }`}
+              >
+                My Shots
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowAdvancedFilters((v) => !v)}
+              className={`px-2 py-0.5 rounded-md border font-semibold flex items-center space-x-1 cursor-pointer transition-all ${
+                showAdvancedFilters || advancedFilterCount > 0
+                  ? "bg-cyan-500/20 border-cyan-500/60 text-cyan-500 font-bold"
+                  : cPillIdle
+              }`}
+            >
+              <SlidersHorizontal className="w-2.5 h-2.5" />
+              <span>Filters{advancedFilterCount > 0 ? ` (${advancedFilterCount})` : ""}</span>
+              {showAdvancedFilters ? (
+                <ChevronUp className="w-2.5 h-2.5" />
+              ) : (
+                <ChevronDown className="w-2.5 h-2.5" />
+              )}
+            </button>
+          </div>
+
+          {/* Collapsible Advanced Filters */}
+          {showAdvancedFilters && (
+            <div className={`space-y-2 p-2.5 mb-1.5 rounded-xl border shrink-0 text-[10px] ${cSub}`}>
+              {/* Coffee Bean chips */}
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-amber-500 font-bold uppercase mr-0.5">Bean:</span>
                 <button
                   type="button"
                   onClick={() => setSelectedBean(undefined)}
-                  className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition-all cursor-pointer ${
-                    selectedBean === undefined
-                      ? "bg-amber-500/30 text-amber-300 border-amber-400 font-bold"
-                      : "bg-decent-dark text-decent-muted border-decent-border hover:border-slate-500"
+                  className={`px-1.5 py-0.5 rounded border cursor-pointer ${
+                    !selectedBean ? "bg-amber-500/25 border-amber-400 text-amber-500 font-bold" : cPillIdle
                   }`}
                 >
-                  All Coffees
+                  All
                 </button>
                 {distinctBeans.map((b) => (
                   <button
                     key={b.name}
                     type="button"
                     onClick={() => setSelectedBean(selectedBean === b.name ? undefined : b.name)}
-                    className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition-all cursor-pointer ${
+                    className={`px-1.5 py-0.5 rounded border cursor-pointer ${
                       selectedBean === b.name
-                        ? "bg-amber-500/30 text-amber-300 border-amber-400 font-bold shadow-sm"
-                        : "bg-decent-dark text-decent-muted border-decent-border hover:border-slate-500"
+                        ? "bg-amber-500/25 border-amber-400 text-amber-500 font-bold"
+                        : cPillIdle
                     }`}
                   >
                     {b.name}
                   </button>
                 ))}
                 {customCoffeeTags.map((tag) => (
-                  <div key={tag} className="inline-flex items-center">
+                  <span key={tag} className="inline-flex items-center">
                     <button
                       type="button"
                       onClick={() => setSelectedBean(selectedBean === tag ? undefined : tag)}
-                      className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition-all cursor-pointer ${
+                      className={`px-1.5 py-0.5 rounded border cursor-pointer ${
                         selectedBean === tag
-                          ? "bg-amber-500/30 text-amber-300 border-amber-400 font-bold shadow-sm"
-                          : "bg-decent-dark text-amber-300/80 border-amber-500/30 hover:border-amber-500/60"
+                          ? "bg-amber-500/25 border-amber-400 text-amber-500 font-bold"
+                          : cPillIdle
                       }`}
                     >
                       {tag}
                     </button>
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleRemoveCoffeeTag(tag);
-                      }}
-                      className="ml-1 w-3.5 h-3.5 rounded-full bg-rose-600/30 hover:bg-rose-600 text-rose-300 hover:text-white flex items-center justify-center text-[10px] font-bold cursor-pointer transition-colors"
+                      onClick={() => handleRemoveCoffeeTag(tag)}
+                      className="ml-0.5 w-3 h-3 rounded-full bg-rose-500/30 text-rose-300 flex items-center justify-center cursor-pointer"
                       title={`Remove tag "${tag}"`}
                     >
                       ×
                     </button>
-                  </div>
+                  </span>
                 ))}
-
-                {/* Add Coffee Tag */}
                 {isAddingCoffeeTag ? (
-                  <div className="inline-flex items-center space-x-1 bg-decent-dark px-2 py-0.5 rounded-lg border border-amber-500/50">
+                  <span className="inline-flex items-center space-x-1">
                     <input
                       type="text"
                       autoFocus
-                      placeholder="Coffee tag..."
+                      placeholder="Tag..."
                       value={newCoffeeTagInput}
                       onChange={(e) => setNewCoffeeTagInput(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          handleAddCoffeeTag(newCoffeeTagInput);
-                        } else if (e.key === "Escape") {
-                          setIsAddingCoffeeTag(false);
-                        }
+                        if (e.key === "Enter") handleAddCoffeeTag(newCoffeeTagInput);
+                        else if (e.key === "Escape") setIsAddingCoffeeTag(false);
                       }}
-                      className="w-20 bg-transparent text-[10.5px] text-white focus:outline-none"
+                      className={`w-16 px-1 py-0.5 rounded border ${cInput}`}
                     />
-                    <button
-                      type="button"
-                      onClick={() => handleAddCoffeeTag(newCoffeeTagInput)}
-                      className="text-amber-400 hover:text-amber-300 text-xs font-bold cursor-pointer"
-                    >
+                    <button type="button" onClick={() => handleAddCoffeeTag(newCoffeeTagInput)} className="text-amber-500 cursor-pointer">
                       <Check className="w-3 h-3" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setIsAddingCoffeeTag(false)}
-                      className="text-decent-muted hover:text-white text-xs cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
+                  </span>
                 ) : (
                   <button
                     type="button"
                     onClick={() => setIsAddingCoffeeTag(true)}
-                    className="px-2 py-0.5 text-[10.5px] font-semibold rounded-lg border border-dashed border-amber-500/40 text-amber-300/80 hover:text-amber-300 hover:border-amber-400 flex items-center space-x-1 cursor-pointer transition-all"
+                    className="px-1.5 py-0.5 rounded border border-dashed border-amber-500/40 text-amber-500 cursor-pointer flex items-center"
                   >
-                    <Plus className="w-3 h-3" />
-                    <span>Tag</span>
+                    <Plus className="w-2.5 h-2.5" />
                   </button>
                 )}
               </div>
 
-              {/* Extraction Profile Filter Chips (Wrapped with Add/Remove) */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[10px] text-cyan-400 font-semibold uppercase tracking-wider mr-1">
-                  Profile:
-                </span>
+              {/* Profile chips */}
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-cyan-500 font-bold uppercase mr-0.5">Profile:</span>
                 <button
                   type="button"
                   onClick={() => setSelectedProfile(undefined)}
-                  className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition-all cursor-pointer ${
-                    selectedProfile === undefined
-                      ? "bg-cyan-500/30 text-cyan-300 border-cyan-400 font-bold"
-                      : "bg-decent-dark text-decent-muted border-decent-border hover:border-slate-500"
+                  className={`px-1.5 py-0.5 rounded border cursor-pointer ${
+                    !selectedProfile ? "bg-cyan-500/25 border-cyan-400 text-cyan-500 font-bold" : cPillIdle
                   }`}
                 >
-                  All Profiles
+                  All
                 </button>
                 {distinctProfiles.map((p) => (
                   <button
                     key={p}
                     type="button"
                     onClick={() => setSelectedProfile(selectedProfile === p ? undefined : p)}
-                    className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition-all cursor-pointer ${
+                    className={`px-1.5 py-0.5 rounded border cursor-pointer ${
                       selectedProfile === p
-                        ? "bg-cyan-500/30 text-cyan-300 border-cyan-400 font-bold shadow-sm"
-                        : "bg-decent-dark text-decent-muted border-decent-border hover:border-slate-500"
+                        ? "bg-cyan-500/25 border-cyan-400 text-cyan-500 font-bold"
+                        : cPillIdle
                     }`}
                   >
                     {p}
                   </button>
                 ))}
                 {customProfileTags.map((tag) => (
-                  <div key={tag} className="inline-flex items-center">
+                  <span key={tag} className="inline-flex items-center">
                     <button
                       type="button"
                       onClick={() => setSelectedProfile(selectedProfile === tag ? undefined : tag)}
-                      className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition-all cursor-pointer ${
+                      className={`px-1.5 py-0.5 rounded border cursor-pointer ${
                         selectedProfile === tag
-                          ? "bg-cyan-500/30 text-cyan-300 border-cyan-400 font-bold shadow-sm"
-                          : "bg-decent-dark text-cyan-300/80 border-cyan-500/30 hover:border-cyan-500/60"
+                          ? "bg-cyan-500/25 border-cyan-400 text-cyan-500 font-bold"
+                          : cPillIdle
                       }`}
                     >
                       {tag}
                     </button>
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleRemoveProfileTag(tag);
-                      }}
-                      className="ml-1 w-3.5 h-3.5 rounded-full bg-rose-600/30 hover:bg-rose-600 text-rose-300 hover:text-white flex items-center justify-center text-[10px] font-bold cursor-pointer transition-colors"
-                      title={`Remove tag "${tag}"`}
+                      onClick={() => handleRemoveProfileTag(tag)}
+                      className="ml-0.5 w-3 h-3 rounded-full bg-rose-500/30 text-rose-300 flex items-center justify-center cursor-pointer"
                     >
                       ×
                     </button>
-                  </div>
+                  </span>
                 ))}
-
-                {/* Add Profile Tag */}
                 {isAddingProfileTag ? (
-                  <div className="inline-flex items-center space-x-1 bg-decent-dark px-2 py-0.5 rounded-lg border border-cyan-500/50">
+                  <span className="inline-flex items-center space-x-1">
                     <input
                       type="text"
                       autoFocus
-                      placeholder="Profile tag..."
+                      placeholder="Tag..."
                       value={newProfileTagInput}
                       onChange={(e) => setNewProfileTagInput(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          handleAddProfileTag(newProfileTagInput);
-                        } else if (e.key === "Escape") {
-                          setIsAddingProfileTag(false);
-                        }
+                        if (e.key === "Enter") handleAddProfileTag(newProfileTagInput);
+                        else if (e.key === "Escape") setIsAddingProfileTag(false);
                       }}
-                      className="w-20 bg-transparent text-[10.5px] text-white focus:outline-none"
+                      className={`w-16 px-1 py-0.5 rounded border ${cInput}`}
                     />
-                    <button
-                      type="button"
-                      onClick={() => handleAddProfileTag(newProfileTagInput)}
-                      className="text-cyan-400 hover:text-cyan-300 text-xs font-bold cursor-pointer"
-                    >
+                    <button type="button" onClick={() => handleAddProfileTag(newProfileTagInput)} className="text-cyan-500 cursor-pointer">
                       <Check className="w-3 h-3" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setIsAddingProfileTag(false)}
-                      className="text-decent-muted hover:text-white text-xs cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
+                  </span>
                 ) : (
                   <button
                     type="button"
                     onClick={() => setIsAddingProfileTag(true)}
-                    className="px-2 py-0.5 text-[10.5px] font-semibold rounded-lg border border-dashed border-cyan-500/40 text-cyan-300/80 hover:text-cyan-300 hover:border-cyan-400 flex items-center space-x-1 cursor-pointer transition-all"
+                    className="px-1.5 py-0.5 rounded border border-dashed border-cyan-500/40 text-cyan-500 cursor-pointer flex items-center"
                   >
-                    <Plus className="w-3 h-3" />
-                    <span>Tag</span>
+                    <Plus className="w-2.5 h-2.5" />
                   </button>
                 )}
               </div>
 
-              {/* Barista & Customer Attribution Filters */}
-              {(baristas.length > 0 || customers.length > 0) && (
-                <div className="flex items-center flex-wrap gap-1.5 pt-0.5 text-[10.5px]">
-                  {baristas.length > 0 && (
-                    <div className="flex items-center space-x-1">
-                      <span className="text-decent-muted">Barista:</span>
-                      <select
-                        value={selectedBaristaFilter}
-                        onChange={(e) => setSelectedBaristaFilter(e.target.value)}
-                        className="bg-decent-dark border border-decent-border rounded px-1.5 py-0.5 text-[10.5px] text-white focus:outline-none"
-                      >
-                        <option value="all">All Baristas</option>
-                        {activeBaristaId && <option value="mine">My Shots</option>}
-                        {baristas.map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {b.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                  {customers.length > 0 && (
-                    <div className="flex items-center space-x-1">
-                      <span className="text-decent-muted">Guest:</span>
-                      <select
-                        value={selectedCustomerFilter}
-                        onChange={(e) => setSelectedCustomerFilter(e.target.value)}
-                        className="bg-decent-dark border border-decent-border rounded px-1.5 py-0.5 text-[10.5px] text-white focus:outline-none"
-                      >
-                        <option value="all">All Drinkers</option>
-                        {customers.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.fullName}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Quality & Sort Controls */}
-              <div className="flex items-center justify-between pt-0.5 text-[11px] flex-wrap gap-y-1.5">
-                {/* Rating, Channel & Date Filters */}
-                <div className="flex items-center space-x-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setMinRating(minRating === 9.0 ? undefined : 9.0)}
-                    className={`px-2 py-0.5 rounded-md border flex items-center space-x-1 transition-all ${
-                      minRating === 9.0
-                        ? "bg-amber-500/30 text-amber-300 border-amber-400 font-bold"
-                        : "bg-decent-dark text-decent-muted border-decent-border"
-                    }`}
-                  >
-                    <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                    <span>9.0+</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setChannelFilter(channelFilter === "channeled" ? "all" : "channeled")
-                    }
-                    className={`px-2 py-0.5 rounded-md border flex items-center space-x-1 transition-all ${
-                      channelFilter === "channeled"
-                        ? "bg-rose-500/30 text-rose-300 border-rose-400 font-bold"
-                        : "bg-decent-dark text-decent-muted border-decent-border"
-                    }`}
-                  >
-                    <AlertTriangle className="w-3 h-3 text-rose-400" />
-                    <span>Channeled</span>
-                  </button>
-
-                  {/* Date Range Selector */}
-                  <div className="flex items-center space-x-0.5 bg-decent-dark border border-decent-border rounded-md p-0.5">
-                    {(
-                      [
-                        { id: "all", label: "All" },
-                        { id: "today", label: "Today" },
-                        { id: "week", label: "7d" },
-                        { id: "month", label: "30d" },
-                      ] as const
-                    ).map((r) => (
-                      <button
-                        key={r.id}
-                        type="button"
-                        onClick={() => setDateRange(r.id)}
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono transition-all ${
-                          dateRange === r.id
-                            ? "bg-amber-500/30 text-amber-300 font-bold"
-                            : "text-decent-muted hover:text-white"
-                        }`}
-                      >
-                        {r.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Sort Selector */}
-                <div className="flex items-center space-x-1.5 text-decent-muted">
-                  <span>Sort:</span>
-                  <select
-                    value={sortBy}
-                    onChange={(e) => setSortBy(e.target.value as any)}
-                    className="bg-decent-dark border border-decent-border rounded px-1.5 py-0.5 text-[10.5px] text-white focus:outline-none"
-                  >
-                    <option value="newest">Newest First</option>
-                    <option value="oldest">Oldest First</option>
-                    <option value="rating">Highest Rating</option>
-                    <option value="fastest">Fastest Extraction</option>
-                    <option value="time">Longest Extraction</option>
-                    <option value="yield">Yield Weight</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            {/* Shots List */}
-            <div className="flex-1 overflow-y-auto space-y-2.5 mt-2 pr-1">
-              {filteredShots.length === 0 ? (
-                <div className="h-48 flex flex-col items-center justify-center text-center p-4 rounded-2xl bg-decent-dark/40 border border-decent-border/40">
-                  <Coffee className="w-8 h-8 text-decent-muted mb-2 opacity-50" />
-                  <span className="text-xs font-semibold text-white">No shots match your query</span>
-                  <p className="text-[11px] text-decent-muted mt-1 max-w-xs">
-                    Try clearing filters or search terms to inspect the full dial-in archive.
-                  </p>
-                </div>
-              ) : (
-                filteredShots.map((shot) => (
-                  <div
-                    key={shot.id}
-                    className="p-3.5 rounded-2xl bg-decent-card border border-decent-border/60 hover:border-slate-500 transition-all space-y-2.5"
-                  >
-                    {/* Top Row: Date, Bean, Roaster & Rating */}
-                    <div className="flex items-start justify-between">
-                      <div className="min-w-0 pr-2">
-                        <div className="flex items-center space-x-2">
-                          <span className="text-xs font-bold text-white truncate">{shot.beanName}</span>
-                          <span className="text-[11px] text-amber-400/90 font-medium">· {shot.roaster}</span>
-                        </div>
-                        <div className="text-[10px] text-decent-muted mt-0.5 flex items-center flex-wrap gap-x-2 gap-y-0.5">
-                          <span>{shot.dateFormatted}</span>
-                          <span>·</span>
-                          <span className="text-cyan-300 font-mono">{shot.profileTitle}</span>
-                          {Boolean(shot.extras?.baristaName) && (
-                            <span className="px-1.5 py-0.2 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 font-semibold">
-                              Barista: {String(shot.extras?.baristaName)}
-                            </span>
-                          )}
-                          {Boolean(shot.extras?.customerName) && (
-                            <span className="px-1.5 py-0.2 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-semibold">
-                              Guest: {String(shot.extras?.customerName)}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Rating & Channel Badge */}
-                      <div className="flex items-center space-x-1.5 shrink-0">
-                        {shot.channelDetected && (
-                          <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 flex items-center space-x-1">
-                            <AlertTriangle className="w-2.5 h-2.5 text-rose-400" />
-                            <span>Channeled</span>
-                          </span>
-                        )}
-                        <span className="text-xs font-bold font-mono text-amber-300 px-2 py-0.5 rounded-lg bg-amber-500/20 border border-amber-500/40 flex items-center space-x-1">
-                          <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                          <span>{(shot.rating != null ? shot.rating : 5).toFixed(1)}</span>
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Middle Row: Metrics Grid + Mini Curve */}
-                    <div className="flex items-center justify-between pt-1 border-t border-decent-border/40">
-                      {/* Metric Chips */}
-                      <div className="grid grid-cols-3 gap-x-3 gap-y-1 text-[11px] font-mono">
-                        <div>
-                          <span className="text-decent-muted text-[10px]">Dose → Yield</span>
-                          <div className="text-white font-bold">
-                            {(shot.actualDose != null ? shot.actualDose : 18).toFixed(1)}g → {(shot.actualYield != null ? shot.actualYield : 36).toFixed(1)}g
-                          </div>
-                        </div>
-                        <div>
-                          <span className="text-decent-muted text-[10px]">Ratio & Time</span>
-                          <div className="text-white font-bold">
-                            1:{(shot.ratio != null ? shot.ratio : (shot.actualDose ? shot.actualYield / shot.actualDose : 2)).toFixed(2)} · {(shot.durationSeconds != null ? shot.durationSeconds : 25).toFixed(1)}s
-                          </div>
-                        </div>
-                        <div>
-                          <span className="text-decent-muted text-[10px]">Peak & Flow</span>
-                          <div className="text-white font-bold">
-                            {(shot.peakPressure != null ? shot.peakPressure : 8.0).toFixed(1)}b · {(shot.avgFlow != null ? shot.avgFlow : 2.0).toFixed(1)}ml/s
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Mini Curve Canvas */}
-                      <div className="shrink-0 ml-2" title="Green: Pressure, Cyan: Flow">
-                        <ShotMiniCurve telemetry={shot.telemetry} width={110} height={38} theme={theme} />
-                      </div>
-                    </div>
-
-                    {/* Sensory Descriptors */}
-                    {shot.tags && shot.tags.length > 0 && (
-                      <div className="flex flex-wrap gap-1">
-                        {shot.tags.map((tag) => (
-                          <span
-                            key={tag}
-                            className="text-[9.5px] px-2 py-0.2 rounded-full bg-decent-dark border border-decent-border text-decent-muted"
-                          >
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Barista Notes Preview */}
-                    {shot.baristaNotes && (
-                      <p className="text-[11px] text-decent-muted/90 italic line-clamp-1 leading-relaxed">
-                        "{shot.baristaNotes}"
-                      </p>
-                    )}
-
-                    {/* Action Buttons Bar */}
-                    <div className="flex items-center justify-between pt-2 border-t border-decent-border/40 text-xs">
-                      <div className="flex items-center space-x-1.5">
-                        {/* Golden Shot Benchmark Toggle */}
-                        {onUpdateShot && (
-                          <button
-                            type="button"
-                            onClick={() => onUpdateShot({ ...shot, isGoldenShot: !shot.isGoldenShot })}
-                            className={`px-2 py-1 rounded-lg border flex items-center space-x-1 transition-all active:scale-95 cursor-pointer ${
-                              shot.isGoldenShot
-                                ? "bg-amber-500/25 border-amber-400 text-amber-200 font-bold"
-                                : "bg-decent-dark border-decent-border text-decent-muted hover:text-amber-300"
-                            }`}
-                            title={shot.isGoldenShot ? "Remove Golden Shot mark" : "Star as Golden Shot benchmark"}
-                          >
-                            <Star className={`w-3 h-3 ${shot.isGoldenShot ? "fill-amber-400 text-amber-400" : ""}`} />
-                            <span className="hidden sm:inline">{shot.isGoldenShot ? "Golden" : "Star"}</span>
-                          </button>
-                        )}
-                        {/* Edit Shot Parameters */}
-                        <button
-                          type="button"
-                          onClick={() => handleStartEdit(shot)}
-                          className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 hover:text-white flex items-center space-x-1 transition-all active:scale-95 cursor-pointer"
-                          title="Edit beans, recipe, equipment, TDS, rating, and tasting notes"
-                        >
-                          <Pencil className="w-3 h-3 text-amber-400" />
-                          <span>Edit</span>
-                        </button>
-
-                        {/* Inspect Curve */}
-                        <button
-                          type="button"
-                          onClick={() => setInspectingShot(shot)}
-                          className="px-2.5 py-1 rounded-lg bg-decent-dark hover:bg-slate-800 border border-decent-border text-slate-200 hover:text-white flex items-center space-x-1 transition-all active:scale-95"
-                          title="Inspect full graph and dial-in details"
-                        >
-                          <Maximize2 className="w-3 h-3 text-cyan-400" />
-                          <span>Inspect</span>
-                        </button>
-
-                        {/* Set as Reference Curve on Main Graph */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectShotAsReference(shot);
-                            onClose();
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-950/40 hover:bg-emerald-900/40 border border-emerald-500/50 text-emerald-300 flex items-center space-x-1 transition-all active:scale-95"
-                          title="Load this curve as the reference shot in the Cockpit"
-                        >
-                          <Check className="w-3 h-3 text-emerald-400" />
-                          <span>Load as Reference</span>
-                        </button>
-
-                        {/* Re-dial Machine to this recipe */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onRedialShot(shot);
-                            onClose();
-                          }}
-                          className="px-2 py-1 rounded-lg bg-decent-dark hover:bg-slate-800 border border-decent-border text-amber-300 hover:text-amber-200 flex items-center space-x-1 transition-all active:scale-95"
-                          title="Adopt this bean, profile, and target dose for your next shot"
-                        >
-                          <RotateCcw className="w-3 h-3 text-amber-400" />
-                          <span>Re-dial</span>
-                        </button>
-                      </div>
-
-                      {/* Delete */}
-                      {onDeleteShot && (
-                        <button
-                          type="button"
-                          onClick={() => onDeleteShot(shot.id)}
-                          className="p-1 text-decent-muted hover:text-rose-400 transition-colors"
-                          title="Delete shot from history"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </>
-        )}
-
-        {/* VIEW 2: DETAILED SHOT INSPECTOR & CURVE VIEW */}
-        {inspectingShot && !editingShot && (
-          <div className="flex flex-col h-full space-y-3">
-            {/* Inspector Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-decent-border/60 shrink-0">
-              <button
-                type="button"
-                onClick={() => setInspectingShot(null)}
-                className="flex items-center space-x-1 text-xs text-decent-muted hover:text-white transition-colors cursor-pointer"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Back to History</span>
-              </button>
-              <div className="flex items-center space-x-2">
-                {onUpdateShot && (
-                  <button
-                    type="button"
-                    onClick={() => onUpdateShot({ ...inspectingShot, isGoldenShot: !inspectingShot.isGoldenShot })}
-                    className={`px-2.5 py-1 rounded-lg border text-xs font-semibold flex items-center space-x-1 cursor-pointer transition-all active:scale-95 ${
-                      inspectingShot.isGoldenShot
-                        ? "bg-amber-500/25 border-amber-400 text-amber-200"
-                        : "bg-slate-900 border-slate-700 text-slate-300 hover:text-amber-300"
-                    }`}
-                    title="Star as Golden Shot benchmark for live ghost overlay & first-drop comparison"
-                  >
-                    <Star className={`w-3.5 h-3.5 ${inspectingShot.isGoldenShot ? "fill-amber-400 text-amber-400" : ""}`} />
-                    <span>{inspectingShot.isGoldenShot ? "Golden ★" : "Mark Golden"}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (compareShotB) {
-                      setCompareShotB(null);
-                      return;
-                    }
-                    const golden = findGoldenShot(
-                      shots.filter((s) => s.id !== inspectingShot.id),
-                      {
-                        beanId: inspectingShot.beanId,
-                        beanName: inspectingShot.beanName,
-                        profileTitle: inspectingShot.profileTitle,
-                      }
-                    );
-                    const fallback = shots.find(
-                      (s) => s.id !== inspectingShot.id && s.telemetry && s.telemetry.length >= 2
-                    );
-                    setCompareShotB(golden || fallback || null);
-                  }}
-                  className={`px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-all active:scale-95 ${
-                    compareShotB
-                      ? "bg-sky-500/25 border-sky-400 text-sky-200"
-                      : "bg-sky-500/10 border-sky-500/40 text-sky-300 hover:bg-sky-500/20"
-                  }`}
-                  title="Compare this shot against a Golden Shot or another shot aligned at first drop"
-                >
-                  {compareShotB ? "Hide Compare" : "Compare w/ Golden ★"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleStartEdit(inspectingShot)}
-                  className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-semibold flex items-center space-x-1 cursor-pointer transition-all active:scale-95 shadow-sm"
-                  title="Edit coffee, equipment settings, TDS, rating, and notes"
-                >
-                  <Pencil className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Edit Shot</span>
-                </button>
-                <span className="text-xs font-bold text-cyan-400 font-mono uppercase tracking-wider">
-                  Shot Inspection
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="p-1.5 rounded-lg text-decent-muted hover:text-white hover:bg-decent-dark cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Coffee & Profile Title */}
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold text-white">{inspectingShot.beanName}</h3>
-                <div className="text-xs text-decent-muted">
-                  {inspectingShot.roaster} · {inspectingShot.profileTitle}
-                </div>
-              </div>
-              <div className="text-right">
-                <div className="text-xs font-mono font-bold text-amber-400">
-                  ★ {(inspectingShot.rating != null ? inspectingShot.rating : 5).toFixed(1)} / 10
-                </div>
-                <div className="text-[10px] text-decent-muted">{inspectingShot.dateFormatted}</div>
-              </div>
-            </div>
-
-            {/* Curve Channel Mode Selector */}
-            <div className="flex items-center justify-between text-xs">
-              <div className="flex items-center space-x-1 rounded-lg bg-decent-dark p-0.5 border border-decent-border">
-                <button
-                  type="button"
-                  onClick={() => setInspectCanvasTab("all")}
-                  className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-all ${
-                    inspectCanvasTab === "all" ? "bg-amber-500/30 text-amber-300 font-bold" : "text-decent-muted"
-                  }`}
-                >
-                  All Channels
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setInspectCanvasTab("pressure")}
-                  className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-all ${
-                    inspectCanvasTab === "pressure" ? "bg-emerald-500/30 text-emerald-300 font-bold" : "text-decent-muted"
-                  }`}
-                >
-                  Pressure (bar)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setInspectCanvasTab("flow")}
-                  className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-all ${
-                    inspectCanvasTab === "flow" ? "bg-cyan-500/30 text-cyan-300 font-bold" : "text-decent-muted"
-                  }`}
-                >
-                  Flow (ml/s)
-                </button>
-              </div>
-
-              <span className="text-[10px] font-mono text-decent-muted">
-                {inspectingShot.telemetry ? inspectingShot.telemetry.length : 0} data points
-              </span>
-            </div>
-
-            {/* Interactive Canvas Graph or Dual-Shot First-Drop Compare Overlay */}
-            {compareShotB && compareShotB.id !== inspectingShot.id ? (
-              <DualShotComparePanel
-                shotA={inspectingShot}
-                shotB={compareShotB}
-                allShots={shots}
-                onChangeShotB={(s) => setCompareShotB(s)}
-                onClose={() => setCompareShotB(null)}
-                theme={theme}
-              />
-            ) : (
-              <>
-                <div className="h-52 w-full rounded-2xl bg-decent-dark/90 border border-decent-border/60 overflow-hidden relative">
-                  <canvas ref={inspectCanvasRef} className="w-full h-full" />
-                </div>
-                {(() => {
-                  const exits = inferStepExitReasons(inspectingShot.telemetry || []);
-                  if (exits.length === 0) return null;
-                  return (
-                    <div className="flex flex-wrap gap-1.5">
-                      {exits.slice(0, 6).map((s) => (
-                        <span
-                          key={`${s.frameIndex}-${s.startTime}`}
-                          className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
-                            s.exitKind === "exit_condition"
-                              ? "bg-amber-500/15 border-amber-500/40 text-amber-300"
-                              : "bg-slate-800/80 border-slate-700 text-slate-300"
-                          }`}
-                        >
-                          {s.name}: {s.exitReason}
-                        </span>
-                      ))}
-                    </div>
-                  );
-                })()}
-              </>
-            )}
-
-            {/* Key Extraction Metrics Grid */}
-            <div className="grid grid-cols-4 gap-2 text-xs p-3 rounded-2xl bg-decent-dark/70 border border-decent-border/60 font-mono">
-              <div>
-                <span className="text-[10px] text-decent-muted">Input Dose</span>
-                <div className="text-white font-bold">{(inspectingShot.actualDose != null ? inspectingShot.actualDose : 18).toFixed(1)}g</div>
-              </div>
-              <div>
-                <span className="text-[10px] text-decent-muted">Final Yield</span>
-                <div className="text-white font-bold">{(inspectingShot.actualYield != null ? inspectingShot.actualYield : 36).toFixed(1)}g</div>
-              </div>
-              <div>
-                <span className="text-[10px] text-decent-muted">Brew Ratio</span>
-                <div className="text-amber-400 font-bold">1:{(inspectingShot.ratio != null ? inspectingShot.ratio : (inspectingShot.actualDose ? inspectingShot.actualYield / inspectingShot.actualDose : 2)).toFixed(2)}</div>
-              </div>
-              <div>
-                <span className="text-[10px] text-decent-muted">Shot Time</span>
-                <div className="text-white font-bold">{(inspectingShot.durationSeconds != null ? inspectingShot.durationSeconds : 25).toFixed(1)}s</div>
-              </div>
-              <div>
-                <span className="text-[10px] text-decent-muted">Peak Pressure</span>
-                <div className="text-emerald-400 font-bold">{(inspectingShot.peakPressure != null ? inspectingShot.peakPressure : 8.0).toFixed(1)} bar</div>
-              </div>
-              <div>
-                <span className="text-[10px] text-decent-muted">Avg Water Flow</span>
-                <div className="text-cyan-400 font-bold">{(inspectingShot.avgFlow != null ? inspectingShot.avgFlow : 2.0).toFixed(1)} ml/s</div>
-              </div>
-              <div>
-                <span className="text-[10px] text-decent-muted">Grind Setting</span>
-                <div className="text-white font-bold">{inspectingShot.grindSetting}</div>
-              </div>
-              <div>
-                <span className="text-[10px] text-decent-muted">Estimated EY%</span>
-                <div className="text-amber-300 font-bold">{inspectingShot.ey ? `${inspectingShot.ey}%` : "—"}</div>
-              </div>
-            </div>
-
-            {/* Channeling & Integrity Feedback */}
-            <div className="p-2.5 rounded-xl bg-decent-dark/50 border border-decent-border/50 flex items-center justify-between text-xs">
-              <span className="text-decent-muted">Puck Integrity:</span>
-              {(inspectingShot.telemetry && inspectingShot.telemetry.length >= 5
-                ? inspectingChannelEvents.length > 0
-                : inspectingShot.channelDetected) ? (
-                <span className="text-rose-400 font-bold flex items-center space-x-1">
-                  <AlertTriangle className="w-3.5 h-3.5" />
-                  <span>
-                    Channeling Detected (
-                    {inspectingShot.telemetry && inspectingShot.telemetry.length >= 5
-                      ? inspectingChannelEvents.length
-                      : inspectingShot.channelCount}{" "}
-                    events)
-                  </span>
-                </span>
-              ) : (
-                <span className="text-emerald-400 font-bold flex items-center space-x-1">
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Uniform Flow & Extraction</span>
-                </span>
-              )}
-            </div>
-
-            {/* Sensory Descriptors */}
-            {inspectingShot.tags && inspectingShot.tags.length > 0 && (
-              <div>
-                <span className="text-[10px] font-semibold text-decent-muted uppercase tracking-wider block mb-1">
-                  Flavor Descriptors & Sensory
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {inspectingShot.tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="text-xs px-2.5 py-0.5 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40 font-medium"
+              {/* Date Range + Barista/Guest */}
+              <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-500/20">
+                <div className="flex items-center space-x-0.5">
+                  {(
+                    [
+                      { id: "all", label: "All" },
+                      { id: "today", label: "Today" },
+                      { id: "week", label: "7d" },
+                      { id: "month", label: "30d" },
+                    ] as const
+                  ).map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => setDateRange(r.id)}
+                      className={`px-1.5 py-0.5 rounded font-mono cursor-pointer ${
+                        dateRange === r.id
+                          ? "bg-amber-500/30 text-amber-500 font-bold"
+                          : cMuted
+                      }`}
                     >
-                      {tag}
-                    </span>
+                      {r.label}
+                    </button>
                   ))}
                 </div>
+                {baristas.length > 0 && (
+                  <select
+                    value={selectedBaristaFilter}
+                    onChange={(e) => setSelectedBaristaFilter(e.target.value)}
+                    className={`rounded border px-1.5 py-0.5 ${cInput}`}
+                  >
+                    <option value="all">All Baristas</option>
+                    {activeBaristaId && <option value="mine">My Shots</option>}
+                    {baristas.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {customers.length > 0 && (
+                  <select
+                    value={selectedCustomerFilter}
+                    onChange={(e) => setSelectedCustomerFilter(e.target.value)}
+                    className={`rounded border px-1.5 py-0.5 ${cInput}`}
+                  >
+                    <option value="all">All Drinkers</option>
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.fullName}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
-            )}
+            </div>
+          )}
 
-            {/* Equipment & Puck Prep */}
-            {inspectingShot.equipment && (
-              <div>
-                <span className="text-[10px] font-semibold text-decent-muted uppercase tracking-wider block mb-1">
-                  Equipment & Puck Prep
-                </span>
-                <div className="p-2.5 rounded-xl bg-decent-dark/60 border border-decent-border/60 text-xs text-amber-300 font-medium flex items-center space-x-2">
-                  <Wrench className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span className="truncate">{formatEquipmentSummary(inspectingShot.equipment)}</span>
-                </div>
-              </div>
-            )}
+          {/* Grouping, Density & Sort Bar */}
+          <div className={`flex items-center justify-between gap-1.5 pb-1.5 border-b shrink-0 text-[10px] ${cBorder}`}>
+            <div className="flex items-center gap-1">
+              <span className={cMuted}>Group:</span>
+              {(
+                [
+                  { id: "none", label: "All" },
+                  { id: "day", label: "Day" },
+                  { id: "bean", label: "Bean" },
+                ] as const
+              ).map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => setGroupBy(g.id)}
+                  className={`px-1.5 py-0.5 rounded border font-semibold cursor-pointer ${
+                    groupBy === g.id
+                      ? "bg-amber-500/25 border-amber-400 text-amber-500 font-bold"
+                      : cPillIdle
+                  }`}
+                >
+                  {g.label}
+                </button>
+              ))}
+            </div>
 
-            {/* Notes */}
-            {inspectingShot.baristaNotes && (
-              <div className="flex-1 overflow-y-auto">
-                <span className="text-[10px] font-semibold text-decent-muted uppercase tracking-wider block mb-1">
-                  Barista Notes
-                </span>
-                <p className="text-xs text-white/90 bg-decent-dark/60 p-2.5 rounded-xl border border-decent-border/60 leading-relaxed italic">
-                  "{inspectingShot.baristaNotes}"
-                </p>
-              </div>
-            )}
-
-            {/* Inspector Footer Actions */}
-            <div className="pt-2 flex items-center justify-between border-t border-decent-border/60 shrink-0">
+            <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => {
-                  onRedialShot(inspectingShot);
-                  onClose();
-                }}
-                className="px-3.5 py-1.5 rounded-xl bg-decent-dark hover:bg-slate-800 border border-decent-border text-amber-300 text-xs font-semibold flex items-center space-x-1.5 transition-all"
+                onClick={() => setDensity((d) => (d === "compact" ? "cards" : "compact"))}
+                className={`p-1 rounded border cursor-pointer ${cPillIdle}`}
+                title={`Switch to ${density === "compact" ? "Card" : "Compact"} view`}
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Re-dial This Recipe</span>
+                {density === "compact" ? (
+                  <LayoutList className="w-3 h-3" />
+                ) : (
+                  <Rows3 className="w-3 h-3" />
+                )}
               </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectShotAsReference(inspectingShot);
-                  onClose();
-                }}
-                className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-slate-950 text-xs font-bold flex items-center space-x-1.5 shadow-md transition-all active:scale-95"
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                className={`rounded border px-1.5 py-0.5 text-[10px] focus:outline-none ${cInput}`}
               >
-                <Check className="w-4 h-4 stroke-[3]" />
-                <span>Load as Reference Curve</span>
-              </button>
+                <option value="newest">Newest</option>
+                <option value="oldest">Oldest</option>
+                <option value="rating">Rating</option>
+                <option value="fastest">Fastest</option>
+                <option value="time">Longest</option>
+                <option value="yield">Yield</option>
+              </select>
             </div>
           </div>
-        )}
 
-        {/* VIEW 3: EDIT SHOT DATA */}
-        {editingShot && (
-          <div className="flex flex-col h-full space-y-3">
-            {/* Edit Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-decent-border/60 shrink-0">
-              <button
-                type="button"
-                onClick={() => setEditingShot(null)}
-                className="flex items-center space-x-1 text-xs text-decent-muted hover:text-white transition-colors cursor-pointer"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>{inspectingShot ? "Back to Inspection" : "Back to History"}</span>
-              </button>
-              <span className="text-xs font-bold text-amber-400 font-mono uppercase tracking-wider flex items-center space-x-1.5">
-                <Pencil className="w-3.5 h-3.5" />
-                <span>Edit Shot Data</span>
-              </span>
-              <button
-                type="button"
-                onClick={onClose}
-                className="p-1.5 rounded-lg text-decent-muted hover:text-white hover:bg-decent-dark cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+          {/* Scrollable Grouped Shot List */}
+          <div className="flex-1 overflow-y-auto space-y-2 mt-1.5 pr-1 min-h-0">
+            {filteredShots.length === 0 ? (
+              <div className={`h-40 flex flex-col items-center justify-center text-center p-4 rounded-2xl border ${cSub}`}>
+                <Coffee className={`w-7 h-7 mb-1.5 opacity-50 ${cMuted}`} />
+                <span className={`text-xs font-semibold ${cText}`}>No shots match your filters</span>
+                <p className={`text-[10.5px] mt-0.5 ${cMuted}`}>
+                  Try clearing search or filter chips to browse the full archive.
+                </p>
+              </div>
+            ) : (
+              groupedShots.map((group) => (
+                <div key={group.key} className="space-y-1.5">
+                  {groupBy !== "none" && (
+                    <div
+                      className={`sticky top-0 z-10 flex items-center justify-between px-2 py-0.5 rounded-md text-[10px] font-mono uppercase tracking-wider backdrop-blur-sm ${
+                        isLight
+                          ? "bg-slate-100/95 text-slate-600"
+                          : "bg-slate-950/90 text-slate-400"
+                      }`}
+                    >
+                      <span className="font-bold truncate">{group.label}</span>
+                      <span className="shrink-0 ml-2">{group.subtitle}</span>
+                    </div>
+                  )}
 
-            {/* Scrollable Form Body */}
-            <div className="flex-1 overflow-y-auto space-y-3.5 pr-1 text-xs">
-              {/* SECTION 1: Coffee Bean & Terroir */}
-              <div className="p-3.5 rounded-2xl bg-decent-dark border border-decent-border/70 space-y-2.5">
-                <div className="flex items-center space-x-2 text-amber-400 font-bold uppercase tracking-wider text-[11px]">
-                  <Coffee className="w-3.5 h-3.5" />
-                  <span>Coffee & Terroir</span>
-                </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="text-[10px] text-decent-muted block mb-1">Coffee / Lot Name</label>
-                    <input
-                      type="text"
-                      value={editBeanName}
-                      onChange={(e) => setEditBeanName(e.target.value)}
-                      placeholder="e.g. Worka Sakaro"
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-decent-surface border border-decent-border text-white text-xs focus:outline-none focus:border-amber-400"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-decent-muted block mb-1">Roaster</label>
-                    <input
-                      type="text"
-                      value={editRoaster}
-                      onChange={(e) => setEditRoaster(e.target.value)}
-                      placeholder="e.g. Sey Coffee"
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-decent-surface border border-decent-border text-white text-xs focus:outline-none focus:border-amber-400"
-                    />
-                  </div>
-                </div>
+                  {group.shots.map((shot) => {
+                    const compareIdx = compareIds.indexOf(shot.id);
+                    const isCompared = compareIdx >= 0;
+                    const compareColor = isCompared ? getShotColorHex(compareIdx, theme) : undefined;
+                    const isSelected = selectedShot?.id === shot.id && rightPaneMode === "inspect";
 
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="text-[10px] text-decent-muted block mb-1">Country / Origin</label>
-                    <input
-                      type="text"
-                      value={editCountry}
-                      onChange={(e) => setEditCountry(e.target.value)}
-                      placeholder="e.g. Ethiopia"
-                      className="w-full px-2.5 py-1 rounded-lg bg-decent-surface border border-decent-border text-white text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-decent-muted block mb-1">Process</label>
-                    <input
-                      type="text"
-                      value={editProcess}
-                      onChange={(e) => setEditProcess(e.target.value)}
-                      placeholder="e.g. Washed / Natural"
-                      className="w-full px-2.5 py-1 rounded-lg bg-decent-surface border border-decent-border text-white text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-decent-muted block mb-1">Roast Date</label>
-                    <input
-                      type="date"
-                      value={editRoastDate}
-                      onChange={(e) => setEditRoastDate(e.target.value)}
-                      className="w-full px-2 py-1 rounded-lg bg-decent-surface border border-decent-border text-white text-xs"
-                    />
-                  </div>
+                    return (
+                      <div
+                        key={shot.id}
+                        onClick={() => {
+                          setSelectedShotId(shot.id);
+                          setInspectScrubTime(null);
+                          setEditingShot(null);
+                          setRightPaneMode("inspect");
+                        }}
+                        className={`rounded-xl border transition-all cursor-pointer ${
+                          density === "compact" ? "p-2" : "p-2.5 space-y-1.5"
+                        } ${isSelected ? cRowActive : cRowIdle}`}
+                        style={
+                          isCompared && !isSelected
+                            ? { borderColor: compareColor }
+                            : undefined
+                        }
+                      >
+                        <div className="flex items-center gap-2">
+                          {/* Color-coded Compare Checkbox (#1..#5) */}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleCompare(shot.id);
+                            }}
+                            className={`w-6 h-6 rounded-lg border flex items-center justify-center text-[10px] font-mono font-bold shrink-0 cursor-pointer transition-all ${
+                              isCompared
+                                ? "text-slate-950 border-transparent shadow-sm"
+                                : isLight
+                                ? "bg-slate-50 border-slate-300 text-slate-400 hover:border-amber-500 hover:text-amber-600"
+                                : "bg-decent-dark border-decent-border text-slate-400 hover:border-amber-400 hover:text-amber-300"
+                            }`}
+                            style={
+                              isCompared
+                                ? { backgroundColor: compareColor }
+                                : undefined
+                            }
+                            title={
+                              isCompared
+                                ? `Shot #${compareIdx + 1} in Compare — click to remove`
+                                : `Add to Overlay Compare (up to ${MAX_COMPARE_SHOTS})`
+                            }
+                          >
+                            {isCompared ? `#${compareIdx + 1}` : "+"}
+                          </button>
+
+                          {/* Core Text Block */}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1">
+                              <div className="flex items-center gap-1 min-w-0">
+                                {shot.isGoldenShot && (
+                                  <Star className="w-3 h-3 fill-amber-400 text-amber-400 shrink-0" />
+                                )}
+                                <span className={`text-[11.5px] font-bold truncate ${cText}`}>
+                                  {shot.beanName}
+                                </span>
+                                {shot.channelDetected && (
+                                  <AlertTriangle className="w-3 h-3 text-rose-400 shrink-0" />
+                                )}
+                              </div>
+                              <span className="text-[10.5px] font-mono font-bold text-amber-500 shrink-0">
+                                ★{(shot.rating != null ? shot.rating : 5).toFixed(1)}
+                              </span>
+                            </div>
+
+                            <div className={`text-[9.5px] font-mono truncate flex items-center gap-x-1.5 ${cMuted}`}>
+                              <span className={isLight ? "text-cyan-700" : "text-cyan-300"}>
+                                {shot.profileTitle}
+                              </span>
+                              <span>·</span>
+                              <span>
+                                {(shot.actualDose ?? 18).toFixed(1)}→{(shot.actualYield ?? 0).toFixed(1)}g
+                              </span>
+                              <span>·</span>
+                              <span>{(shot.durationSeconds ?? 0).toFixed(1)}s</span>
+                              {shot.grindSetting && (
+                                <>
+                                  <span>·</span>
+                                  <span>@{shot.grindSetting}</span>
+                                </>
+                              )}
+                            </div>
+
+                            {density === "cards" && (
+                              <div className={`text-[9.5px] mt-1 flex flex-wrap items-center gap-1 ${cMuted}`}>
+                                <span>{shot.roaster}</span>
+                                <span>·</span>
+                                <span>{shot.dateFormatted}</span>
+                                {Boolean(shot.extras?.baristaName) && (
+                                  <span className="px-1 rounded bg-amber-500/15 text-amber-500 font-semibold">
+                                    {String(shot.extras?.baristaName)}
+                                  </span>
+                                )}
+                                {Boolean(shot.extras?.customerName) && (
+                                  <span className="px-1 rounded bg-cyan-500/15 text-cyan-500 font-semibold">
+                                    {String(shot.extras?.customerName)}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Mini Sparkline */}
+                          <ShotMiniCurve
+                            telemetry={shot.telemetry}
+                            width={density === "compact" ? 56 : 86}
+                            height={density === "compact" ? 24 : 32}
+                            theme={theme}
+                          />
+                        </div>
+
+                        {density === "cards" && shot.baristaNotes && (
+                          <p className={`text-[10px] italic truncate pl-8 ${cMuted}`}>
+                            "{shot.baristaNotes}"
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* RIGHT LIVE STAGE: INSPECTOR / MULTI-SHOT OVERLAY / EDIT FORM */}
+        <div
+          className={`lg:col-span-7 flex flex-col min-h-0 overflow-hidden rounded-2xl border p-3 ${
+            isLight
+              ? "bg-slate-50/70 border-slate-200"
+              : "bg-slate-950/55 border-slate-800/80"
+          }`}
+        >
+          {/* MODE 3: FULL 4-SECTION EDIT SHOT FORM */}
+          {editingShot ? (
+            <div className="flex flex-col h-full min-h-0 space-y-2.5">
+              <div className={`flex items-center justify-between pb-2 border-b shrink-0 ${cBorder}`}>
+                <button
+                  type="button"
+                  onClick={() => setEditingShot(null)}
+                  className={`flex items-center space-x-1 text-xs cursor-pointer ${cMuted} hover:text-amber-500`}
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Back to Shot</span>
+                </button>
+                <span className="text-xs font-bold text-amber-500 font-mono uppercase tracking-wider flex items-center space-x-1.5">
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Edit Shot Data</span>
+                </span>
+                <span className={`text-[10px] font-mono ${cMuted}`}>{editingShot.dateFormatted}</span>
               </div>
 
-              {/* SECTION 2: Equipment & Recipe Setpoints */}
-              <div className="p-3.5 rounded-2xl bg-decent-dark border border-decent-border/70 space-y-2.5">
-                <div className="flex items-center justify-between text-cyan-400 font-bold uppercase tracking-wider text-[11px]">
-                  <div className="flex items-center space-x-1.5">
-                    <Wrench className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>Equipment & Recipe</span>
+              <div className="flex-1 overflow-y-auto space-y-3 pr-1 text-xs min-h-0">
+                {/* SECTION 1: Coffee Bean & Terroir */}
+                <div className={`p-3 rounded-2xl border space-y-2 ${cSub}`}>
+                  <div className="flex items-center space-x-2 text-amber-500 font-bold uppercase tracking-wider text-[11px]">
+                    <Coffee className="w-3.5 h-3.5" />
+                    <span>Coffee & Terroir</span>
                   </div>
-                  <span className="font-mono text-[10px] text-decent-muted truncate max-w-[200px]">
-                    Profile: {editingShot.profileTitle}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="text-[10px] text-decent-muted block mb-1">Grinder</label>
-                    <input
-                      type="text"
-                      value={editGrinder}
-                      onChange={(e) => setEditGrinder(e.target.value)}
-                      placeholder="e.g. Lagom P64"
-                      className="w-full px-2.5 py-1 rounded-lg bg-decent-surface border border-decent-border text-white text-xs"
-                    />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className={`text-[10px] block mb-0.5 ${cMuted}`}>Coffee / Lot Name</label>
+                      <input
+                        type="text"
+                        value={editBeanName}
+                        onChange={(e) => setEditBeanName(e.target.value)}
+                        placeholder="e.g. Worka Sakaro"
+                        className={`w-full px-2 py-1 rounded-lg border text-xs ${cInput}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`text-[10px] block mb-0.5 ${cMuted}`}>Roaster</label>
+                      <input
+                        type="text"
+                        value={editRoaster}
+                        onChange={(e) => setEditRoaster(e.target.value)}
+                        placeholder="e.g. Sey Coffee"
+                        className={`w-full px-2 py-1 rounded-lg border text-xs ${cInput}`}
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="text-[10px] text-decent-muted block mb-1">Burrs</label>
-                    <input
-                      type="text"
-                      value={editBurrs}
-                      onChange={(e) => setEditBurrs(e.target.value)}
-                      placeholder="e.g. SSP 64mm Cast"
-                      className="w-full px-2.5 py-1 rounded-lg bg-decent-surface border border-decent-border text-white text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-decent-muted block mb-1">Scale</label>
-                    <input
-                      type="text"
-                      value={editScale}
-                      onChange={(e) => setEditScale(e.target.value)}
-                      placeholder="e.g. Decent Scale DS-104"
-                      className="w-full px-2.5 py-1 rounded-lg bg-decent-surface border border-decent-border text-white text-xs"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="text-[10px] text-decent-muted block mb-1">Basket</label>
-                    <input
-                      type="text"
-                      value={editBasket}
-                      onChange={(e) => setEditBasket(e.target.value)}
-                      placeholder="e.g. CB 18g, Wafo"
-                      className="w-full px-2.5 py-1 rounded-lg bg-decent-surface border border-decent-border text-white text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-decent-muted block mb-1">Grind Setting</label>
-                    <input
-                      type="text"
-                      value={editGrindSetting}
-                      onChange={(e) => setEditGrindSetting(e.target.value)}
-                      placeholder="e.g. 4.2"
-                      className="w-full px-2.5 py-1 rounded-lg bg-decent-surface border border-decent-border text-white text-xs font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-decent-muted block mb-1">Water Temp (°C)</label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={editWaterTemp}
-                      onChange={(e) => setEditWaterTemp(parseFloat(e.target.value) || 93.0)}
-                      className="w-full px-2.5 py-1 rounded-lg bg-decent-surface border border-decent-border text-white text-xs font-mono"
-                    />
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className={`text-[10px] block mb-0.5 ${cMuted}`}>Country / Origin</label>
+                      <input
+                        type="text"
+                        value={editCountry}
+                        onChange={(e) => setEditCountry(e.target.value)}
+                        placeholder="e.g. Ethiopia"
+                        className={`w-full px-2 py-1 rounded-lg border text-xs ${cInput}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`text-[10px] block mb-0.5 ${cMuted}`}>Process</label>
+                      <input
+                        type="text"
+                        value={editProcess}
+                        onChange={(e) => setEditProcess(e.target.value)}
+                        placeholder="e.g. Washed / Natural"
+                        className={`w-full px-2 py-1 rounded-lg border text-xs ${cInput}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`text-[10px] block mb-0.5 ${cMuted}`}>Roast Date</label>
+                      <input
+                        type="date"
+                        value={editRoastDate}
+                        onChange={(e) => setEditRoastDate(e.target.value)}
+                        className={`w-full px-2 py-1 rounded-lg border text-xs ${cInput}`}
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="text-[10px] text-decent-muted block mb-1">Tamper(s)</label>
-                    <input
-                      type="text"
-                      value={editTampers}
-                      onChange={(e) => setEditTampers(e.target.value)}
-                      placeholder="e.g. Normcore V4 58.5mm"
-                      className="w-full px-2.5 py-1 rounded-lg bg-decent-surface border border-decent-border text-white text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-decent-muted block mb-1">WDT Tool(s)</label>
-                    <input
-                      type="text"
-                      value={editWdt}
-                      onChange={(e) => setEditWdt(e.target.value)}
-                      placeholder="e.g. AutoComb, 0.25mm"
-                      className="w-full px-2.5 py-1 rounded-lg bg-decent-surface border border-decent-border text-white text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-decent-muted block mb-1">RDT Prep</label>
-                    <input
-                      type="text"
-                      value={editRdt}
-                      onChange={(e) => setEditRdt(e.target.value)}
-                      placeholder="e.g. 2 Sprays Mist"
-                      className="w-full px-2.5 py-1 rounded-lg bg-decent-surface border border-decent-border text-white text-xs"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 pt-1 border-t border-decent-border/40 items-center">
-                  <div>
-                    <label className="text-[10px] text-decent-muted block mb-1">Dose (g)</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={editActualDose}
-                      onChange={(e) => handleDoseChange(parseFloat(e.target.value) || 18.0)}
-                      className="w-full px-2.5 py-1 rounded-lg bg-decent-surface border border-decent-border text-white text-xs font-mono font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-decent-muted block mb-1">Actual Yield (g)</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={editActualYield}
-                      onChange={(e) => handleYieldChange(parseFloat(e.target.value) || 36.0)}
-                      className="w-full px-2.5 py-1 rounded-lg bg-decent-surface border border-decent-border text-white text-xs font-mono font-bold"
-                    />
-                  </div>
-                  <div className="pt-2 text-center">
-                    <span className="text-[10px] text-decent-muted block uppercase">Ratio</span>
-                    <span className="text-amber-400 font-mono font-bold text-sm">
-                      1:{editActualDose > 0 ? (editActualYield / editActualDose).toFixed(2) : "2.0"}
+                {/* SECTION 2: Equipment & Recipe */}
+                <div className={`p-3 rounded-2xl border space-y-2 ${cSub}`}>
+                  <div className="flex items-center justify-between text-cyan-500 font-bold uppercase tracking-wider text-[11px]">
+                    <div className="flex items-center space-x-1.5">
+                      <Wrench className="w-3.5 h-3.5" />
+                      <span>Equipment & Recipe</span>
+                    </div>
+                    <span className={`font-mono text-[10px] truncate max-w-[220px] ${cMuted}`}>
+                      {editingShot.profileTitle}
                     </span>
                   </div>
-                </div>
-              </div>
-
-              {/* SECTION 3: Refractometer & Extraction Metrics (TDS & EY) */}
-              <div className="p-3.5 rounded-2xl bg-decent-dark border border-decent-border/70 space-y-2.5">
-                <div className="flex items-center justify-between text-emerald-400 font-bold uppercase tracking-wider text-[11px]">
-                  <span>Refractometer & Extraction</span>
-                  <span className="font-mono text-[10px] text-decent-muted">
-                    EY% = (Yield × TDS) / Dose
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3 items-center">
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-[10px] text-decent-muted">TDS (%)</label>
-                      <span className="font-mono font-bold text-cyan-400 text-xs">
-                        {editTds.toFixed(1)}%
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className={`text-[10px] block mb-0.5 ${cMuted}`}>Grinder</label>
+                      <input
+                        type="text"
+                        value={editGrinder}
+                        onChange={(e) => setEditGrinder(e.target.value)}
+                        placeholder="e.g. Lagom P64"
+                        className={`w-full px-2 py-1 rounded-lg border text-xs ${cInput}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`text-[10px] block mb-0.5 ${cMuted}`}>Burrs</label>
+                      <input
+                        type="text"
+                        value={editBurrs}
+                        onChange={(e) => setEditBurrs(e.target.value)}
+                        placeholder="e.g. SSP 64mm Cast"
+                        className={`w-full px-2 py-1 rounded-lg border text-xs ${cInput}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`text-[10px] block mb-0.5 ${cMuted}`}>Scale</label>
+                      <input
+                        type="text"
+                        value={editScale}
+                        onChange={(e) => setEditScale(e.target.value)}
+                        placeholder="e.g. Decent Scale"
+                        className={`w-full px-2 py-1 rounded-lg border text-xs ${cInput}`}
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className={`text-[10px] block mb-0.5 ${cMuted}`}>Basket</label>
+                      <input
+                        type="text"
+                        value={editBasket}
+                        onChange={(e) => setEditBasket(e.target.value)}
+                        placeholder="e.g. CB 18g"
+                        className={`w-full px-2 py-1 rounded-lg border text-xs ${cInput}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`text-[10px] block mb-0.5 ${cMuted}`}>Grind Setting</label>
+                      <input
+                        type="text"
+                        value={editGrindSetting}
+                        onChange={(e) => setEditGrindSetting(e.target.value)}
+                        placeholder="e.g. 4.2"
+                        className={`w-full px-2 py-1 rounded-lg border text-xs font-mono ${cInput}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`text-[10px] block mb-0.5 ${cMuted}`}>Water Temp (°C)</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={editWaterTemp}
+                        onChange={(e) => setEditWaterTemp(parseFloat(e.target.value) || 93.0)}
+                        className={`w-full px-2 py-1 rounded-lg border text-xs font-mono ${cInput}`}
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2">
+                    <div>
+                      <label className={`text-[10px] block mb-0.5 ${cMuted}`}>Tamper(s)</label>
+                      <input
+                        type="text"
+                        value={editTampers}
+                        onChange={(e) => setEditTampers(e.target.value)}
+                        placeholder="Normcore V4"
+                        className={`w-full px-2 py-1 rounded-lg border text-xs ${cInput}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`text-[10px] block mb-0.5 ${cMuted}`}>Distributor(s)</label>
+                      <input
+                        type="text"
+                        value={editDistributors}
+                        onChange={(e) => setEditDistributors(e.target.value)}
+                        placeholder="OCD"
+                        className={`w-full px-2 py-1 rounded-lg border text-xs ${cInput}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`text-[10px] block mb-0.5 ${cMuted}`}>WDT Tool(s)</label>
+                      <input
+                        type="text"
+                        value={editWdt}
+                        onChange={(e) => setEditWdt(e.target.value)}
+                        placeholder="AutoComb"
+                        className={`w-full px-2 py-1 rounded-lg border text-xs ${cInput}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`text-[10px] block mb-0.5 ${cMuted}`}>RDT Prep</label>
+                      <input
+                        type="text"
+                        value={editRdt}
+                        onChange={(e) => setEditRdt(e.target.value)}
+                        placeholder="2 Sprays"
+                        className={`w-full px-2 py-1 rounded-lg border text-xs ${cInput}`}
+                      />
+                    </div>
+                  </div>
+                  <div className={`grid grid-cols-3 gap-2 pt-1.5 border-t items-center ${cBorder}`}>
+                    <div>
+                      <label className={`text-[10px] block mb-0.5 ${cMuted}`}>Dose (g)</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={editActualDose}
+                        onChange={(e) => handleDoseChange(parseFloat(e.target.value) || 18.0)}
+                        className={`w-full px-2 py-1 rounded-lg border text-xs font-mono font-bold ${cInput}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`text-[10px] block mb-0.5 ${cMuted}`}>Actual Yield (g)</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={editActualYield}
+                        onChange={(e) => handleYieldChange(parseFloat(e.target.value) || 36.0)}
+                        className={`w-full px-2 py-1 rounded-lg border text-xs font-mono font-bold ${cInput}`}
+                      />
+                    </div>
+                    <div className="pt-2 text-center">
+                      <span className={`text-[10px] block uppercase ${cMuted}`}>Ratio</span>
+                      <span className="text-amber-500 font-mono font-bold text-sm">
+                        1:{editActualDose > 0 ? (editActualYield / editActualDose).toFixed(2) : "2.0"}
                       </span>
                     </div>
-                    <input
-                      type="range"
-                      min="6.0"
-                      max="14.0"
-                      step="0.1"
-                      value={editTds}
-                      onChange={(e) => handleTdsChange(parseFloat(e.target.value))}
-                      className="w-full accent-cyan-400 h-1.5 rounded bg-decent-surface cursor-pointer"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-[10px] text-decent-muted">Extraction Yield (EY%)</label>
-                      <span className="font-mono font-bold text-amber-300 text-xs">
-                        {editEy.toFixed(2)}%
-                      </span>
-                    </div>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={editEy}
-                      onChange={(e) => setEditEy(parseFloat(e.target.value) || 0)}
-                      className="w-full px-2.5 py-1 rounded-lg bg-decent-surface border border-decent-border text-white text-xs font-mono font-bold"
-                    />
                   </div>
                 </div>
-              </div>
 
-              {/* SECTION 4: Sensory Tasting Notes & Rating */}
-              <div className="p-3.5 rounded-2xl bg-decent-dark border border-decent-border/70 space-y-2.5">
-                <div className="flex items-center justify-between text-amber-400 font-bold uppercase tracking-wider text-[11px]">
-                  <span>Sensory Descriptors & Rating</span>
-                  <div className="flex items-center space-x-1 text-amber-400">
-                    <Star className="w-3.5 h-3.5 fill-amber-400" />
-                    <span className="font-mono font-bold text-sm text-white">
+                {/* SECTION 3: Refractometer & Extraction */}
+                <div className={`p-3 rounded-2xl border space-y-2 ${cSub}`}>
+                  <div className="flex items-center justify-between text-emerald-500 font-bold uppercase tracking-wider text-[11px]">
+                    <span>Refractometer & Extraction</span>
+                    <span className={`font-mono text-[10px] ${cMuted}`}>
+                      EY% = (Yield × TDS) / Dose
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 items-center">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className={`text-[10px] ${cMuted}`}>TDS (%)</label>
+                        <span className="font-mono font-bold text-cyan-500 text-xs">
+                          {editTds.toFixed(1)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="6.0"
+                        max="14.0"
+                        step="0.1"
+                        value={editTds}
+                        onChange={(e) => handleTdsChange(parseFloat(e.target.value))}
+                        className="w-full accent-cyan-400 h-1.5 rounded cursor-pointer"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className={`text-[10px] ${cMuted}`}>Extraction Yield (EY%)</label>
+                        <span className="font-mono font-bold text-amber-500 text-xs">
+                          {editEy.toFixed(2)}%
+                        </span>
+                      </div>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={editEy}
+                        onChange={(e) => setEditEy(parseFloat(e.target.value) || 0)}
+                        className={`w-full px-2 py-1 rounded-lg border text-xs font-mono font-bold ${cInput}`}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* SECTION 4: Sensory Descriptors & Rating */}
+                <div className={`p-3 rounded-2xl border space-y-2 ${cSub}`}>
+                  <div className="flex items-center justify-between text-amber-500 font-bold uppercase tracking-wider text-[11px]">
+                    <span>Sensory Descriptors & Rating</span>
+                    <span className={`font-mono font-bold text-sm flex items-center gap-1 ${cText}`}>
+                      <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
                       {editRating.toFixed(1)} / 10
                     </span>
                   </div>
-                </div>
-
-                {/* Rating Slider */}
-                <div>
                   <input
                     type="range"
                     min="0.0"
@@ -1726,32 +2036,26 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
                     step="0.5"
                     value={editRating}
                     onChange={(e) => setEditRating(parseFloat(e.target.value))}
-                    className="w-full accent-amber-400 h-1.5 rounded bg-decent-surface cursor-pointer"
+                    className="w-full accent-amber-400 h-1.5 rounded cursor-pointer"
                   />
-                </div>
-
-                {/* Tasting Tags */}
-                <div>
-                  <label className="text-[10px] text-decent-muted block mb-1">Flavor Tags</label>
-                  <div className="flex flex-wrap gap-1.5 mb-2">
+                  <div className="flex flex-wrap gap-1.5">
                     {editTags.map((tag) => (
                       <span
                         key={tag}
-                        className="inline-flex items-center space-x-1 text-xs px-2.5 py-0.5 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                        className="inline-flex items-center space-x-1 text-xs px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-500 border border-amber-500/40"
                       >
                         <span>{tag}</span>
                         <button
                           type="button"
                           onClick={() => handleRemoveEditTag(tag)}
-                          className="hover:text-rose-400 text-amber-400 font-bold ml-1 cursor-pointer"
+                          className="hover:text-rose-400 font-bold ml-1 cursor-pointer"
                         >
                           ×
                         </button>
                       </span>
                     ))}
-
                     {isAddingEditTag ? (
-                      <div className="inline-flex items-center space-x-1 bg-decent-surface px-2 py-0.5 rounded-lg border border-amber-400">
+                      <span className="inline-flex items-center space-x-1">
                         <input
                           type="text"
                           autoFocus
@@ -1759,102 +2063,703 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
                           value={newEditTagInput}
                           onChange={(e) => setNewEditTagInput(e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              handleAddEditTag(newEditTagInput);
-                            } else if (e.key === "Escape") {
-                              setIsAddingEditTag(false);
-                            }
+                            if (e.key === "Enter") handleAddEditTag(newEditTagInput);
+                            else if (e.key === "Escape") setIsAddingEditTag(false);
                           }}
-                          className="w-20 bg-transparent text-xs text-white focus:outline-none"
+                          className={`w-20 px-1.5 py-0.5 rounded border text-xs ${cInput}`}
                         />
-                        <button
-                          type="button"
-                          onClick={() => handleAddEditTag(newEditTagInput)}
-                          className="text-amber-400 hover:text-amber-300 font-bold"
-                        >
+                        <button type="button" onClick={() => handleAddEditTag(newEditTagInput)} className="text-amber-500 cursor-pointer">
                           <Check className="w-3 h-3" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setIsAddingEditTag(false)}
-                          className="text-decent-muted hover:text-white"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </div>
+                      </span>
                     ) : (
                       <button
                         type="button"
                         onClick={() => setIsAddingEditTag(true)}
-                        className="px-2 py-0.5 rounded-lg border border-dashed border-amber-500/40 text-amber-300 hover:text-amber-200 text-xs flex items-center space-x-1 cursor-pointer"
+                        className="px-2 py-0.5 rounded-lg border border-dashed border-amber-500/40 text-amber-500 text-xs flex items-center space-x-1 cursor-pointer"
                       >
                         <Plus className="w-3 h-3" />
                         <span>Add Tag</span>
                       </button>
                     )}
                   </div>
-
-                  {/* Quick Preset Suggestion Chips */}
                   <div className="flex flex-wrap gap-1">
-                    {["Sweet", "Bright", "Floral", "Fruity", "Chocolate", "Clean", "Complex", "Juicy", "Balanced"].map((suggestion) => (
-                      <button
-                        key={suggestion}
-                        type="button"
-                        onClick={() => handleAddEditTag(suggestion)}
-                        className={`text-[9.5px] px-2 py-0.5 rounded-md border transition-all cursor-pointer ${
-                          editTags.includes(suggestion)
-                            ? "bg-amber-500/30 text-amber-300 border-amber-400 font-semibold"
-                            : "bg-decent-surface text-decent-muted border-decent-border/60 hover:text-slate-200"
-                        }`}
-                      >
-                        +{suggestion}
-                      </button>
-                    ))}
+                    {["Sweet", "Bright", "Floral", "Fruity", "Chocolate", "Clean", "Complex", "Juicy", "Balanced"].map(
+                      (s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => handleAddEditTag(s)}
+                          className={`text-[9.5px] px-2 py-0.5 rounded-md border cursor-pointer ${
+                            editTags.includes(s)
+                              ? "bg-amber-500/30 text-amber-500 border-amber-400 font-semibold"
+                              : cPillIdle
+                          }`}
+                        >
+                          +{s}
+                        </button>
+                      )
+                    )}
                   </div>
-                </div>
-
-                {/* Barista Notes */}
-                <div>
-                  <label className="text-[10px] text-decent-muted block mb-1">Barista Notes</label>
                   <textarea
                     rows={2}
                     value={editBaristaNotes}
                     onChange={(e) => setEditBaristaNotes(e.target.value)}
                     placeholder="Describe puck prep, channel resistance, mouthfeel, or finish..."
-                    className="w-full px-2.5 py-1.5 rounded-xl bg-decent-surface border border-decent-border text-white text-xs focus:outline-none focus:border-amber-400"
+                    className={`w-full px-2.5 py-1.5 rounded-xl border text-xs ${cInput}`}
                   />
                 </div>
               </div>
-            </div>
 
-            {/* Edit Footer Actions */}
-            <div className="pt-2 flex items-center justify-between border-t border-decent-border/60 shrink-0">
-              <button
-                type="button"
-                onClick={() => setEditingShot(null)}
-                className="px-3.5 py-1.5 rounded-xl bg-decent-dark hover:bg-slate-800 border border-decent-border text-decent-muted hover:text-white text-xs font-semibold cursor-pointer transition-all"
-              >
-                Cancel
-              </button>
-
-              <button
-                type="button"
-                onClick={handleSaveEdit}
-                className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-slate-950 text-xs font-bold flex items-center space-x-1.5 shadow-md transition-all active:scale-95 cursor-pointer"
-              >
-                <Check className="w-4 h-4 stroke-[3]" />
-                <span>{showSavedToast ? "✓ Saved to Decaid History & DYE2!" : "Save & Sync to Decaid & DYE2"}</span>
-              </button>
+              <div className={`pt-2 flex items-center justify-between border-t shrink-0 ${cBorder}`}>
+                <button
+                  type="button"
+                  onClick={() => setEditingShot(null)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${cPillIdle}`}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveEdit}
+                  className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-slate-950 text-xs font-bold flex items-center space-x-1.5 shadow-md cursor-pointer"
+                >
+                  <Check className="w-4 h-4 stroke-[3]" />
+                  <span>
+                    {showSavedToast ? "✓ Saved to Decaid & DYE2!" : "Save & Sync to Decaid & DYE2"}
+                  </span>
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          ) : (
+            /* RIGHT STAGE TABS: INSPECT vs OVERLAY COMPARE */
+            <>
+              <div className={`flex flex-wrap items-center justify-between gap-2 pb-2 mb-2 border-b shrink-0 ${cBorder}`}>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setRightPaneMode("inspect")}
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-all ${
+                      rightPaneMode === "inspect"
+                        ? isLight
+                          ? "bg-amber-50 border-amber-500 text-amber-800 font-bold"
+                          : "bg-amber-500/20 border-amber-400 text-amber-200 font-bold"
+                        : cPillIdle
+                    }`}
+                  >
+                    Inspect Shot
+                  </button>
+                  <button
+                    type="button"
+                    disabled={compareShots.length < 2}
+                    onClick={() => setRightPaneMode("compare")}
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-semibold flex items-center space-x-1 cursor-pointer transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
+                      rightPaneMode === "compare"
+                        ? isLight
+                          ? "bg-cyan-50 border-cyan-500 text-cyan-800 font-bold"
+                          : "bg-cyan-500/20 border-cyan-400 text-cyan-200 font-bold"
+                        : cPillIdle
+                    }`}
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>Overlay Compare ({compareShots.length})</span>
+                  </button>
+                </div>
+
+                {rightPaneMode === "inspect" && filteredShots.length > 1 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={selectedShotIndex <= 0}
+                      onClick={() => handleSelectPrevNext(-1)}
+                      className={`p-1 rounded-lg border cursor-pointer disabled:opacity-35 ${cPillIdle}`}
+                      title="Previous shot"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <span className={`text-[10px] font-mono px-1 ${cMuted}`}>
+                      {selectedShotIndex + 1}/{filteredShots.length}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={selectedShotIndex >= filteredShots.length - 1}
+                      onClick={() => handleSelectPrevNext(1)}
+                      className={`p-1 rounded-lg border cursor-pointer disabled:opacity-35 ${cPillIdle}`}
+                      title="Next shot"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* MODE 2: MULTI-SHOT OVERLAY COMPARATOR */}
+              {rightPaneMode === "compare" && compareShots.length >= 2 ? (
+                <div className="flex-1 overflow-y-auto pr-0.5 min-h-0">
+                  <MultiShotComparePanel
+                    shots={compareShots}
+                    baselineId={effectiveBaselineId}
+                    onChangeBaseline={(id) => setBaselineShotId(id)}
+                    onRemoveShot={handleRemoveCompareShot}
+                    onClearAll={handleClearCompare}
+                    theme={theme}
+                  />
+                </div>
+              ) : selectedShot ? (
+                /* MODE 1: SINGLE-SHOT INSPECTOR */
+                <div className="flex-1 overflow-y-auto pr-1 space-y-2.5 min-h-0">
+                  {/* Shot Identity Header */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {selectedShot.isGoldenShot && (
+                          <Star className="w-4 h-4 fill-amber-400 text-amber-400 shrink-0" />
+                        )}
+                        <h3 className={`text-sm font-bold truncate ${cText}`}>
+                          {selectedShot.beanName}
+                        </h3>
+                        <span className="text-xs text-amber-500 font-medium">
+                          · {selectedShot.roaster}
+                        </span>
+                      </div>
+                      <div className={`text-[10.5px] font-mono flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 ${cMuted}`}>
+                        <span className={isLight ? "text-cyan-700 font-semibold" : "text-cyan-300 font-semibold"}>
+                          {selectedShot.profileTitle}
+                        </span>
+                        <span>· {selectedShot.dateFormatted}</span>
+                        {Boolean(selectedShot.extras?.baristaName) && (
+                          <span className="px-1.5 py-0.2 rounded bg-amber-500/15 border border-amber-500/30 text-amber-500 font-semibold">
+                            Barista: {String(selectedShot.extras?.baristaName)}
+                          </span>
+                        )}
+                        {Boolean(selectedShot.extras?.customerName) && (
+                          <span className="px-1.5 py-0.2 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-500 font-semibold">
+                            Guest: {String(selectedShot.extras?.customerName)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-xs font-mono font-bold text-amber-500">
+                        ★ {(selectedShot.rating != null ? selectedShot.rating : 5).toFixed(1)} / 10
+                      </div>
+                      <div className={`text-[9.5px] font-mono ${cMuted}`}>
+                        {selectedShot.telemetry?.length || 0} pts
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Cockpit-style Channel Visibility Pills */}
+                  <div
+                    className={`flex flex-wrap items-center gap-1 py-1 px-1.5 rounded-xl border text-[9.5px] font-mono ${
+                      isLight
+                        ? "bg-white border-slate-300"
+                        : "bg-decent-dark/70 border-decent-border/40"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleInspectSeries("pressure")}
+                      className={`flex items-center space-x-1 px-1.5 py-0.5 rounded-md border cursor-pointer transition-all ${
+                        inspectVisibility.pressure
+                          ? "bg-emerald-500/20 border-emerald-500/60 text-emerald-500 font-bold"
+                          : cLegendOff
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${inspectVisibility.pressure ? "bg-emerald-500" : "bg-gray-500"}`} />
+                      <span>Pressure (0-9b)</span>
+                      {inspectVisibility.pressure ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleInspectSeries("waterFlow")}
+                      className={`flex items-center space-x-1 px-1.5 py-0.5 rounded-md border cursor-pointer transition-all ${
+                        inspectVisibility.waterFlow
+                          ? "bg-sky-500/20 border-sky-500/60 text-sky-500 font-bold"
+                          : cLegendOff
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${inspectVisibility.waterFlow ? "bg-sky-400" : "bg-gray-500"}`} />
+                      <span>Flow (ml/s)</span>
+                      {inspectVisibility.waterFlow ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleInspectSeries("weightFlow")}
+                      className={`flex items-center space-x-1 px-1.5 py-0.5 rounded-md border cursor-pointer transition-all ${
+                        inspectVisibility.weightFlow
+                          ? isLight
+                            ? "bg-amber-100 border-amber-700/60 text-amber-900 font-bold"
+                            : "bg-amber-950/40 border-amber-800/80 text-amber-500 font-bold"
+                          : cLegendOff
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${inspectVisibility.weightFlow ? "bg-[#78350f]" : "bg-gray-500"}`} />
+                      <span>Wt Flow (g/s)</span>
+                      {inspectVisibility.weightFlow ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleInspectSeries("weight")}
+                      className={`flex items-center space-x-1 px-1.5 py-0.5 rounded-md border cursor-pointer transition-all ${
+                        inspectVisibility.weight
+                          ? "bg-purple-500/20 border-purple-500/60 text-purple-500 font-bold"
+                          : cLegendOff
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${inspectVisibility.weight ? "bg-purple-500" : "bg-gray-500"}`} />
+                      <span>Weight (g)</span>
+                      {inspectVisibility.weight ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleInspectSeries("temperature")}
+                      className={`flex items-center space-x-1 px-1.5 py-0.5 rounded-md border cursor-pointer transition-all ${
+                        inspectVisibility.temperature
+                          ? "bg-orange-500/20 border-orange-500/60 text-orange-500 font-bold"
+                          : cLegendOff
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${inspectVisibility.temperature ? "bg-orange-400" : "bg-gray-500"}`} />
+                      <span>Temp (°C)</span>
+                      {inspectVisibility.temperature ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleInspectSeries("dRdt")}
+                      className={`flex items-center space-x-1 px-1.5 py-0.5 rounded-md border cursor-pointer transition-all ${
+                        inspectVisibility.dRdt
+                          ? "bg-rose-500/20 border-rose-500/60 text-rose-500 font-bold"
+                          : cLegendOff
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${inspectVisibility.dRdt ? "bg-rose-500" : "bg-gray-500"}`} />
+                      <span>dR/dt</span>
+                      {inspectVisibility.dRdt ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleInspectSeries("channelFlags")}
+                      className={`flex items-center space-x-1 px-1.5 py-0.5 rounded-md border cursor-pointer transition-all ${
+                        inspectVisibility.channelFlags
+                          ? "bg-red-500/25 border-red-500/70 text-red-500 font-bold"
+                          : cLegendOff
+                      }`}
+                    >
+                      <AlertTriangle className="w-2.5 h-2.5" />
+                      <span>
+                        Flags
+                        {inspectVisibility.channelFlags
+                          ? ` (${inspectSensitivity === "sensitive" ? "High" : inspectSensitivity === "moderate" ? "Med" : "Low"})`
+                          : ""}
+                      </span>
+                      {inspectVisibility.channelFlags ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
+                    </button>
+
+                    {inspectVisibility.channelFlags && (
+                      <div className={`flex items-center gap-0.5 pl-1 ml-0.5 border-l ${cBorder}`}>
+                        <span className={`text-[9px] mr-0.5 ${cMuted}`}>Sens:</span>
+                        {(
+                          [
+                            { id: "sensitive", label: "High" },
+                            { id: "moderate", label: "Med" },
+                            { id: "low", label: "Low" },
+                          ] as const
+                        ).map((s) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => handleInspectSensitivityChange(s.id)}
+                            className={`px-1 py-0.2 rounded text-[9px] font-bold cursor-pointer ${
+                              inspectSensitivity === s.id
+                                ? "bg-red-500 text-white"
+                                : cMuted
+                            }`}
+                          >
+                            {s.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {selectedShot.beanName && selectedShot.profileTitle && (
+                      <div className="ml-auto">
+                        <RefPillAndPopover
+                          resolution={inspectRefResolution}
+                          alertCount={inspectDeviationAlerts.length}
+                          showOverlay={showRefOverlay}
+                          onToggleOverlay={() => setShowRefOverlay((v) => !v)}
+                          config={effectiveRefConfig}
+                          onUpdateConfig={onUpdateRefAlertConfig}
+                          registry={pinnedRefRegistry || {}}
+                          onUpdateRegistry={onUpdatePinnedRefRegistry}
+                          currentShotId={selectedShot.id}
+                          onOpenInComparator={(ids) => {
+                            const valid = ids.slice(0, MAX_COMPARE_SHOTS);
+                            if (valid.length >= 2) {
+                              setCompareIds(valid);
+                              setBaselineShotId(valid[1] || valid[0]);
+                              setRightPaneMode("compare");
+                            }
+                          }}
+                          beanName={selectedShot.beanName}
+                          profileTitle={selectedShot.profileTitle}
+                          theme={theme}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {showRefOverlay && inspectRefResolution.refShots.length > 0 && (
+                    <RefOverlayDiagnosticBar
+                      refShots={inspectRefResolution.refShots}
+                      activeAlert={activeRefAlert}
+                      alignmentShiftActive={inspectRefEnvelope?.alignmentShiftActive}
+                      currentShotId={selectedShot.id}
+                      onOpenInComparator={(ids) => {
+                        const valid = ids.slice(0, MAX_COMPARE_SHOTS);
+                        if (valid.length >= 2) {
+                          setCompareIds(valid);
+                          setBaselineShotId(valid[1] || valid[0]);
+                          setRightPaneMode("compare");
+                        }
+                      }}
+                      onClose={() => {
+                        setShowRefOverlay(false);
+                        setActiveRefAlert(null);
+                      }}
+                      theme={theme}
+                    />
+                  )}
+
+                  {/* Scrubbed Interactive Canvas */}
+                  <div className={`h-56 w-full rounded-2xl border overflow-hidden relative shrink-0 ${cSub}`}>
+                    <canvas
+                      ref={inspectCanvasRef}
+                      className="w-full h-full block cursor-crosshair touch-none"
+                      onPointerDown={(e) => handleInspectPointer(e.clientX)}
+                      onPointerMove={(e) => {
+                        if (e.buttons > 0 || e.pointerType === "mouse") {
+                          handleInspectPointer(e.clientX);
+                        }
+                      }}
+                      onPointerLeave={() => setInspectScrubTime(null)}
+                    />
+                    {inspectDeviationAlerts.length > 0 && (
+                      <FloatingDeviationBadges
+                        alerts={inspectDeviationAlerts}
+                        interactive={true}
+                        activeAlertId={showRefOverlay ? activeRefAlert?.id : null}
+                        theme={theme}
+                        onSelectAlert={(alert) => {
+                          if (showRefOverlay && activeRefAlert?.id === alert.id) {
+                            setShowRefOverlay(false);
+                            setActiveRefAlert(null);
+                          } else {
+                            setActiveRefAlert(alert);
+                            setShowRefOverlay(true);
+                          }
+                        }}
+                        getLeftPct={(t) => {
+                          const w = inspectCanvasRef.current?.clientWidth || 620;
+                          const padL = 40;
+                          const padR = inspectVisibility.weight || inspectVisibility.temperature ? 38 : 18;
+                          const plotW = Math.max(40, w - padL - padR);
+                          return ((padL + (t / inspectMaxT) * plotW) / w) * 100;
+                        }}
+                        getTopPct={(alert) => {
+                          const h = inspectCanvasRef.current?.clientHeight || 224;
+                          const padT = 18;
+                          const plotH = Math.max(40, h - padT - 26);
+                          const y =
+                            alert.metric === "pressure"
+                              ? padT + plotH - (alert.value / 12) * plotH
+                              : padT + plotH - (alert.value / 8) * plotH;
+                          return (y / h) * 100;
+                        }}
+                      />
+                    )}
+                    {inspectScrubbedSample && (
+                      <div
+                        className={`absolute top-2 left-12 px-2.5 py-1 rounded-lg border text-[10px] font-mono backdrop-blur-md pointer-events-none flex flex-wrap gap-x-2.5 ${
+                          isLight
+                            ? "bg-white/95 border-slate-300 text-slate-900 shadow"
+                            : "bg-slate-950/90 border-slate-700 text-slate-100 shadow-lg"
+                        }`}
+                      >
+                        <span className="font-bold text-amber-500">
+                          {inspectScrubbedSample.pt.timeSeconds.toFixed(1)}s
+                        </span>
+                        <span className="text-emerald-500">
+                          P {inspectScrubbedSample.pt.pressure.toFixed(1)}b
+                        </span>
+                        <span className="text-sky-500">
+                          F {inspectScrubbedSample.pt.flow.toFixed(1)}
+                        </span>
+                        <span className="text-amber-600">
+                          WF {(inspectScrubbedSample.pt.weightFlow || 0).toFixed(1)}
+                        </span>
+                        <span className="text-purple-500">
+                          W {(inspectScrubbedSample.pt.weight || 0).toFixed(1)}g
+                        </span>
+                        {inspectScrubbedSample.dRdt !== null && (
+                          <span className="text-rose-400">
+                            dR/dt {inspectScrubbedSample.dRdt.toFixed(2)}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Step Exit-Reason Badges */}
+                  {inspectingStepExits.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {inspectingStepExits.slice(0, 6).map((s) => (
+                        <span
+                          key={`${s.frameIndex}-${s.startTime}`}
+                          className={`text-[9.5px] font-mono px-2 py-0.5 rounded-full border ${
+                            s.exitKind === "exit_condition"
+                              ? "bg-amber-500/15 border-amber-500/40 text-amber-500"
+                              : isLight
+                              ? "bg-slate-100 border-slate-300 text-slate-700"
+                              : "bg-slate-800/80 border-slate-700 text-slate-300"
+                          }`}
+                        >
+                          {s.name}: {s.exitReason}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* 8-Metric Grid */}
+                  <div className={`grid grid-cols-4 gap-2 text-xs p-2.5 rounded-2xl border font-mono ${cSub}`}>
+                    <div>
+                      <span className={`text-[9.5px] ${cMuted}`}>Input Dose</span>
+                      <div className={`font-bold ${cText}`}>{(selectedShot.actualDose ?? 18).toFixed(1)}g</div>
+                    </div>
+                    <div>
+                      <span className={`text-[9.5px] ${cMuted}`}>Final Yield</span>
+                      <div className={`font-bold ${cText}`}>{(selectedShot.actualYield ?? 36).toFixed(1)}g</div>
+                    </div>
+                    <div>
+                      <span className={`text-[9.5px] ${cMuted}`}>Brew Ratio</span>
+                      <div className="text-amber-500 font-bold">
+                        1:{(selectedShot.ratio ?? (selectedShot.actualDose ? selectedShot.actualYield / selectedShot.actualDose : 2)).toFixed(2)}
+                      </div>
+                    </div>
+                    <div>
+                      <span className={`text-[9.5px] ${cMuted}`}>Shot Time</span>
+                      <div className={`font-bold ${cText}`}>{(selectedShot.durationSeconds ?? 25).toFixed(1)}s</div>
+                    </div>
+                    <div>
+                      <span className={`text-[9.5px] ${cMuted}`}>Peak Pressure</span>
+                      <div className="text-emerald-500 font-bold">{(selectedShot.peakPressure ?? 8).toFixed(1)} bar</div>
+                    </div>
+                    <div>
+                      <span className={`text-[9.5px] ${cMuted}`}>Avg Flow</span>
+                      <div className="text-sky-500 font-bold">{(selectedShot.avgFlow ?? 2).toFixed(1)} ml/s</div>
+                    </div>
+                    <div>
+                      <span className={`text-[9.5px] ${cMuted}`}>Grind</span>
+                      <div className={`font-bold ${cText}`}>{selectedShot.grindSetting || "—"}</div>
+                    </div>
+                    <div>
+                      <span className={`text-[9.5px] ${cMuted}`}>EY%</span>
+                      <div className="text-amber-500 font-bold">
+                        {selectedShot.ey ? `${selectedShot.ey}%` : "—"}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Puck Integrity Banner */}
+                  <div className={`px-2.5 py-1.5 rounded-xl border flex items-center justify-between text-xs ${cSub}`}>
+                    <span className={cMuted}>Puck Integrity ({inspectSensitivity}):</span>
+                    {(selectedShot.telemetry?.length >= 5
+                      ? inspectingChannelEvents.length > 0
+                      : selectedShot.channelDetected) ? (
+                      <span className="text-rose-500 font-bold flex items-center space-x-1">
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <span>
+                          Channeling (
+                          {selectedShot.telemetry?.length >= 5
+                            ? inspectingChannelEvents.length
+                            : selectedShot.channelCount}{" "}
+                          events)
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="text-emerald-500 font-bold flex items-center space-x-1">
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Uniform Flow & Extraction</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Equipment, Tags & Notes */}
+                  {selectedShot.equipment && (
+                    <div className={`px-2.5 py-1.5 rounded-xl border text-[11px] flex items-center space-x-2 ${cSub} text-amber-500`}>
+                      <Wrench className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{formatEquipmentSummary(selectedShot.equipment)}</span>
+                    </div>
+                  )}
+
+                  {selectedShot.tags && selectedShot.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {selectedShot.tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="text-[10.5px] px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-500 border border-amber-500/35 font-medium"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {selectedShot.baristaNotes && (
+                    <p className={`text-xs p-2.5 rounded-xl border leading-relaxed italic ${cSub} ${cText}`}>
+                      "{selectedShot.baristaNotes}"
+                    </p>
+                  )}
+
+                  {/* Actions Bar */}
+                  <div className={`pt-2 flex flex-wrap items-center justify-between gap-1.5 border-t ${cBorder}`}>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {onUpdateShot && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateShot({
+                              ...selectedShot,
+                              isGoldenShot: !selectedShot.isGoldenShot,
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold flex items-center space-x-1 cursor-pointer ${
+                            selectedShot.isGoldenShot
+                              ? "bg-amber-500/25 border-amber-400 text-amber-500"
+                              : cPillIdle
+                          }`}
+                        >
+                          <Star className={`w-3 h-3 ${selectedShot.isGoldenShot ? "fill-amber-400 text-amber-400" : ""}`} />
+                          <span>{selectedShot.isGoldenShot ? "Golden ★" : "Mark Golden"}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCompare(selectedShot.id)}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold flex items-center space-x-1 cursor-pointer ${
+                          compareIds.includes(selectedShot.id)
+                            ? "text-slate-950 border-transparent font-bold"
+                            : cPillIdle
+                        }`}
+                        style={
+                          compareIds.includes(selectedShot.id)
+                            ? { backgroundColor: getShotColorHex(compareIds.indexOf(selectedShot.id), theme) }
+                            : undefined
+                        }
+                      >
+                        <Layers className="w-3 h-3" />
+                        <span>
+                          {compareIds.includes(selectedShot.id)
+                            ? `In Compare #${compareIds.indexOf(selectedShot.id) + 1}`
+                            : "+ Compare"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleCompareVsGolden(selectedShot)}
+                        disabled={shots.length < 2}
+                        className="px-2.5 py-1 rounded-lg border bg-sky-500/15 border-sky-500/45 text-sky-500 hover:bg-sky-500/25 text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+                      >
+                        vs Golden ★
+                      </button>
+
+                      {onUpdatePinnedRefRegistry && inspectRefResolution.key && (
+                        <button
+                          type="button"
+                          onClick={handleTogglePinSelectedShot}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold flex items-center space-x-1 cursor-pointer ${
+                            isSelectedPinnedRef
+                              ? "bg-cyan-500/25 border-cyan-400 text-cyan-500 font-bold"
+                              : cPillIdle
+                          }`}
+                          title="Pin or unpin this shot in the shared (Bean + Profile) Reference Set"
+                        >
+                          <Layers className="w-3 h-3" />
+                          <span>{isSelectedPinnedRef ? "Pinned Ref" : "Pin Ref"}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleStartEdit(selectedShot)}
+                        className="px-2.5 py-1 rounded-lg border bg-amber-500/15 border-amber-500/45 text-amber-500 hover:bg-amber-500/25 text-[11px] font-semibold flex items-center space-x-1 cursor-pointer"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>Edit</span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onRedialShot(selectedShot);
+                          onClose();
+                        }}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold flex items-center space-x-1 cursor-pointer ${cPillIdle}`}
+                      >
+                        <RotateCcw className="w-3 h-3 text-amber-500" />
+                        <span>Re-dial</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectShotAsReference(selectedShot);
+                          onClose();
+                        }}
+                        className="px-3 py-1 rounded-lg bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-slate-950 text-[11px] font-bold flex items-center space-x-1 cursor-pointer shadow-sm"
+                      >
+                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                        <span>Load Reference</span>
+                      </button>
+
+                      {onDeleteShot && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteShot(selectedShot.id)}
+                          className={`p-1.5 rounded-lg border cursor-pointer hover:text-rose-400 hover:border-rose-400/50 ${cPillIdle}`}
+                          title="Delete shot"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className={`flex-1 flex flex-col items-center justify-center text-center p-6 ${cMuted}`}>
+                  <History className="w-8 h-8 mb-2 opacity-40" />
+                  <p className="text-xs font-semibold">Select a shot from the left list to inspect or compare</p>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
     </div>
   );
 
-  if (embedded) {
-    return drawerContent;
-  }
+  if (embedded) return drawerContent;
 
   return (
     <div className="fixed inset-0 z-50 flex justify-start bg-black/75 backdrop-blur-sm select-none animate-in fade-in duration-150">
