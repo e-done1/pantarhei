@@ -1,54 +1,66 @@
 # PantaRhei
 
-**PantaRhei** (`v1.1.2`) is a high-craft, data-intensive Decaid web UI skin for Decent Espresso **DE1** and **Bengle** machines. Built for home espresso enthusiasts, specialty coffee bars, roasters, and profile developers, it brings together 60 FPS live extraction physics, multi-barista & drinker (customer) profiles with two-way QR & LAN phone companion check-in, 20 illustrated Coffee Dojo & Zen Master avatars, AI voice cockpit control with instant rollback, multi-step drink workflows, cold-storage Bean Cellar physics, Light & Dark themes, independent shot-card PNG studio controls, and full ecosystem interoperability.
+**PantaRhei** (`v1.1.3`) is a high-craft, data-intensive Decaid web UI skin for Decent Espresso **DE1** and **Bengle** machines. Built for home espresso enthusiasts, specialty coffee bars, roasters, and profile developers, it brings together 60 FPS live extraction physics, a Split-Pane Shot History Studio & 2–5 shot overlay comparator, percentage-based Reference Deviation Alerts, an Option C precision ruler slider with Smart Grind clustering, a 5-pack offline Tactile Sound Library, multi-barista & drinker (customer) profiles with two-way QR & LAN phone companion check-in, 20 illustrated Coffee Dojo & Zen Master avatars, AI voice cockpit control with instant rollback, multi-step drink workflows, cold-storage Bean Cellar physics, Light & Dark themes, independent shot-card PNG studio controls, and full ecosystem interoperability.
+
+### Video Walkthroughs
+- **[PantaRhei Cockpit & Workflow Demo (1:28)](https://youtu.be/P0oZ5_JNgFs)** — Two-way QR barista & drinker check-in, `-45°C` deep-freeze aging math, live Peony/Flow extraction, post-shot summary, and settings tour.
+- **[Mobile Companion Walkthrough (0:36)](https://youtu.be/a_9yHD7cP44)** — 5-tab LAN phone companion (`Check-In`, `Planner`, `Live`, `Beans`, `Transfer`), voice cockpit control, and bag photo capture.
 
 ---
 
 ## Visual Tour & UI Showcase
 
-| Cockpit Overview: Barista/Drinker Badges & Target Curves | Light Theme Cockpit & Multi-Step Drink Workflow |
+| Cockpit Overview: `Refs (3)` Pill & Floating `Δ` Alert | Reference Band Overlay & `%` Threshold Popover |
 | :---: | :---: |
-| ![PantaRhei Cockpit & Shot Graph](screenshots/01_cockpit_idle_and_graph.png) | ![Light Theme & Drink Workflow Runner](screenshots/13_light_theme_and_drink_workflow.png) |
+| ![PantaRhei Cockpit & Floating Deviation Alert](screenshots/01_cockpit_idle_and_graph.png) | ![Reference Envelope Band & Refs Popover](screenshots/22_reference_envelope_and_popover.png) |
 
-| Live Real-Time Extraction Dashboard & Step Badges | Post-Shot Summary & Instant QR Sharing |
+| Split-Pane Shot History Studio & Channel Inspector | 2–5 Shot Overlay Comparator (`All Tech` & `1st Drop`) |
 | :---: | :---: |
-| ![Live Extraction Dashboard](screenshots/02_live_extraction_telemetry.png) | ![Post-Shot Sensory Evaluation & QR Card](screenshots/03_post_shot_summary_modal.png) |
+| ![Split-Pane Shot History Studio](screenshots/06_shot_history.png) | ![Multi-Shot Graph Overlay Comparator](screenshots/07_shot_inspection_graph.png) |
 
-| Barista Switcher Sheet (Top Frequent Baristas) | Barista Editor: 12 Coffee Dojo & 8 Zen Master Avatars |
+| Option C Precision Ruler Slider & Built-In Keypad | Settings: Reference `%` Alerts & Tactile Sound Library |
 | :---: | :---: |
-| ![Barista Switcher Sheet](screenshots/14_barista_switcher_sheet.png) | ![Barista Editor & Coffee Dojo Avatars](screenshots/14b_barista_editor_dojo_avatars.png) |
+| ![Precision Ruler Slider & Keypad](screenshots/23_precision_ruler_and_keypad.png) | ![Settings Reference Alerts & Tactile Sound Library](screenshots/24_settings_sound_and_ref_alerts.png) |
 
-| Customer (Drinker) Taste Memory, Cadence & QR | Tablet Front-Camera 2-Way QR Scanner |
+| Light Theme Cockpit & Multi-Step Drink Workflow | Live Real-Time Extraction Dashboard & Step Badges |
 | :---: | :---: |
-| ![Customers Drawer & Taste Memory](screenshots/15_customer_drawer_and_qr.png) | ![Tablet 2-Way QR Scanner Modal](screenshots/16_tablet_qr_scanner_modal.png) |
+| ![Light Theme & Drink Workflow Runner](screenshots/13_light_theme_and_drink_workflow.png) | ![Live Extraction Dashboard](screenshots/02_live_extraction_telemetry.png) |
 
-| Mobile Companion (`?view=companion`): AI Voice & Shared ID QR | Mobile Companion: Beans Cellar Camera & AI Label Scan |
+| Post-Shot Summary & Instant QR Sharing | Barista Switcher Sheet (Top Frequent Baristas) |
 | :---: | :---: |
-| ![Mobile Companion Check-In & AI Voice Tree](screenshots/20_mobile_companion_checkin_voice.png) | ![Mobile Companion Beans & Bag Scanner](screenshots/21_mobile_companion_beans_scanner.png) |
+| ![Post-Shot Sensory Evaluation & QR Card](screenshots/03_post_shot_summary_modal.png) | ![Barista Switcher Sheet](screenshots/14_barista_switcher_sheet.png) |
 
-| Settings: AI & Voice Hub, Safe Tool Permissions & APK QR | Settings: Independent Shot Card PNG Studio |
+| Barista Editor: 12 Coffee Dojo & 8 Zen Master Avatars | Customer (Drinker) Taste Memory, Cadence & QR |
 | :---: | :---: |
-| ![Settings AI & Voice Tab](screenshots/17_settings_ai_and_voice.png) | ![Settings Shot Card PNG Tab](screenshots/18_settings_shot_card_png.png) |
+| ![Barista Editor & Coffee Dojo Avatars](screenshots/14b_barista_editor_dojo_avatars.png) | ![Customers Drawer & Taste Memory](screenshots/15_customer_drawer_and_qr.png) |
 
-| Settings: Barista Roster & Admin Management | Bean Cellar: Weights, Single Doses & SCA Score |
+| Tablet Front-Camera 2-Way QR Scanner | Mobile Companion (`?view=companion`): AI Voice & Shared ID QR |
 | :---: | :---: |
-| ![Settings Baristas Tab](screenshots/19_settings_baristas_management.png) | ![Specialty Bean Inventory & Rest Tracking](screenshots/04_bean_management.png) |
+| ![Tablet 2-Way QR Scanner Modal](screenshots/16_tablet_qr_scanner_modal.png) | ![Mobile Companion Check-In & AI Voice Tree](screenshots/20_mobile_companion_checkin_voice.png) |
 
-| Recent Profiles (Editable) & A–Z Library | Historical Extraction Archive |
+| Mobile Companion: Beans Cellar Camera & AI Label Scan | Settings: AI & Voice Hub, Safe Tool Permissions & APK QR |
 | :---: | :---: |
-| ![Recent Profiles & A–Z Decaid Library](screenshots/05_profile_library.png) | ![Shot History Archive](screenshots/06_shot_history.png) |
+| ![Mobile Companion Beans & Bag Scanner](screenshots/21_mobile_companion_beans_scanner.png) | ![Settings AI & Voice Tab](screenshots/17_settings_ai_and_voice.png) |
 
-| Dedicated Shot Curve & Maximized Graph Inspector | Machine Maintenance & Pairing |
+| Settings: Independent Shot Card PNG Studio | Settings: Barista Roster & Admin Management |
 | :---: | :---: |
-| ![Shot Dial-in & Maximized Curve Inspection](screenshots/07_shot_inspection_graph.png) | ![Machine Maintenance Assistant & Pairing](screenshots/08_machine_maintenance_and_pairing.png) |
+| ![Settings Shot Card PNG Tab](screenshots/18_settings_shot_card_png.png) | ![Settings Baristas Tab](screenshots/19_settings_baristas_management.png) |
 
-| Equipment & Puck Prep Routine | DE1 Machine Connection & Setup Wizard |
+| Bean Cellar: Weights, Single Doses & SCA Score | Recent Profiles (Editable) & A–Z Library |
 | :---: | :---: |
-| ![Equipment Inventory & Puck Prep Routine](screenshots/09_equipment_management.png) | ![DE1 Connection & Setup Wizard](screenshots/10_de1_connection_modal.png) |
+| ![Specialty Bean Inventory & Rest Tracking](screenshots/04_bean_management.png) | ![Recent Profiles & A–Z Decaid Library](screenshots/05_profile_library.png) |
 
-| Simplicity Mode & 4 Quick-Shot Presets | Preset Recipe Editor (0.1g / 1g Toggle) |
+| Machine Maintenance & Pairing | Equipment & Puck Prep Routine |
 | :---: | :---: |
-| ![Simplicity Mode & 4 Quick-Shot Presets](screenshots/11_simplicity_mode_presets.png) | ![Simplicity Preset Editor](screenshots/12_simplicity_preset_editor.png) |
+| ![Machine Maintenance Assistant & Pairing](screenshots/08_machine_maintenance_and_pairing.png) | ![Equipment Inventory & Puck Prep Routine](screenshots/09_equipment_management.png) |
+
+| DE1 Machine Connection & Setup Wizard | Simplicity Mode & 4 Quick-Shot Presets |
+| :---: | :---: |
+| ![DE1 Connection & Setup Wizard](screenshots/10_de1_connection_modal.png) | ![Simplicity Mode & 4 Quick-Shot Presets](screenshots/11_simplicity_mode_presets.png) |
+
+| Preset Recipe Editor (`±0.1` / `±1` Toggle) | |
+| :---: | :---: |
+| ![Simplicity Preset Editor](screenshots/12_simplicity_preset_editor.png) | |
 
 ---
 
@@ -112,21 +124,38 @@ PantaRhei supports **two-way QR workflows** directly over your local Wi-Fi netwo
   - Set the PNG export theme (**Dark PNG** or **Light PNG**) independently from your live cockpit theme.
   - Choose graphic overlays (**Minimal**, **Coffee Emblem**, **Telemetry Grid**, **Cafe Banner**), customize top banner text, toggle the *"PantaRhei"* wordmark, upload a **Bottom-Right Logo Watermark** (resized cleanly below plot lines with adjustable opacity), toggle **Barista Name & Enlarged `26×26px` Avatar Badge** (synced to `?view=shot-card` QR links via `&ba=`) and **Customer Name** pills (`For: <First/Full Name>`—phone numbers never exported), choose which curve series and channeling sensitivity render in PNG/QR shares, and inspect a live 1200×675 preview.
 
-### 7. Live Extraction Telemetry, Water Tank Stabilization & Hardware Bridge
+### 7. Split-Pane Shot History Studio & 2–5 Shot Overlay Comparator
+- **Master-Detail History Studio**: Browse shots in a compact or card-density list grouped by **All**, **Day**, or **Bean**, paired with a live **Dial-In KPI Strip** (`N shots · Avg Xs · Avg EY% · Best ★ @ Grind`), 1-tap **`Compare Last 3`** shortcut, touch-safe search, quick filters (`Active Bean`, `Golden ★`, `9.0+`, `Clean`, `Channeled`, `My Shots`), and collapsible advanced facets.
+- **Cockpit-Style Single-Shot Inspector**: Inspect any shot with the exact same toggleable channel pills as the live cockpit (`Pressure`, `Flow`, `Wt Flow`, `Weight`, `Temp`, `dR/dt`, `Flags` + `High / Med / Low` sensitivity), scrubbed hover readouts, step exit-reason badges, `Pin Ref` & `Golden ★` toggles, and the full 4-section Edit Shot form.
+- **2–5 Shot Graph Overlay Comparator**: Select up to **5 shots** with distinct color-coded **`#1`–`#5` legend pills** (Amber, Cyan, Emerald, Violet, Rose — click to **Solo**, pick `★` Baseline, `Eye/EyeOff`, or nudge `±0.5s`). Features 4 alignment modes (`0.0s`, `1st Drop`, `Peak P`, `Profile Step`), `Color by Shot / Channel`, `P + Flow / P Only / Flow / All Tech` presets, toggleable **`ΔP` / `ΔF` deviation sub-chart**, synchronized cursor readouts, Light/Dark **"What Changed?" Diff Matrix**, and **`1280×860` comparison PNG export**.
+
+### 8. Shared Reference Envelope & Percentage-Based Deviation Alerts
+- **Quiet Until Something Drifts**: Automatically builds a reference envelope from 2–3 past shots sharing the same **`(Bean + Profile)`** pair (prioritizing **Pinned Refs → Golden Shots → clean highest-rated pulls**). Normal pulls stay visually clutter-free; meaningful drifts appear as localized floating **`ΔP`** / **`ΔF`** pills anchored right on the curve (first-drop aligned, sustained `≥ 0.8s`, capped at 3 pills).
+- **Proportional `%` Thresholds**: Thresholds scale with the local reference median so low-pressure turbo/bloom pulls (e.g., `2 bar`) stay proportionally as sensitive as `7–9 bar` pulls. Configure **`Strict (8%/12%)`**, **`Normal (12%/18%)`**, **`Relaxed (20%/28%)`**, or custom **Pressure (`±5–40%`)** and **Flow (`±5–50%`)** sliders from either the graph's **`Refs (N)` popover** or **Settings → Appearance**.
+- **Live Passive Cue vs. Static Tap-to-Overlay**: During live extraction, floating `Δ` pills stay non-interactive alongside an optional gentle dual-tone **`deviation_alert`** audio cue (disabled in Simplicity Mode). On static graphs (**Last Shot**, **Post-Shot Summary**, **History Inspector**), clicking any `Δ` pill immediately fades in the **shaded min–max envelope band**, **faint color-coded reference curves**, a diagnostic summary bar, and a 1-tap **`Open in Multi-Shot Comparator`** button.
+- **Easy Reference Curation**: Pin/unpin up to 3 shots per `(Bean + Profile)` directly from the **`Refs (N)` popover**, **`Pin to Refs`** in Post-Shot Summary, or **`Pin Ref`** in the History Inspector (synced via `decaidStore`).
+
+### 9. Precision Ruler Slider, Smart Grind Clustering & Tactile Sound Library
+- **Option C Precision Ruler Slider & Keypad**: Clicking **Dose**, **Desired Yield**, **Grind**, **Steam**, **Water**, **Flush**, **TDS**, or **Shot Rating** expands an inline constant-gap ruler (`0.1` resolution, `1× / 5× / 10×` sensitivity, flick inertia, ratio/preset quick-jumps, tap-away + 8s auto-close) with a **`⤢ Wide`** anchored flyout and built-in **`⌨` numeric keypad** — keeping `±0.1 / ±1`, `−`, and `+` buttons intact.
+- **Smart Grind Clustered Range Scanner**: Scans historical shots per grinder using 1D density clustering to filter out typo outliers and size ruler tick gaps automatically around your real operating range.
+- **Tactile Web Audio Sound Library (5 Offline Packs)**: Synthesized zero-asset Web Audio cues across **Studio Glass** (default), **Zen Woodblock**, **Mechanical Brass**, **Analog Espresso**, and **Minimal Tactile**, with distinct cues for `Button Click`, `Ruler Tick`, `Barista Loaded`, `Drinker Loaded`, `Shot Start`, `Shot End`, `Machine Ready`, `Water Low`, `Cleaning Due`, and `Ref Deviation Alert`. Supports master volume, per-event overrides with instant preview, and per-barista **`Inherit / Custom / Muted`** profiles.
+
+### 10. Live Extraction Telemetry, Water Tank Stabilization & Hardware Bridge
 - **Expected Target Pressure & Flow Curve Overlay**: Plots a subtle dotted reference curve directly from the active DE1 profile steps (`steps` pressure/flow, smooth vs. fast transitions, limiters, and exit triggers—even anchored mid-shot on live steps).
+- **Golden Shot Ghost Trace & Stop-Early / Virtual Scale Prediction**: Displays an optional faint **`Ghost ★`** trace of your starred Golden Shot during live pulls, plus learned drip-offset & virtual-scale volume prediction (`computeShotWaterInMl`) for tighter stop-at-weight consistency.
 - **Real-Time Profile Step Markers & Height-Aware Badges**: Maps live DE1 `profileFrame` indices to step names, trims pre-shot boiler warmup (`preparingForShot`) so `0.0s` starts on pouring, renders non-overlapping step lines/badges, and logs executed vs. exit-skipped steps (`Profile Steps (X/Y)`).
 - **Channeling Detection (`dR/dt`)**: Monitors puck resistance ($R = P/F^2$) derivative using true inter-frame deltas across Configurable Sensitivity (`High`, `Med`, `Low`) to flag suspected channeling events cleanly.
 - **Stabilized Water Level Monitor & Unit Cycle (`mm` / `%` / `ml`)**: Averages 5 capacitive sensor frames over a 2–5 s outlier-trimmed window (dropping min/max to ignore pump slosh while locking quickly onto genuine refills). Click the top-right water badge anytime to cycle between **mm**, **%**, and **ml**.
-- **`±0.1` / `±1.0` Dose & Yield Step Toggle**: Toggle step granularity directly on Dose and Desired Yield controls (plus preset editors) for fast jumps between 15g/18g/20g doses or 0.1g micro-dialing.
+- **`±0.1` / `±1.0` Dose & Yield Step Toggle & One-Off Toggle**: Toggle step granularity directly on Dose and Desired Yield controls, and flip **One-Off / Don't Track Next Shot** to pull guest/test shots without altering bean weights or dial-in history.
 - **Primary Scale Protection & Version-Gated BLE Recovery**: Filters non-primary BLE scales, guards against `52x`/host conflicts, warns when pulling shot without a connected scale (if profile expects Stop-at-Weight), and enables Decaid's `connectPreferredScaleEarly` scan recovery cleanly based on gateway version.
 - **Native Decaid Grinders & Smart Grind Memory**: Syncs managed grinders from `/api/v1/grinders` alongside automatic recall of your last dialed grind setting keyed by `(bean/batch, profileTitle, grinder)`.
 - **Automatic Bundled Profile Seeding**: On connecting to a fresh Decaid instance, automatically seeds all 47 curated profiles (`SEY`, `Peony`, `Push`, `Tanat`, `Niche`, `Filter 3`, etc.) as top-level originals (`parentId: null`) to `/api/v1/profiles` while respecting profiles explicitly deleted in Decaid (`?visibility=deleted`).
 - **Tablet-Friendly Search & Expandable Notes**: Profile and Bean drawers automatically compact headers while the soft touch keyboard is open so A–Z jump rails and search results stay visible, and long profile descriptions expand cleanly inline.
 
-### 8. Equipment, Coffee Bean Cellar, Backups & Maintenance
+### 11. Equipment, Coffee Bean Cellar, Backups & Maintenance
 - **Equipment & Cold Storage Catalog**: Track Grinders, Burrs, Baskets, Scales, Tampers, Distributors, WDT, RDT, and Freezers (including `-18°C` 12× and `-40°C` 50× physiological rest-aging physics), written to every shot and synced with **DYE2** (`dye2.reaplugin`) and **Visualizer.coffee**.
 - **Coffee Bean Cellar**: Multi-bag lot tracking with FIFO/batch rollover, Single-Dose canister count tracking & consistency warnings, SCA score badges (`50–100`), cloned-lot workflow, and bag photo thumbnails.
-- **Maintenance & Firmware Monitoring**: Group-head clean & descale intervals with 1-click context jump, plus live Decaid software & DE1 firmware version checks across `Stable`, `Beta`, and `Nightly` channels.
+- **Guided Cleaning & Descale Assistant & Firmware Monitoring**: Step-by-step cleaning/descale workflows with tablet safety warnings & SVG diagrams, initial-setup red-dot onboarding indicators for Gear/Maintenance/Baristas/Customers, plus live Decaid software & DE1 firmware version checks across `Stable`, `Beta`, and `Nightly` channels.
 - **Safe Deduplicated Backups & Cross-Device Push**: Settings-only or Full JSON export (with rolling auto-backups, optional customer phone anonymization, strict secret/key scrubbing, barista PIN/drink-count safe merge, direct LAN push, and phone QR backup transfer).
 
 ---
@@ -137,7 +166,7 @@ Settings uses a 2-row, 10-tab navigation bar organized into:
 
 | Row | Tab | What You Configure |
 | :---: | :--- | :--- |
-| **Row 1** | **Appearance** | Cockpit Light/Dark theme default, Home Cafe Banner title/subtitle/alignment/typography (with 68px height-fit monitor), clock color palettes, and fluid ambient shader toggle. |
+| **Row 1** | **Appearance** | Cockpit Light/Dark theme default, Home Cafe Banner title/subtitle/alignment/typography (with 68px height-fit monitor), clock color palettes, fluid ambient shader toggle, **Reference Envelope & `%` Deviation Alerts** defaults (`Strict / Normal / Relaxed`, custom `%` sliders, Live Audio Cue), and **Tactile Sound Library** (5 offline packs, master volume, per-event overrides & previews). |
 | **Row 1** | **Shot Card PNG** | Independent Dark/Light PNG export theme, graphic overlay style, custom banner text, `"PantaRhei"` branding toggle, bottom-right logo watermark + opacity, Barista/Customer attribution toggles, graph lines/sensitivity, and live 1200×675 preview. |
 | **Row 1** | **Baristas** | Full barista roster management (`Add`, `Edit`, `Switch`, `Delete`, `Make Admin`), Coffee Dojo (12) & Zen Master (8) avatars + photo cropper, 4-digit PIN setup, startup policy (`Remember Last` vs `Fixed Default`), and QR badges. |
 | **Row 1** | **Customers** | Customer (drinker) quick management, phone/name search, anonymization option for backups, drink counts, and Companion/ID QR generation. |
@@ -166,7 +195,7 @@ Decaid supports installing skins directly from GitHub Release assets:
 1. On your Decent tablet, open **Decaid Settings** $\rightarrow$ **WebUI / Skins**.
 2. Select **Install from GitHub Release** and enter:
    - **Repository**: `e-done1/pantarhei`
-   - **Tag**: Select latest release (e.g. `v1.1.2`)
+   - **Tag**: Select latest release (e.g. `v1.1.3`)
 3. Decaid will automatically download, unpack `pantarhei.zip`, and activate the skin.
 
 ### Option B: Manual ZIP Installation
@@ -203,7 +232,7 @@ Package the built assets (`index.html` must sit directly at the root of `pantarh
 - **Install dependencies**: `npm install`
 - **Decaid OpenAPI / AsyncAPI check**: `npm run check:api`
 - **TypeScript typecheck**: `npm run typecheck`
-- **Run full test suite (32 suites)**: `npm test`
+- **Run full test suite (35 suites)**: `npm test`
 - **Production build**: `npm run build`
 - **Connect to Live Decaid Tablet during Development**:
   ```bash
