@@ -67,6 +67,42 @@ export const MultiShotComparePanel: React.FC<MultiShotComparePanelProps> = ({
 
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const deltaCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [canvasResizeTick, setCanvasResizeTick] = useState(0);
+
+  // Prune stale soloId / hiddenIds / nudges when shots are removed
+  useEffect(() => {
+    const validIds = new Set(shots.map((s) => s.id));
+    setSoloId((prev) => (prev && !validIds.has(prev) ? null : prev));
+    setHiddenIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((id) => {
+        if (validIds.has(id)) next.add(id);
+        else changed = true;
+      });
+      return changed ? next : prev;
+    });
+    setNudges((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.every((k) => validIds.has(k))) return prev;
+      const next: Record<string, number> = {};
+      keys.forEach((k) => {
+        if (validIds.has(k)) next[k] = prev[k];
+      });
+      return next;
+    });
+  }, [shots]);
+
+  // Crisp canvas redraw on sidebar collapse or tablet rotation
+  useEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      setCanvasResizeTick((t) => t + 1);
+    });
+    if (mainCanvasRef.current) ro.observe(mainCanvasRef.current);
+    if (deltaCanvasRef.current) ro.observe(deltaCanvasRef.current);
+    return () => ro.disconnect();
+  }, [deltaMetric]);
 
   const sharedSteps = useMemo(() => extractSharedStepNames(shots), [shots]);
   const activeStepName = selectedStepName && sharedSteps.includes(selectedStepName)
@@ -446,6 +482,7 @@ export const MultiShotComparePanel: React.FC<MultiShotComparePanelProps> = ({
     scrubTime,
     timeDomain,
     maxWeightDomain,
+    canvasResizeTick,
     theme,
     isLight,
   ]);
@@ -527,7 +564,7 @@ export const MultiShotComparePanel: React.FC<MultiShotComparePanelProps> = ({
       ctx.lineTo(cx, padT + plotH);
       ctx.stroke();
     }
-  }, [deltaMetric, deltaSeriesList, timeDomain, scrubTime, soloId, theme, isLight]);
+  }, [deltaMetric, deltaSeriesList, timeDomain, scrubTime, soloId, canvasResizeTick, theme, isLight]);
 
   const handlePointerScrub = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -623,7 +660,7 @@ export const MultiShotComparePanel: React.FC<MultiShotComparePanelProps> = ({
               <button
                 type="button"
                 onClick={() => setSoloId((prev) => (prev === s.id ? null : s.id))}
-                title={`Click to Solo #${idx + 1} (${s.beanName} @${s.grindSetting} · ${s.actualDose.toFixed(1)}→${s.actualYield.toFixed(1)}g · ${s.durationSeconds.toFixed(0)}s · ★${(s.rating || 0).toFixed(1)})`}
+                title={`Click to Solo #${idx + 1} (${s.beanName} @${s.grindSetting || "—"} · ${(Number.isFinite(s.actualDose) ? s.actualDose : 0).toFixed(1)}→${(Number.isFinite(s.actualYield) ? s.actualYield : 0).toFixed(1)}g · ${(Number.isFinite(s.durationSeconds) ? s.durationSeconds : 0).toFixed(0)}s · ★${(Number.isFinite(s.rating) ? s.rating : 0).toFixed(1)})`}
                 className="flex items-center gap-1 cursor-pointer text-left min-w-0"
               >
                 <span
@@ -639,7 +676,7 @@ export const MultiShotComparePanel: React.FC<MultiShotComparePanelProps> = ({
                     </span>
                   )}
                   <span className={`font-mono text-[9px] hidden xl:inline ${isLight ? "text-slate-500" : "text-slate-400"}`}>
-                    {s.durationSeconds.toFixed(0)}s
+                    {(Number.isFinite(s.durationSeconds) ? s.durationSeconds : 0).toFixed(0)}s
                   </span>
                   {nudge !== 0 && (
                     <span className="font-mono text-[9px] text-amber-500">

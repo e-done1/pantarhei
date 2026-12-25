@@ -80,16 +80,21 @@ export const RefPillAndPopover: React.FC<RefPillAndPopoverProps> = ({
 
   const toggleCandidatePin = (shotId: string) => {
     if (!onUpdateRegistry || !resolution.key) return;
+    const entry = registry[resolution.key];
+    // Read existing pinned IDs from the shared registry so mutating while inspecting a pinned shot never drops it
     const currentIds =
-      resolution.mode === "pinned"
-        ? [...resolution.refShots.map((s) => s.id)]
+      entry?.mode === "pinned"
+        ? [...entry.shotIds]
         : [...resolution.refShots.map((s) => s.id)];
     const exists = currentIds.includes(shotId);
     let nextIds: string[];
     if (exists) {
       nextIds = currentIds.filter((id) => id !== shotId);
+    } else if (currentIds.length >= 3) {
+      // Swap out the oldest pinned ref when picking a 4th shot so the tap always responds
+      nextIds = [...currentIds.slice(-2), shotId];
     } else {
-      nextIds = [...currentIds, shotId].slice(0, 3);
+      nextIds = [...currentIds, shotId];
     }
     const nextReg: PinnedReferenceRegistry = { ...registry };
     if (nextIds.length === 0) {
@@ -380,7 +385,7 @@ export const RefPillAndPopover: React.FC<RefPillAndPopoverProps> = ({
                             {cand.grindSetting && <span className="opacity-70">@{cand.grindSetting}</span>}
                           </div>
                           <div className={`text-[9px] font-mono ${isLight ? "text-slate-500" : "text-slate-400"}`}>
-                            {cand.actualDose.toFixed(1)}→{cand.actualYield.toFixed(1)}g · {cand.durationSeconds.toFixed(0)}s · ★{(cand.rating || 0).toFixed(1)}
+                            {(Number.isFinite(cand.actualDose) ? cand.actualDose : 0).toFixed(1)}→{(Number.isFinite(cand.actualYield) ? cand.actualYield : 0).toFixed(1)}g · {(Number.isFinite(cand.durationSeconds) ? cand.durationSeconds : 0).toFixed(0)}s · ★{(Number.isFinite(cand.rating) ? cand.rating : 0).toFixed(1)}
                           </div>
                         </div>
                       </div>
@@ -436,7 +441,7 @@ export const FloatingDeviationBadges: React.FC<FloatingDeviationBadgesProps> = (
     <div className="absolute inset-0 pointer-events-none z-20 overflow-hidden">
       {alerts.map((alert) => {
         const left = Math.max(10, Math.min(86, getLeftPct(alert.timeSeconds)));
-        const top = Math.max(15, Math.min(78, getTopPct(alert)));
+        const top = Math.max(22, Math.min(82, getTopPct(alert)));
         const isSelected = activeAlertId === alert.id;
         const colorCls =
           alert.severity === "strong"
@@ -545,7 +550,7 @@ export const RefOverlayDiagnosticBar: React.FC<RefOverlayDiagnosticBarProps> = (
                 style={{ backgroundColor: getShotColorHex(idx, theme) }}
               />
               <span>@{s.grindSetting || "?"}</span>
-              <span className="opacity-70">{s.durationSeconds.toFixed(0)}s</span>
+              <span className="opacity-70">{(Number.isFinite(s.durationSeconds) ? s.durationSeconds : 0).toFixed(0)}s</span>
             </span>
           ))}
         </div>

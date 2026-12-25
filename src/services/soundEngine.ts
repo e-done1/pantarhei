@@ -434,15 +434,12 @@ export function playSoundEvent(
   const ctx = getAudioContext();
   if (!ctx) return;
 
-  try {
-    if (ctx.state === "suspended") {
-      void ctx.resume().catch(() => undefined);
-    }
-    const now = ctx.currentTime;
+  const scheduleNotes = (audioCtx: AudioContext) => {
+    const now = audioCtx.currentTime;
     const notes = buildPattern(event, pack, Boolean(opts?.isMajor));
     for (const note of notes) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
       osc.type = note.type || "sine";
       const t0 = now + note.delay;
       osc.frequency.setValueAtTime(note.freq, t0);
@@ -454,7 +451,7 @@ export function playSoundEvent(
       gain.gain.exponentialRampToValueAtTime(peak, t0 + Math.min(0.01, note.dur * 0.35));
       gain.gain.exponentialRampToValueAtTime(0.0001, t0 + note.dur);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(audioCtx.destination);
       osc.addEventListener(
         "ended",
         () => {
@@ -468,6 +465,30 @@ export function playSoundEvent(
       osc.start(t0);
       osc.stop(t0 + note.dur + 0.025);
     }
+  };
+
+  try {
+    if (ctx.state === "suspended") {
+      // Avoid queuing stale ticks while suspended; resume and play non-tick cues cleanly once running
+      const resumePromise = ctx.resume();
+      if (event === "ruler_tick") {
+        void resumePromise.catch(() => undefined);
+        return;
+      }
+      if (resumePromise && typeof resumePromise.then === "function") {
+        void resumePromise
+          .then(() => {
+            if (ctx.state === "running") {
+              try {
+                scheduleNotes(ctx);
+              } catch {}
+            }
+          })
+          .catch(() => undefined);
+        return;
+      }
+    }
+    scheduleNotes(ctx);
   } catch {
     // Sound is strictly progressive enhancement; never throw into UI flows.
   }

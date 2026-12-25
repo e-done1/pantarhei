@@ -149,13 +149,25 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
       }),
     [allShots, bean?.name, profileTitle, pinnedRefRegistry, effectiveRefConfig.maxRefs]
   );
+  // Memoize scalar first-drop timestamp so the reference envelope rebuilds at most once per shot
+  const liveFirstDrop = useMemo(() => {
+    for (let i = 0; i < history.length; i++) {
+      const pt = history[i];
+      if ((Number.isFinite(pt.weight) && pt.weight >= 0.5) || (Number.isFinite(pt.weightFlow) && pt.weightFlow >= 0.2)) {
+        return Number.isFinite(pt.timeSeconds) ? Math.max(0, pt.timeSeconds) : 0;
+      }
+    }
+    return 0;
+  }, [history]);
+
   const refEnvelope = useMemo(
     () =>
-      buildReferenceEnvelope(refResolution.refShots, history, {
+      buildReferenceEnvelope(refResolution.refShots, [], {
         key: refResolution.key,
         mode: refResolution.mode,
+        currentFirstDropSeconds: liveFirstDrop,
       }),
-    [refResolution, history]
+    [refResolution, liveFirstDrop]
   );
   const liveDeviationAlerts: ReferenceDeviationAlert[] = useMemo(() => {
     if (isSimplicityMode || !effectiveRefConfig.enabled) return [];
@@ -180,6 +192,8 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
     }
     const now = Date.now();
     for (const alert of liveDeviationAlerts) {
+      // Only trigger live audio cues for actively occurring deviations (avoid retroactive cues after 1st-drop shift)
+      if (safeTime - alert.endTime > 1.5) continue;
       const epKey = `${alert.metric}:${Math.round(alert.startTime / 3)}`;
       if (soundedEpisodesRef.current.has(epKey)) continue;
       if (now - lastAlertSoundMsRef.current < 4000) continue;
@@ -188,7 +202,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
       playSoundEvent("deviation_alert");
       break;
     }
-  }, [liveDeviationAlerts, isSimplicityMode, effectiveRefConfig.enabled, effectiveRefConfig.liveSoundEnabled]);
+  }, [liveDeviationAlerts, isSimplicityMode, effectiveRefConfig.enabled, effectiveRefConfig.liveSoundEnabled, safeTime]);
 
   useEffect(() => {
     const el = chartCanvasRef.current;

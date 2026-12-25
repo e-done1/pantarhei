@@ -248,6 +248,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     loadChannelSensitivity()
   );
   const [inspectScrubTime, setInspectScrubTime] = useState<number | null>(null);
+  const [inspectCanvasSize, setInspectCanvasSize] = useState({ width: 0, height: 0 });
   const inspectCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Custom Coffee and Profile Filter Tags persisted in localStorage
@@ -273,6 +274,19 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
 
   // Edit Shot state
   const [editingShot, setEditingShot] = useState<ShotRecord | null>(null);
+
+  useEffect(() => {
+    const el = inspectCanvasRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const r = entries[0]?.contentRect;
+      if (r && r.width > 0 && r.height > 0) {
+        setInspectCanvasSize({ width: Math.round(r.width), height: Math.round(r.height) });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [rightPaneMode, editingShot, selectedShotId]);
   const [editBeanName, setEditBeanName] = useState("");
   const [editRoaster, setEditRoaster] = useState("");
   const [editCountry, setEditCountry] = useState("");
@@ -1009,6 +1023,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     showRefOverlay,
     inspectRefEnvelope,
     activeRefAlert,
+    inspectCanvasSize,
     theme,
     isLight,
   ]);

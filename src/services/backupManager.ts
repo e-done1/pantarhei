@@ -25,6 +25,10 @@ import type { MachineMaintenanceConfig } from "../types/maintenance.ts";
 import type { AppTheme } from "../utils/themePalette.ts";
 import type { PngCardConfig } from "../types/pngCardConfig.ts";
 import type { DrinkCombo, DrinkWorkflow, SteamTimerPreset } from "../types/drinkWorkflow.ts";
+import type { SoundPreferences } from "./soundEngine.ts";
+import type { PinnedReferenceRegistry, ReferenceAlertConfig } from "../utils/referenceEnvelope.ts";
+import type { BarDisplayPrefs } from "../utils/barAudioAndDisplay.ts";
+import type { StopPredictionStore } from "../utils/stopPrediction.ts";
 import type { BaristaAccount, BaristaStartupPolicy } from "../types/barista.ts";
 import type { CafeHeaderConfig } from "../types/header.ts";
 import type { ScreensaverConfig } from "../types/screensaver.ts";
@@ -86,6 +90,11 @@ export function assembleBackupSettingsPayload(params: {
   drinkWorkflows?: DrinkWorkflow[];
   steamTimerPresets?: SteamTimerPreset[];
   drinkCombos?: DrinkCombo[];
+  soundPrefs?: SoundPreferences;
+  refAlertConfig?: ReferenceAlertConfig;
+  pinnedRefRegistry?: PinnedReferenceRegistry;
+  barDisplayPrefs?: BarDisplayPrefs;
+  stopPredictionStore?: StopPredictionStore;
   visualizerConfig?: Record<string, any>;
   dyeConfig?: Record<string, any>;
 }): PantaRheiSettingsPayload {
@@ -106,6 +115,11 @@ export function assembleBackupSettingsPayload(params: {
     ...(params.drinkWorkflows ? { drinkWorkflows: params.drinkWorkflows } : {}),
     ...(params.steamTimerPresets ? { steamTimerPresets: params.steamTimerPresets } : {}),
     ...(params.drinkCombos ? { drinkCombos: params.drinkCombos } : {}),
+    ...(params.soundPrefs ? { soundPrefs: params.soundPrefs } : {}),
+    ...(params.refAlertConfig ? { refAlertConfig: params.refAlertConfig } : {}),
+    ...(params.pinnedRefRegistry ? { pinnedRefRegistry: params.pinnedRefRegistry } : {}),
+    ...(params.barDisplayPrefs ? { barDisplayPrefs: params.barDisplayPrefs } : {}),
+    ...(params.stopPredictionStore ? { stopPredictionStore: params.stopPredictionStore } : {}),
     pluginSettings: {
       ...(params.visualizerConfig
         ? { visualizer: { ...params.visualizerConfig, userToken: "" } }

@@ -23,6 +23,10 @@ import type { BaristaAccount, BaristaStartupPolicy } from "./barista.ts";
 import type { CustomerProfile } from "./customer.ts";
 import type { PngCardConfig } from "./pngCardConfig.ts";
 import type { DrinkCombo, DrinkWorkflow, SteamTimerPreset } from "./drinkWorkflow.ts";
+import type { SoundPreferences } from "../services/soundEngine.ts";
+import type { PinnedReferenceRegistry, ReferenceAlertConfig } from "../utils/referenceEnvelope.ts";
+import type { BarDisplayPrefs } from "../utils/barAudioAndDisplay.ts";
+import type { StopPredictionStore } from "../utils/stopPrediction.ts";
 
 export type BackupType = "full" | "settings";
 
@@ -56,6 +60,11 @@ export interface PantaRheiSettingsPayload {
   drinkWorkflows?: DrinkWorkflow[];
   steamTimerPresets?: SteamTimerPreset[];
   drinkCombos?: DrinkCombo[];
+  soundPrefs?: SoundPreferences;
+  refAlertConfig?: ReferenceAlertConfig;
+  pinnedRefRegistry?: PinnedReferenceRegistry;
+  barDisplayPrefs?: BarDisplayPrefs;
+  stopPredictionStore?: StopPredictionStore;
 }
 
 export interface PantaRheiBackupEnvelope {

@@ -1125,11 +1125,13 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                 {openRulerKey === "grind" && (
                   <TactileRulerSlider
                     label="Grind Setting"
-                    value={
-                      Number.isFinite(parseFloat(activeGrindSetting))
-                        ? parseFloat(activeGrindSetting)
-                        : smartGrindRange.coreMin + (smartGrindRange.coreMax - smartGrindRange.coreMin) / 2
-                    }
+                    value={(() => {
+                      const normalized = (activeGrindSetting || "").trim().replace(",", ".");
+                      const parsed = parseFloat(normalized);
+                      return Number.isFinite(parsed)
+                        ? parsed
+                        : smartGrindRange.coreMin + (smartGrindRange.coreMax - smartGrindRange.coreMin) / 2;
+                    })()}
                     min={smartGrindRange.min}
                     max={smartGrindRange.max}
                     step={smartGrindRange.step}

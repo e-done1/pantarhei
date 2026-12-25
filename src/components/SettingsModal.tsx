@@ -167,7 +167,9 @@ import {
 import {
   SOUND_EVENT_META,
   SOUND_PACKS,
+  normalizeSoundPreferences,
   playSoundEvent,
+  saveSoundPreferences,
   type SoundEventId,
   type SoundPackId,
   type SoundPreferences,
@@ -232,6 +234,11 @@ import {
 import type { ChannelSensitivity, GraphSeriesVisibility } from "../utils/graphAnalytics.ts";
 import {
   REF_PRESET_THRESHOLDS,
+  normalizePinnedRefRegistry,
+  normalizeRefAlertConfig,
+  savePinnedRefRegistry,
+  saveRefAlertConfig,
+  type PinnedReferenceRegistry,
   type ReferenceAlertConfig,
   type ReferenceAlertPreset,
 } from "../utils/referenceEnvelope.ts";
@@ -315,6 +322,8 @@ interface SettingsModalProps {
   onSoundPrefsChange?: (prefs: SoundPreferences) => void;
   refAlertConfig?: ReferenceAlertConfig;
   onUpdateRefAlertConfig?: (next: ReferenceAlertConfig) => void;
+  pinnedRefRegistry?: PinnedReferenceRegistry;
+  onUpdatePinnedRefRegistry?: (next: PinnedReferenceRegistry) => void;
 }
 
 const FONT_OPTIONS = [
@@ -391,6 +400,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSoundPrefsChange,
   refAlertConfig,
   onUpdateRefAlertConfig,
+  pinnedRefRegistry,
+  onUpdatePinnedRefRegistry,
 }) => {
   // Navigation: 2-row tabs (Appearance, Shot Card PNG, Baristas, Customers, Screensaver / Equipment, Pairing, Plugins, AI & Voice, Backup)
   const [activeTab, setActiveTab] = useState<
@@ -1223,6 +1234,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       drinkWorkflows: loadDrinkWorkflowsFromStorage(),
       steamTimerPresets: loadSteamTimerPresetsFromStorage(),
       drinkCombos: loadDrinkCombosFromStorage(),
+      soundPrefs,
+      refAlertConfig,
+      pinnedRefRegistry,
+      barDisplayPrefs,
+      stopPredictionStore,
       visualizerConfig,
       dyeConfig,
     });
@@ -1455,6 +1471,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         if (Array.isArray(s.drinkCombos)) {
           saveDrinkCombosToStorage(s.drinkCombos);
           void decaidStore.set(DRINK_COMBOS_STORE_KEY, s.drinkCombos);
+        }
+        if (s.soundPrefs) {
+          const normalized = normalizeSoundPreferences(s.soundPrefs);
+          saveSoundPreferences(normalized);
+          onSoundPrefsChange?.(normalized);
+        }
+        if (s.refAlertConfig) {
+          const normalized = normalizeRefAlertConfig(s.refAlertConfig);
+          saveRefAlertConfig(normalized);
+          onUpdateRefAlertConfig?.(normalized);
+        }
+        if (s.pinnedRefRegistry) {
+          const normalized = normalizePinnedRefRegistry(s.pinnedRefRegistry);
+          savePinnedRefRegistry(normalized);
+          onUpdatePinnedRefRegistry?.(normalized);
+        }
+        if (s.barDisplayPrefs && onBarDisplayPrefsChange) {
+          onBarDisplayPrefsChange(s.barDisplayPrefs);
+        }
+        if (s.stopPredictionStore && onStopPredictionStoreChange) {
+          onStopPredictionStoreChange(s.stopPredictionStore);
         }
         if (s.pluginSettings?.visualizer) {
           const restoredVis = {

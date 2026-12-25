@@ -116,7 +116,10 @@ export function renderComparisonCardCanvas(params: ComparisonCardExportParams): 
 
     ctx.fillStyle = isLight ? "#475569" : "#94a3b8";
     ctx.font = "600 11px ui-monospace, monospace";
-    const sub = `Grind ${entry.shot.grindSetting || "—"} · ${entry.shot.actualDose.toFixed(1)}→${entry.shot.actualYield.toFixed(1)}g · ${entry.shot.durationSeconds.toFixed(1)}s`;
+    const dose = Number.isFinite(entry.shot.actualDose) ? entry.shot.actualDose : 0;
+    const yld = Number.isFinite(entry.shot.actualYield) ? entry.shot.actualYield : 0;
+    const dur = Number.isFinite(entry.shot.durationSeconds) ? entry.shot.durationSeconds : 0;
+    const sub = `Grind ${entry.shot.grindSetting || "—"} · ${dose.toFixed(1)}→${yld.toFixed(1)}g · ${dur.toFixed(1)}s`;
     ctx.fillText(sub.slice(0, 34), x + 12, legendTop + 44);
   });
 
@@ -147,7 +150,7 @@ export function renderComparisonCardCanvas(params: ComparisonCardExportParams): 
   const yP = (p: number) => plotY + plotH - (Math.max(0, Math.min(12, p)) / 12) * plotH;
   const yF = (f: number) => plotY + plotH - (Math.max(0, Math.min(8, f)) / 8) * plotH;
   const yW = (w: number) => plotY + plotH - (Math.max(0, Math.min(maxW, w)) / maxW) * plotH;
-  const yTemp = (tp: number) => plotY + plotH - (Math.max(0, Math.min(100, tp - 60)) / 40) * plotH;
+  const yTemp = (tp: number) => plotY + plotH - (Math.max(0, Math.min(40, tp - 60)) / 40) * plotH;
   const yDRdt = (d: number) => plotY + plotH / 2 - (Math.max(-1.5, Math.min(1.5, d)) / 1.5) * (plotH * 0.44);
 
   // Horizontal grid lines
@@ -222,6 +225,12 @@ export function renderComparisonCardCanvas(params: ComparisonCardExportParams): 
     ctx.restore();
   };
 
+  // Clip curves & channel flags cleanly inside plot area
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(plotX, plotY, plotW, plotH);
+  ctx.clip();
+
   alignedShots.forEach((entry, idx) => {
     const shotColor = getShotColorHex(idx, theme);
     const useShotCol = colorMode === "by_shot";
@@ -294,6 +303,7 @@ export function renderComparisonCardCanvas(params: ComparisonCardExportParams): 
       });
     }
   });
+  ctx.restore();
 
   // Diff Table Summary (top 8 relevant rows)
   const diffRows = computeShotDiffRows(

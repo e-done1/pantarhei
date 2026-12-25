@@ -339,6 +339,8 @@ export function buildReferenceEnvelope(
     stepSeconds?: number;
     key?: string;
     mode?: "auto" | "pinned";
+    /** Optional precomputed scalar first-drop timestamp for O(1) live memoization. */
+    currentFirstDropSeconds?: number;
   }
 ): ReferenceEnvelope | null {
   const validRefs = (refShots || []).filter(
@@ -347,11 +349,18 @@ export function buildReferenceEnvelope(
   if (validRefs.length === 0) return null;
 
   const stepSeconds = Math.max(0.1, options?.stepSeconds ?? 0.2);
-  const currentPts = Array.isArray(currentTelemetry) ? currentTelemetry : [];
-  const currentLastT = currentPts.length > 0 ? safeNum(currentPts[currentPts.length - 1].timeSeconds) : 0;
-  const currentFirstDrop = currentPts.length >= 2 ? findFirstDropTime(currentPts) : 0;
-  const alignmentShiftActive =
-    currentFirstDrop > 0 && currentLastT >= currentFirstDrop - 0.001 && currentPts.some((p) => safeNum(p.weight) >= 0.5 || safeNum(p.weightFlow) >= 0.2);
+  let currentFirstDrop = 0;
+  let alignmentShiftActive = false;
+  if (typeof options?.currentFirstDropSeconds === "number" && Number.isFinite(options.currentFirstDropSeconds)) {
+    currentFirstDrop = Math.max(0, options.currentFirstDropSeconds);
+    alignmentShiftActive = currentFirstDrop > 0;
+  } else {
+    const currentPts = Array.isArray(currentTelemetry) ? currentTelemetry : [];
+    const currentLastT = currentPts.length > 0 ? safeNum(currentPts[currentPts.length - 1].timeSeconds) : 0;
+    currentFirstDrop = currentPts.length >= 2 ? findFirstDropTime(currentPts) : 0;
+    alignmentShiftActive =
+      currentFirstDrop > 0 && currentLastT >= currentFirstDrop - 0.001 && currentPts.some((p) => safeNum(p.weight) >= 0.5 || safeNum(p.weightFlow) >= 0.2);
+  }
 
   const shiftedRefCurves: ShiftedReferenceCurve[] = validRefs.map((shot) => {
     const refFirstDrop = findFirstDropTime(shot.telemetry);
@@ -517,7 +526,18 @@ function detectMetricEpisodes(
     const breached = Math.abs(s.deltaPct) >= thresholdPct;
     const gapTooBig =
       startIdx >= 0 && i > 0 && s.timeSeconds - samples[i - 1].timeSeconds > 0.85;
+    const signFlipped =
+      startIdx >= 0 &&
+      breached &&
+      Math.sign(s.deltaPct) !== 0 &&
+      Math.sign(samples[startIdx].deltaPct) !== 0 &&
+      Math.sign(s.deltaPct) !== Math.sign(samples[startIdx].deltaPct);
     if (gapTooBig) flushEpisode(i - 1);
+    if (signFlipped) {
+      flushEpisode(i - 1);
+      startIdx = i;
+      continue;
+    }
     if (breached) {
       if (startIdx < 0) startIdx = i;
     } else if (startIdx >= 0) {
@@ -585,10 +605,16 @@ export function detectReferenceDeviations(
     ...detectMetricEpisodes(flowSamples, "flow", config.flowPct, config.minDurationSeconds),
   ].sort((a, b) => Math.abs(b.deltaPct) - Math.abs(a.deltaPct));
 
-  // Cluster / enforce minimum spacing of 3.0s, cap at 3 pills
+  // Cluster same-direction alerts within 3.0s (preserve opposite-sign reversals), cap at 3 pills
   const selected: ReferenceDeviationAlert[] = [];
   for (const ep of allEpisodes) {
-    if (selected.some((existing) => Math.abs(existing.timeSeconds - ep.timeSeconds) < EPISODE_MERGE_GAP_SECONDS)) {
+    if (
+      selected.some(
+        (existing) =>
+          Math.abs(existing.timeSeconds - ep.timeSeconds) < EPISODE_MERGE_GAP_SECONDS &&
+          (existing.metric !== ep.metric || Math.sign(existing.deltaPct) === Math.sign(ep.deltaPct))
+      )
+    ) {
       continue;
     }
     selected.push(ep);

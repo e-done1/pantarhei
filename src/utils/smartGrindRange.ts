@@ -136,10 +136,9 @@ export function computeSmartGrindRange(
 
   let pool = allExtracted.map((e) => e.value);
   if (targetGrinder) {
+    // Isolate active grinder's scale so switching from e.g. 0-10 to 0-1000 um never mixes incompatible units
     const grinderMatches = allExtracted.filter((e) => e.grinder === targetGrinder).map((e) => e.value);
-    if (grinderMatches.length >= 3) {
-      pool = grinderMatches;
-    }
+    pool = grinderMatches;
   }
 
   const sorted = [...pool].sort((a, b) => a - b);

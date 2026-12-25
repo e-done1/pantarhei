@@ -3008,6 +3008,11 @@ export function App() {
               equipmentInventory: snapCtx.equipmentInventory,
               activeEquipment: snapCtx.activeEquipment,
               machineMaintenanceConfig: snapCtx.machineMaintenanceConfig,
+              soundPrefs,
+              refAlertConfig,
+              pinnedRefRegistry,
+              barDisplayPrefs,
+              stopPredictionStore,
               visualizerConfig: visCfg,
               dyeConfig: loadDYESettings(),
             }),
@@ -3437,6 +3442,11 @@ export function App() {
           equipmentInventory,
           activeEquipment,
           machineMaintenanceConfig,
+          soundPrefs,
+          refAlertConfig,
+          pinnedRefRegistry,
+          barDisplayPrefs,
+          stopPredictionStore,
           visualizerConfig: visCfg,
           dyeConfig: loadDYESettings(),
         }),
@@ -5914,7 +5924,7 @@ export function App() {
                     customerName={activeCustomer?.fullName}
                     isLiveConnected={machineStatus === "connected"}
                     allShots={shots}
-                    lastShotId={shots[0]?.id}
+                    lastShotId={lastShotSummary?.id || shots[0]?.id}
                     refAlertConfig={refAlertConfig}
                     onUpdateRefAlertConfig={handleUpdateRefAlertConfig}
                     pinnedRefRegistry={pinnedRefRegistry}
@@ -6168,6 +6178,7 @@ export function App() {
                     );
                     setLastShotProfileSteps(refProf?.steps);
                     setLastShotSummary({
+                      id: selectedShot.id,
                       extractionTime: selectedShot.durationSeconds,
                       yieldGrams: selectedShot.actualYield,
                       peakPressure: selectedShot.peakPressure,
@@ -6581,6 +6592,8 @@ export function App() {
         onSoundPrefsChange={handleSoundPrefsChange}
         refAlertConfig={refAlertConfig}
         onUpdateRefAlertConfig={handleUpdateRefAlertConfig}
+        pinnedRefRegistry={pinnedRefRegistry}
+        onUpdatePinnedRefRegistry={handleUpdatePinnedRefRegistry}
       />
 
       {/* Pre-Shot Stop-at-Weight Scale Warning Modal */}
