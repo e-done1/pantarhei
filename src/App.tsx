@@ -6154,6 +6154,7 @@ export function App() {
                   onClose={() => setMainPaneView("graph")}
                   shots={shots}
                   activeBeanName={activeBean?.name}
+                  profiles={allAvailableProfiles}
                   refAlertConfig={refAlertConfig}
                   onUpdateRefAlertConfig={handleUpdateRefAlertConfig}
                   pinnedRefRegistry={pinnedRefRegistry}
@@ -6435,6 +6436,7 @@ export function App() {
             }
             bean={modalBean}
             dose={modalShot?.actualDose || coffeeConfig.dose}
+            targetYield={modalShot?.targetYield || coffeeConfig.targetYield}
             shotId={modalShot?.id}
             profileTitle={modalShot?.profileTitle || lastShotProfileTitle || activeProfileTitle}
             profileSteps={lastShotProfileSteps || activeProfile?.steps}

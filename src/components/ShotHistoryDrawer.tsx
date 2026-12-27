@@ -63,6 +63,13 @@ import {
   RefOverlayDiagnosticBar,
   RefPillAndPopover,
 } from "./ReferenceOverlayControls.tsx";
+import {
+  extractStepTriggerProgression,
+  getTriggerMetricColors,
+  type StepTriggerEvent,
+} from "../utils/stepTriggers.ts";
+import { StepTriggerProgressionRail } from "./StepTriggerProgressionRail.tsx";
+import type { ProfileItem } from "../types/profile.ts";
 import type { BaristaAccount } from "../types/barista.ts";
 import type { CustomerProfile } from "../types/customer.ts";
 
@@ -80,6 +87,7 @@ interface ShotHistoryDrawerProps {
   customers?: CustomerProfile[];
   activeBaristaId?: string | null;
   activeBeanName?: string;
+  profiles?: ProfileItem[];
   refAlertConfig?: ReferenceAlertConfig;
   onUpdateRefAlertConfig?: (next: ReferenceAlertConfig) => void;
   pinnedRefRegistry?: PinnedReferenceRegistry;
@@ -170,6 +178,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
   customers = [],
   activeBaristaId,
   activeBeanName,
+  profiles = [],
   refAlertConfig,
   onUpdateRefAlertConfig,
   pinnedRefRegistry,
@@ -180,6 +189,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
   const isLight = theme === "light";
   const [showRefOverlay, setShowRefOverlay] = useState(false);
   const [activeRefAlert, setActiveRefAlert] = useState<ReferenceDeviationAlert | null>(null);
+  const [selectedInspectTrigger, setSelectedInspectTrigger] = useState<StepTriggerEvent | null>(null);
 
   // Theme-aware surface helpers
   const cPanel = isLight
@@ -562,11 +572,30 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     return detectChannelingEvents(pts, inspectingDRdt, inspectSensitivity);
   }, [selectedShot, inspectingDRdt, inspectSensitivity]);
 
+  const selectedProfileSteps = useMemo(() => {
+    if (!selectedShot || profiles.length === 0) return undefined;
+    const match =
+      (selectedShot.profileId && profiles.find((p) => p.id === selectedShot.profileId)) ||
+      profiles.find(
+        (p) =>
+          p.title.trim().toLowerCase() === (selectedShot.profileTitle || "").trim().toLowerCase()
+      );
+    return match?.steps;
+  }, [selectedShot, profiles]);
+
   const inspectingStepExits = useMemo(() => {
     const pts = selectedShot?.telemetry;
     if (!pts || pts.length < 2) return [];
-    return inferStepExitReasons(pts);
-  }, [selectedShot]);
+    return inferStepExitReasons(pts, selectedProfileSteps);
+  }, [selectedShot, selectedProfileSteps]);
+
+  const inspectStepTriggers = useMemo(() => {
+    const pts = selectedShot?.telemetry;
+    if (!pts || pts.length < 2) return [];
+    return extractStepTriggerProgression(pts, selectedProfileSteps, {
+      targetYield: selectedShot?.targetYield || selectedShot?.actualYield,
+    });
+  }, [selectedShot, selectedProfileSteps]);
 
   // Consume deep-link compare request (e.g. "Open in Multi-Shot Comparator" from Last Shot / Summary)
   useEffect(() => {
@@ -615,6 +644,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
   useEffect(() => {
     setActiveRefAlert(null);
     setShowRefOverlay(false);
+    setSelectedInspectTrigger(null);
   }, [selectedShot?.id]);
 
   const isSelectedPinnedRef = useMemo(() => {
@@ -893,6 +923,18 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
       });
     }
 
+    // Highlight hovered/selected step trigger span behind curves
+    if (selectedInspectTrigger) {
+      const sx = toX(selectedInspectTrigger.startTime);
+      const ex = toX(selectedInspectTrigger.endTime);
+      if (ex > sx) {
+        ctx.save();
+        ctx.fillStyle = getTriggerMetricColors(selectedInspectTrigger.metric, theme).bg;
+        ctx.fillRect(sx, padTop, ex - sx, plotH);
+        ctx.restore();
+      }
+    }
+
     // Step boundary dashed verticals
     if (inspectingStepExits.length > 1) {
       ctx.save();
@@ -1023,6 +1065,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     showRefOverlay,
     inspectRefEnvelope,
     activeRefAlert,
+    selectedInspectTrigger,
     inspectCanvasSize,
     theme,
     isLight,
@@ -2532,24 +2575,18 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
                     )}
                   </div>
 
-                  {/* Step Exit-Reason Badges */}
-                  {inspectingStepExits.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {inspectingStepExits.slice(0, 6).map((s) => (
-                        <span
-                          key={`${s.frameIndex}-${s.startTime}`}
-                          className={`text-[9.5px] font-mono px-2 py-0.5 rounded-full border ${
-                            s.exitKind === "exit_condition"
-                              ? "bg-amber-500/15 border-amber-500/40 text-amber-500"
-                              : isLight
-                              ? "bg-slate-100 border-slate-300 text-slate-700"
-                              : "bg-slate-800/80 border-slate-700 text-slate-300"
-                          }`}
-                        >
-                          {s.name}: {s.exitReason}
-                        </span>
-                      ))}
-                    </div>
+                  {/* Interactive X-Aligned Step Trigger Progression Rail */}
+                  {inspectStepTriggers.length > 0 && (
+                    <StepTriggerProgressionRail
+                      triggers={inspectStepTriggers}
+                      maxSeconds={inspectMaxT}
+                      padLeftPx={40}
+                      padRightPx={inspectVisibility.weight || inspectVisibility.temperature ? 38 : 18}
+                      containerWidthPx={inspectCanvasSize.width || inspectCanvasRef.current?.clientWidth || 620}
+                      selectedTriggerId={selectedInspectTrigger?.id ?? null}
+                      onSelectTrigger={setSelectedInspectTrigger}
+                      theme={theme}
+                    />
                   )}
 
                   {/* 8-Metric Grid */}

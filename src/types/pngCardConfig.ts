@@ -24,6 +24,7 @@ export interface PngCardConfig {
   showBaristaAvatar: boolean;
   showCustomerName: boolean;
   showPantaRheiBrand: boolean;
+  showStepTriggers: boolean;
   customHeaderTitle?: string;
   graphicStyle: PngGraphicStyle;
   customFooterTag?: string;
@@ -42,6 +43,7 @@ export const DEFAULT_PNG_CARD_CONFIG: PngCardConfig = {
   showBaristaAvatar: true,
   showCustomerName: true,
   showPantaRheiBrand: true,
+  showStepTriggers: true,
   graphicStyle: "coffee_emblem",
   watermarkOpacity: 0.75,
 };
@@ -97,6 +99,10 @@ export function normalizePngCardConfig(raw?: Partial<PngCardConfig> | null): Png
       typeof raw?.showPantaRheiBrand === "boolean"
         ? raw.showPantaRheiBrand
         : DEFAULT_PNG_CARD_CONFIG.showPantaRheiBrand,
+    showStepTriggers:
+      typeof raw?.showStepTriggers === "boolean"
+        ? raw.showStepTriggers
+        : DEFAULT_PNG_CARD_CONFIG.showStepTriggers,
     ...(raw?.customHeaderTitle?.trim()
       ? { customHeaderTitle: raw.customHeaderTitle.trim().slice(0, 42) }
       : {}),

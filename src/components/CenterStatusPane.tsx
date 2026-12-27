@@ -12,6 +12,14 @@ import {
   drawStepBadges,
   type StepMarker,
 } from "../utils/stepMarkers.ts";
+import {
+  extractStepTriggerProgression,
+  getTriggerMetricColors,
+  loadShowStepTriggers,
+  saveShowStepTriggers,
+  type StepTriggerEvent,
+} from "../utils/stepTriggers.ts";
+import { StepTriggerProgressionRail } from "./StepTriggerProgressionRail.tsx";
 import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
 import {
   isWaterLevelLow,
@@ -130,6 +138,8 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
 }) => {
   const [showRefOverlay, setShowRefOverlay] = useState(false);
   const [activeRefAlert, setActiveRefAlert] = useState<ReferenceDeviationAlert | null>(null);
+  const [showStepTriggers, setShowStepTriggers] = useState<boolean>(() => loadShowStepTriggers());
+  const [selectedTrigger, setSelectedTrigger] = useState<StepTriggerEvent | null>(null);
   const [waterUnit, setWaterUnit] = useState<WaterDisplayUnit>(() => loadWaterDisplayUnit());
   const isPlumbed = Boolean(machine.hasRefillKit);
   const isWaterLow = isWaterLevelLow({
@@ -263,7 +273,18 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   useEffect(() => {
     setActiveRefAlert(null);
     setShowRefOverlay(false);
+    setSelectedTrigger(null);
   }, [effectiveLastShotId]);
+
+  const stepTriggers = React.useMemo(
+    () =>
+      isSimplicityMode || lastShotHistory.length < 2
+        ? []
+        : extractStepTriggerProgression(lastShotHistory, lastShotProfileSteps, {
+            targetYield: lastShotSummary?.yieldGrams,
+          }),
+    [isSimplicityMode, lastShotHistory, lastShotProfileSteps, lastShotSummary?.yieldGrams]
+  );
 
   const staticFinalTime =
     lastShotHistory.length > 0
@@ -462,6 +483,19 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     // Border around plot area
     ctx.strokeStyle = canvasPalette.plotBorder;
     ctx.strokeRect(padLeft, padTop, plotW, plotH);
+
+    // Highlight hovered/selected step trigger interval behind curves
+    if (selectedTrigger && showStepTriggers && !isSimplicityMode) {
+      const sx = getX(selectedTrigger.startTime);
+      const ex = getX(selectedTrigger.endTime);
+      if (ex > sx) {
+        const tc = getTriggerMetricColors(selectedTrigger.metric, theme);
+        ctx.save();
+        ctx.fillStyle = tc.bg;
+        ctx.fillRect(sx, padTop, ex - sx, plotH);
+        ctx.restore();
+      }
+    }
 
     // Draw dotted expected Target Pressure & Flow curves cleanly below actual curves
     const drawDottedTargets = (
@@ -788,7 +822,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       ctx.textBaseline = "middle";
       ctx.fillText("Cockpit Standby · Telemetry live · Ready to brew", padLeft + plotW / 2, padTop + plotH / 2);
     }
-  }, [lastShotHistory, lastShotSummary, visibility, stepMarkers, hoveredPoint, dRdtSeries, channelingEvents, canvasSize, theme, showRefOverlay, refEnvelope, activeRefAlert]);
+  }, [lastShotHistory, lastShotSummary, visibility, stepMarkers, hoveredPoint, dRdtSeries, channelingEvents, canvasSize, theme, showRefOverlay, refEnvelope, activeRefAlert, selectedTrigger, showStepTriggers, isSimplicityMode]);
 
   // Pointer & Touch Handlers for Non-Obscured Continuous Graph Scrubbing
   const handlePointerInteraction = (clientX: number) => {
@@ -1080,13 +1114,13 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
         )}
 
         {/* Interactive Legend Bar with Click-to-Toggle Visibility */}
-        <div className="flex items-center justify-between gap-1.5 py-1 px-1.5 lg:py-1.5 lg:px-2 bg-decent-dark/70 rounded-xl border border-decent-border/40 my-1 shrink-0">
-          <div className="flex items-center space-x-1 sm:space-x-1.5 text-[9px] sm:text-[10px] lg:text-[10.5px] font-mono overflow-x-auto min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-1 py-1 px-1.5 lg:px-2 bg-decent-dark/70 rounded-xl border border-decent-border/40 my-1 shrink-0">
+          <div className="flex flex-wrap items-center gap-1 text-[9px] sm:text-[9.5px] lg:text-[10px] font-mono min-w-0">
             {/* 1. Pressure Toggle (Green #10b981) */}
             <button
               type="button"
               onClick={() => toggleSeries("pressure")}
-              className={`flex items-center space-x-1 px-1.5 sm:px-2 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
+              className={`flex items-center space-x-1 px-1.5 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
                 visibility.pressure
                   ? "bg-emerald-500/20 border-emerald-500/60 text-emerald-400 font-bold shadow-sm"
                   : "bg-decent-surface border-decent-border/40 text-decent-muted opacity-45 line-through"
@@ -1094,14 +1128,14 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
             >
               <div className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${visibility.pressure ? "bg-emerald-500 shadow-[0_0_6px_#10b981]" : "bg-gray-500"}`} />
               <span>Pressure (0-9b)</span>
-              {visibility.pressure ? <Eye className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5" />}
+              {visibility.pressure ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
             </button>
 
             {/* 2. Water Flow Toggle */}
             <button
               type="button"
               onClick={() => toggleSeries("waterFlow")}
-              className={`flex items-center space-x-1 px-1.5 sm:px-2 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
+              className={`flex items-center space-x-1 px-1.5 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
                 visibility.waterFlow
                   ? "bg-sky-500/20 border-sky-500/60 text-sky-400 font-bold shadow-sm"
                   : "bg-decent-surface border-decent-border/40 text-decent-muted opacity-45 line-through"
@@ -1109,14 +1143,14 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
             >
               <div className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${visibility.waterFlow ? "bg-sky-400 shadow-[0_0_6px_#38bdf8]" : "bg-gray-500"}`} />
               <span>Flow (ml/s)</span>
-              {visibility.waterFlow ? <Eye className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5" />}
+              {visibility.waterFlow ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
             </button>
 
             {/* 3. Weight Flow Toggle (Dark Espresso Brown #78350f) */}
             <button
               type="button"
               onClick={() => toggleSeries("weightFlow")}
-              className={`flex items-center space-x-1 px-1.5 sm:px-2 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
+              className={`flex items-center space-x-1 px-1.5 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
                 visibility.weightFlow
                   ? "bg-amber-950/40 border-amber-800/80 text-amber-500 font-bold shadow-sm"
                   : "bg-decent-surface border-decent-border/40 text-decent-muted opacity-45 line-through"
@@ -1124,14 +1158,14 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
             >
               <div className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${visibility.weightFlow ? "bg-[#78350f] shadow-[0_0_6px_#78350f]" : "bg-gray-500"}`} />
               <span>Wt Flow (g/s)</span>
-              {visibility.weightFlow ? <Eye className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5" />}
+              {visibility.weightFlow ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
             </button>
 
             {/* 4. Weight Toggle (Purple) */}
             <button
               type="button"
               onClick={() => toggleSeries("weight")}
-              className={`flex items-center space-x-1 px-1.5 sm:px-2 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
+              className={`flex items-center space-x-1 px-1.5 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
                 visibility.weight
                   ? "bg-purple-500/20 border-purple-500/60 text-purple-400 font-bold shadow-sm"
                   : "bg-decent-surface border-decent-border/40 text-decent-muted opacity-45 line-through"
@@ -1139,14 +1173,14 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
             >
               <div className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${visibility.weight ? "bg-purple-500 shadow-[0_0_6px_#a855f7]" : "bg-gray-500"}`} />
               <span>Weight (g)</span>
-              {visibility.weight ? <Eye className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5" />}
+              {visibility.weight ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
             </button>
 
             {/* 5. dR/dt (Derivative of Resistance) Toggle */}
             <button
               type="button"
               onClick={() => toggleSeries("dRdt")}
-              className={`flex items-center space-x-1 px-1.5 sm:px-2 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
+              className={`flex items-center space-x-1 px-1.5 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
                 visibility.dRdt
                   ? "bg-rose-500/20 border-rose-500/60 text-rose-400 font-bold shadow-sm"
                   : "bg-decent-surface border-decent-border/40 text-decent-muted opacity-45 line-through"
@@ -1155,26 +1189,51 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
             >
               <div className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${visibility.dRdt ? "bg-rose-500 shadow-[0_0_6px_#f43f5e]" : "bg-gray-500"}`} />
               <span>dR/dt</span>
-              {visibility.dRdt ? <Eye className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5" />}
+              {visibility.dRdt ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
             </button>
 
             {/* 6. Channel Flags Toggle */}
             <button
               type="button"
               onClick={() => toggleSeries("channelFlags")}
-              className={`flex items-center space-x-1 px-1.5 sm:px-2 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
+              className={`flex items-center space-x-1 px-1.5 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
                 visibility.channelFlags
                   ? "bg-red-500/25 border-red-500/70 text-red-400 font-bold shadow-sm"
                   : "bg-decent-surface border-decent-border/40 text-decent-muted opacity-45 line-through"
               }`}
               title="Toggle Channeling suspect warning signs"
             >
-              <AlertTriangle className={`w-2.5 h-2.5 sm:w-3 sm:h-3 ${visibility.channelFlags ? "text-red-400 drop-shadow-[0_0_4px_#ef4444]" : "text-gray-500"}`} />
+              <AlertTriangle className={`w-2.5 h-2.5 ${visibility.channelFlags ? "text-red-400 drop-shadow-[0_0_4px_#ef4444]" : "text-gray-500"}`} />
               <span>
                 Flags{visibility.channelFlags ? ` (${channelSensitivity === "sensitive" ? "High" : channelSensitivity === "moderate" ? "Med" : "Low"})` : ""}
               </span>
-              {visibility.channelFlags ? <Eye className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5 sm:w-3 sm:h-3 ml-0.5" />}
+              {visibility.channelFlags ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
             </button>
+
+            {!isSimplicityMode && (
+              <button
+                type="button"
+                onClick={() =>
+                  setShowStepTriggers((prev) => {
+                    const next = !prev;
+                    saveShowStepTriggers(next);
+                    if (!next) setSelectedTrigger(null);
+                    return next;
+                  })
+                }
+                className={`flex items-center space-x-1 px-1.5 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
+                  showStepTriggers
+                    ? theme === "light"
+                      ? "bg-amber-500/15 border-amber-500/60 text-amber-800 font-bold shadow-sm"
+                      : "bg-amber-500/20 border-amber-400/70 text-amber-300 font-bold shadow-sm"
+                    : "bg-decent-surface border-decent-border/40 text-decent-muted opacity-45 line-through"
+                }`}
+                title="Toggle step-move trigger progression legend below graph"
+              >
+                <span>Triggers</span>
+                {showStepTriggers ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
+              </button>
+            )}
           </div>
           {!isSimplicityMode && allShots.length > 0 && lastShotBean?.name && lastShotProfileTitle && (
             <RefPillAndPopover
@@ -1398,6 +1457,20 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
             </div>
           )}
         </div>
+
+        {/* Interactive X-Aligned Step Trigger Progression Rail (Option C Hybrid) */}
+        {!isSimplicityMode && showStepTriggers && stepTriggers.length > 0 && (
+          <StepTriggerProgressionRail
+            triggers={stepTriggers}
+            maxSeconds={staticMaxSeconds}
+            padLeftPx={48}
+            padRightPx={44}
+            containerWidthPx={canvasSize.width || 800}
+            selectedTriggerId={selectedTrigger?.id ?? null}
+            onSelectTrigger={setSelectedTrigger}
+            theme={theme}
+          />
+        )}
       </div>
 
       {/* 4. Non-Overlapping Bottom Footer: Profile Steps + Docked Barista/Guest/System Controls */}

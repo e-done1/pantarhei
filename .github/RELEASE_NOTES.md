@@ -1,5 +1,12 @@
 **PantaRhei** is a responsive, data-intensive **Decaid WebUI skin for Decent Espresso DE1 & Bengle machines**, built for home espresso enthusiasts, specialty bars, roasters, and profile developers.
 
+### Highlights in `v1.1.3H`
+- **Hybrid Step Trigger Progression Legend (Option C)**: Overdose-inspired step-exit progression rail aligned directly beneath graph vertical step lines, with metric-matched graph colors, right-pointing `→` progression arrows, and pressure units displayed clearly in **`bars`** (e.g., `>3 bars`, `<2.5 bars`).
+  - **Interactive X-Aligned HTML Rail** on static graphs (Cockpit Last Shot, Shot History Inspector, and Post-Shot Summary): hover/click any trigger pill to shade its step span and view diagnostic details (`from → to · condition · actual value @ time`).
+  - **Pure 2D Canvas Sub-Rail** on Live Extraction (showing the live armed next trigger) and exported **`1200×675` Shot Card PNGs**.
+  - **Fallback-Timer & Final-Stop Classification**: Trailing `0.35s` frame window accounts for 10 Hz DE1 telemetry lag; timer fallbacks render dashed pills with `!`, and shot endings classify cleanly (`■ 38.2g`, `■ 60ml`, `■ 28s`, `■ Stop`), with 2-lane collision avoidance.
+  - **Controls**: `Triggers` toggle pill on the cockpit/live legend bar (hidden in Simplicity Mode) and `showStepTriggers` checkbox under **Settings → Shot Card PNG** (enabled by default).
+
 ### Highlights in `v1.1.3`
 - **Split-Pane Shot History Studio**: Master-detail archive with KPI trend strip (`N shots · Avg Xs · Avg EY% · Best ★ @ Grind`), 1-tap **`Compare Last 3`**, touch-safe search, grouping (`All / Day / Bean`), compact/card density, cockpit-style channel pills (`Pressure`, `Flow`, `Wt Flow`, `Weight`, `Temp`, `dR/dt`, `Flags` + sensitivity), scrubbed readouts, step exit badges, and preserved 4-section Edit Shot form.
 - **2–5 Shot Graph Overlay Comparator**: Distinct `#1–#5` color-coded legend pills (click to **Solo**, `★` Base, hide/show, `±0.5s` nudge), cockpit channel toggles + quick presets (`P + Flow`, `P Only`, `Flow`, `All Tech`), 4 alignment modes (`0.0s`, `1st Drop`, `Peak P`, `Profile Step`), `ΔP / ΔF` deviation sub-chart, synchronized cursor readouts, Light/Dark **"What Changed?" Diff Matrix**, and **`1280×860` comparison PNG export**.

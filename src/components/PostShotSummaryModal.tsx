@@ -9,6 +9,13 @@ import { generateShotCardBlob } from "../services/shotCardGenerator.ts";
 import { buildShotCardShareUrl } from "../services/shotCardShare.ts";
 import { loadChannelSensitivity, loadGraphVisibility } from "../utils/graphAnalytics.ts";
 import { inferStepExitReasons } from "../utils/shotComparison.ts";
+import {
+  extractStepTriggerProgression,
+  getTriggerMetricColors,
+  type StepTriggerEvent,
+} from "../utils/stepTriggers.ts";
+import { StepTriggerProgressionRail } from "./StepTriggerProgressionRail.tsx";
+import type { ProfileStep } from "../types/profile.ts";
 import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
 import {
   DEFAULT_REF_ALERT_CONFIG,
@@ -33,8 +40,9 @@ interface PostShotSummaryModalProps {
   history: TelemetryPoint[];
   bean?: PantaBean;
   dose: number;
+  targetYield?: number;
   profileTitle?: string;
-  profileSteps?: Array<{ name?: string }>;
+  profileSteps?: Array<Partial<ProfileStep> & { name?: string }>;
   shotTimestamp?: number;
   grinderSummary?: string;
   shotId?: string;
@@ -66,6 +74,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   history,
   bean,
   dose,
+  targetYield,
   profileTitle,
   profileSteps,
   shotTimestamp,
@@ -96,6 +105,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
 }) => {
   const [showRefOverlay, setShowRefOverlay] = useState(false);
   const [activeRefAlert, setActiveRefAlert] = useState<ReferenceDeviationAlert | null>(null);
+  const [selectedTrigger, setSelectedTrigger] = useState<StepTriggerEvent | null>(null);
   const [tds, setTds] = useState<number>(() =>
     typeof initialTds === "number" && Number.isFinite(initialTds) && initialTds > 0 ? initialTds : 0
   );
@@ -194,6 +204,16 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     else nextReg[refResolution.key] = { mode: "pinned", shotIds: nextIds, updatedAt: Date.now() };
     onUpdatePinnedRefRegistry(nextReg);
   };
+
+  const summaryTriggers = useMemo(
+    () =>
+      history.length < 2
+        ? []
+        : extractStepTriggerProgression(history, profileSteps, {
+            targetYield: targetYield ?? finalYield,
+          }),
+    [history, profileSteps, targetYield, finalYield]
+  );
 
   const summaryMaxSeconds = Math.max(30, extractionTime + 1);
   const summaryMaxPressureAxis = Math.max(
@@ -294,6 +314,18 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     const getYFlow = (f: number) => height - (f / 8) * height;      // 0-8 ml/s
     const getYWeight = (w: number) => height - (w / maxWeight) * height;
 
+    // Highlight selected step trigger span
+    if (selectedTrigger) {
+      const sx = getX(selectedTrigger.startTime);
+      const ex = getX(selectedTrigger.endTime);
+      if (ex > sx) {
+        ctx.save();
+        ctx.fillStyle = getTriggerMetricColors(selectedTrigger.metric, theme).bg;
+        ctx.fillRect(sx, 0, ex - sx, height);
+        ctx.restore();
+      }
+    }
+
     // Target Pressure (dashed)
     if (showRefOverlay && refEnvelope) {
       drawReferenceEnvelopeOnCanvas(ctx, refEnvelope, {
@@ -370,7 +402,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
       else ctx.lineTo(x, y);
     });
     ctx.stroke();
-  }, [history, extractionTime, finalYield, theme, showRefOverlay, refEnvelope, activeRefAlert]);
+  }, [history, extractionTime, finalYield, theme, showRefOverlay, refEnvelope, activeRefAlert, selectedTrigger]);
 
   // Generate the 1200x675 Card and Scannable QR Code pointing directly to latest_shot.png
   useEffect(() => {
@@ -430,6 +462,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
           tags: selectedTags,
           profileTitle,
           profileSteps,
+          targetYield: targetYield ?? finalYield,
           shotTimestamp,
           grinderSummary,
           visibility,
@@ -707,6 +740,18 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
               />
             )}
           </div>
+          {summaryTriggers.length > 0 && (
+            <StepTriggerProgressionRail
+              triggers={summaryTriggers}
+              maxSeconds={summaryMaxSeconds}
+              padLeftPx={0}
+              padRightPx={0}
+              containerWidthPx={760}
+              selectedTriggerId={selectedTrigger?.id ?? null}
+              onSelectTrigger={setSelectedTrigger}
+              theme={theme}
+            />
+          )}
         </div>
 
         {/* EY% Calculator & Dial-in Rating */}

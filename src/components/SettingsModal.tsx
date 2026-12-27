@@ -3995,22 +3995,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-decent-dark border border-decent-border/60 cursor-pointer"
                       >
                         <span className="text-[11px]">{line.label}</span>
-                        <input
-                          type="checkbox"
-                          checked={Boolean(localPngConfig.visibility[line.key])}
-                          onChange={(e) =>
-                            updatePngConfig({
-                              visibility: {
-                                ...localPngConfig.visibility,
-                                [line.key]: e.target.checked,
-                              },
-                            })
-                          }
-                          className="accent-amber-500"
-                        />
-                      </label>
-                    ))}
-                  </div>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(localPngConfig.visibility[line.key])}
+                        onChange={(e) =>
+                          updatePngConfig({
+                            visibility: {
+                              ...localPngConfig.visibility,
+                              [line.key]: e.target.checked,
+                            },
+                          })
+                        }
+                        className="accent-amber-500"
+                      />
+                    </label>
+                  ))}
+                  <label className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-decent-dark border border-decent-border/60 cursor-pointer col-span-2">
+                    <span className="text-[11px]">Step Trigger Progression Rail (&gt;bars, ml/s, g →)</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(localPngConfig.showStepTriggers)}
+                      onChange={(e) => updatePngConfig({ showStepTriggers: e.target.checked })}
+                      className="accent-amber-500"
+                    />
+                  </label>
+                </div>
                   <div className="pt-1 flex items-center justify-between">
                     <span className="text-[11px] text-decent-muted">Channeling Sensitivity</span>
                     <select

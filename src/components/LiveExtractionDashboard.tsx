@@ -11,6 +11,13 @@ import {
   drawStepTransitionLines,
   drawStepBadges,
 } from "../utils/stepMarkers.ts";
+import {
+  drawCanvasStepTriggerRail,
+  extractStepTriggerProgression,
+  getArmedLiveStepTrigger,
+  loadShowStepTriggers,
+  saveShowStepTriggers,
+} from "../utils/stepTriggers.ts";
 import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
 import type { ProfileStep } from "../types/profile.ts";
 import type { ShotRecord } from "../types/shot.ts";
@@ -121,6 +128,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
   // Shared Graph Series Visibility & Analytics (synced with Cockpit Graph)
   const [visibility, setVisibility] = useState<GraphSeriesVisibility>(() => loadGraphVisibility());
   const [showGhostGolden, setShowGhostGolden] = useState(true);
+  const [showStepTriggers, setShowStepTriggers] = useState<boolean>(() => loadShowStepTriggers());
   const [channelSensitivity] = useState<ChannelSensitivity>(() => loadChannelSensitivity());
 
   const toggleSeries = (key: keyof GraphSeriesVisibility) => {
@@ -136,6 +144,24 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
     () => detectChannelingEvents(history, dRdtSeries, channelSensitivity),
     [history, dRdtSeries, channelSensitivity]
   );
+  const liveStepTriggers = useMemo(
+    () =>
+      isSimplicityMode || !showStepTriggers
+        ? []
+        : extractStepTriggerProgression(history, profileSteps, {
+            targetYield: safeTargetYield,
+            isLive: true,
+          }),
+    [history, profileSteps, safeTargetYield, isSimplicityMode, showStepTriggers]
+  );
+  const armedStepTrigger = useMemo(
+    () =>
+      isSimplicityMode || !showStepTriggers
+        ? null
+        : getArmedLiveStepTrigger(history, profileSteps, safeTargetYield),
+    [history, profileSteps, safeTargetYield, isSimplicityMode, showStepTriggers]
+  );
+  const showLiveTriggerRail = !isSimplicityMode && showStepTriggers && (liveStepTriggers.length > 0 || Boolean(armedStepTrigger));
   const latestDRdt =
     dRdtSeries.length > 0 ? dRdtSeries[dRdtSeries.length - 1].dRdt : 0;
 
@@ -255,7 +281,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
     const padLeft = 48;   // Left Y-axis (Pressure & Flow reference numbers)
     const padRight = 44;  // Right Y-axis (Weight reference numbers)
     const padTop = 24;    // Space for height-aware step transition badges
-    const padBottom = 26; // Bottom X-axis (Time reference numbers)
+    const padBottom = showLiveTriggerRail ? 56 : 26; // Extra room for trigger progression sub-rail
 
     const plotW = Math.max(10, width - padLeft - padRight);
     const plotH = Math.max(10, height - padTop - padBottom);
@@ -574,6 +600,21 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
     // 9. Draw height-aware step badges on top of curves and cursor line
     drawStepBadges(ctx, stepLayout, padLeft, theme);
 
+    // 9.5 Pure 2D Canvas step-trigger progression sub-rail (with live armed next condition)
+    if (showLiveTriggerRail) {
+      drawCanvasStepTriggerRail(ctx, {
+        triggers: liveStepTriggers,
+        armedTrigger: armedStepTrigger,
+        padLeft,
+        plotW,
+        plotBottomY: padTop + plotH,
+        railTopY: padTop + plotH + 21,
+        maxSeconds,
+        theme,
+        compact: true,
+      });
+    }
+
     // 10. Channeling Suspect Flags & Warning Triangles
     if (visibility.channelFlags && channelingEvents.length > 0) {
       channelingEvents.forEach((event) => {
@@ -627,7 +668,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
         ctx.fillText("!", ex, warnY + 1);
       });
     }
-  }, [history, currentPoint, targetYield, safeTime, safePressure, safeFlow, safeWeightFlow, safeWeight, safeTargetYield, stepMarkers, profileSteps, theme, visibility, dRdtSeries, channelingEvents, goldenShot, showGhostGolden]);
+  }, [history, currentPoint, targetYield, safeTime, safePressure, safeFlow, safeWeightFlow, safeWeight, safeTargetYield, stepMarkers, profileSteps, theme, visibility, dRdtSeries, channelingEvents, goldenShot, showGhostGolden, showLiveTriggerRail, liveStepTriggers, armedStepTrigger]);
 
   return (
     <div className="w-full h-full flex flex-col justify-between p-6 select-none bg-decent-dark/95">
@@ -894,6 +935,28 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
               </span>
               {visibility.channelFlags ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
             </button>
+
+            {!isSimplicityMode && (
+              <button
+                type="button"
+                onClick={() =>
+                  setShowStepTriggers((prev) => {
+                    const next = !prev;
+                    saveShowStepTriggers(next);
+                    return next;
+                  })
+                }
+                className={`flex items-center space-x-1 px-2 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
+                  showStepTriggers
+                    ? "bg-amber-500/20 border-amber-400/70 text-amber-300 font-bold"
+                    : "bg-decent-surface border-decent-border/40 text-decent-muted opacity-45 line-through"
+                }`}
+                title="Toggle step-move trigger progression rail below graph"
+              >
+                <span>Triggers</span>
+                {showStepTriggers ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
+              </button>
+            )}
           </div>
 
           <span className="hidden lg:inline text-[9.5px] text-decent-muted ml-2 shrink-0">
@@ -917,7 +980,8 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
             getTopPct={(alert) => {
               const h = Math.max(100, liveCanvasSize.height);
               const padT = 24;
-              const plotH = Math.max(10, h - padT - 26);
+              const padB = showLiveTriggerRail ? 56 : 26;
+              const plotH = Math.max(10, h - padT - padB);
               const y =
                 alert.metric === "pressure"
                   ? padT + plotH - (alert.value / 9) * plotH

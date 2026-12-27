@@ -19,6 +19,11 @@ import {
   drawStepTransitionLines,
   drawStepBadges,
 } from "../utils/stepMarkers.ts";
+import {
+  drawCanvasStepTriggerRail,
+  extractStepTriggerProgression,
+} from "../utils/stepTriggers.ts";
+import type { ProfileStep } from "../types/profile.ts";
 import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
 import {
   computeWatermarkRect,
@@ -39,7 +44,8 @@ export interface ShotCardOptions {
   rating: number;
   tags: string[];
   profileTitle?: string;
-  profileSteps?: Array<{ name?: string }>;
+  profileSteps?: Array<Partial<ProfileStep> & { name?: string }>;
+  targetYield?: number;
   shotTimestamp?: number;
   grinderSummary?: string;
   visibility?: Partial<GraphSeriesVisibility>;
@@ -431,10 +437,16 @@ export async function generateShotCardBlob(
   ctx.strokeStyle = pal.boxBorder;
   ctx.strokeRect(graphX, graphY, graphW, graphH);
 
+  const stepTriggers = resolvedPngCfg.showStepTriggers
+    ? extractStepTriggerProgression(options.history, options.profileSteps, {
+        targetYield: options.targetYield ?? options.finalYield,
+      })
+    : [];
+
   const padLeft = 46;
   const padRight = 40;
   const padTop = 24;
-  const padBottom = 24;
+  const padBottom = stepTriggers.length > 0 ? 52 : 24;
   const plotLeft = graphX + padLeft;
   const plotTop = graphY + padTop;
   const plotW = graphW - padLeft - padRight;
@@ -646,6 +658,19 @@ export async function generateShotCardBlob(
 
     // Step badges rendered above curves
     drawStepBadges(ctx, stepLayout, plotLeft, theme);
+
+    if (stepTriggers.length > 0) {
+      drawCanvasStepTriggerRail(ctx, {
+        triggers: stepTriggers,
+        padLeft: plotLeft,
+        plotW,
+        plotBottomY: plotTop + plotH,
+        railTopY: plotTop + plotH + 20,
+        maxSeconds: maxT,
+        theme,
+        compact: true,
+      });
+    }
 
     // Channeling Suspect Flags
     if (vis.channelFlags) {
