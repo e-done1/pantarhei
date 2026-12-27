@@ -1,6 +1,6 @@
 # PantaRhei
 
-**PantaRhei** (`v1.1.3`) is a high-craft, data-intensive Decaid web UI skin for Decent Espresso **DE1** and **Bengle** machines. Built for home espresso enthusiasts, specialty coffee bars, roasters, and profile developers, it brings together 60 FPS live extraction physics, a Split-Pane Shot History Studio & 2–5 shot overlay comparator, percentage-based Reference Deviation Alerts, an Option C precision ruler slider with Smart Grind clustering, a 5-pack offline Tactile Sound Library, multi-barista & drinker (customer) profiles with two-way QR & LAN phone companion check-in, 20 illustrated Coffee Dojo & Zen Master avatars, AI voice cockpit control with instant rollback, multi-step drink workflows, cold-storage Bean Cellar physics, Light & Dark themes, independent shot-card PNG studio controls, and full ecosystem interoperability.
+**PantaRhei** (`v1.1.3H`) is a high-craft, data-intensive Decaid web UI skin for Decent Espresso **DE1** and **Bengle** machines. Built for home espresso enthusiasts, specialty coffee bars, roasters, and profile developers, it brings together 60 FPS live extraction physics, a Hybrid Step Trigger Progression Legend (`>bars`, `ml/s`, `g →`), a Split-Pane Shot History Studio & 2–5 shot overlay comparator, percentage-based Reference Deviation Alerts, an Option C precision ruler slider with Smart Grind clustering, a 5-pack offline Tactile Sound Library, multi-barista & drinker (customer) profiles with two-way QR & LAN phone companion check-in, 20 illustrated Coffee Dojo & Zen Master avatars, AI voice cockpit control with instant rollback, multi-step drink workflows, cold-storage Bean Cellar physics, Light & Dark themes, independent shot-card PNG studio controls, and full ecosystem interoperability.
 
 ### Video Walkthroughs
 - **[PantaRhei Cockpit & Workflow Demo (1:28)](https://youtu.be/P0oZ5_JNgFs)** — Two-way QR barista & drinker check-in, `-45°C` deep-freeze aging math, live Peony/Flow extraction, post-shot summary, and settings tour.
@@ -143,6 +143,7 @@ PantaRhei supports **two-way QR workflows** directly over your local Wi-Fi netwo
 ### 10. Live Extraction Telemetry, Water Tank Stabilization & Hardware Bridge
 - **Expected Target Pressure & Flow Curve Overlay**: Plots a subtle dotted reference curve directly from the active DE1 profile steps (`steps` pressure/flow, smooth vs. fast transitions, limiters, and exit triggers—even anchored mid-shot on live steps).
 - **Golden Shot Ghost Trace & Stop-Early / Virtual Scale Prediction**: Displays an optional faint **`Ghost ★`** trace of your starred Golden Shot during live pulls, plus learned drip-offset & virtual-scale volume prediction (`computeShotWaterInMl`) for tighter stop-at-weight consistency.
+- **Hybrid Step Trigger Progression Legend (`>bars`, `ml/s`, `g →`)**: Overdose-inspired X-aligned step-exit rail beneath every graph with metric-matched colors, progression arrows, fallback-timer detection (dashed `!` pills), final-stop classification (`■ 48.4g`, `■ Stop`), and pressure clearly in **`bars`**. Interactive HTML rail with step-span shading on static graphs (**Cockpit Last Shot**, **Shot History Inspector**, **Post-Shot Summary**); pure 2D canvas 2-lane sub-rail with live armed trigger on **Live Extraction** and exported **`1200×675` Shot Card PNGs** (toggleable via `Triggers` pill or **Settings → Shot Card PNG**).
 - **Real-Time Profile Step Markers & Height-Aware Badges**: Maps live DE1 `profileFrame` indices to step names, trims pre-shot boiler warmup (`preparingForShot`) so `0.0s` starts on pouring, renders non-overlapping step lines/badges, and logs executed vs. exit-skipped steps (`Profile Steps (X/Y)`).
 - **Channeling Detection (`dR/dt`)**: Monitors puck resistance ($R = P/F^2$) derivative using true inter-frame deltas across Configurable Sensitivity (`High`, `Med`, `Low`) to flag suspected channeling events cleanly.
 - **Stabilized Water Level Monitor & Unit Cycle (`mm` / `%` / `ml`)**: Averages 5 capacitive sensor frames over a 2–5 s outlier-trimmed window (dropping min/max to ignore pump slosh while locking quickly onto genuine refills). Click the top-right water badge anytime to cycle between **mm**, **%**, and **ml**.
@@ -195,7 +196,7 @@ Decaid supports installing skins directly from GitHub Release assets:
 1. On your Decent tablet, open **Decaid Settings** $\rightarrow$ **WebUI / Skins**.
 2. Select **Install from GitHub Release** and enter:
    - **Repository**: `e-done1/pantarhei`
-   - **Tag**: Select latest release (e.g. `v1.1.3`)
+   - **Tag**: Select latest release (e.g. `v1.1.3H`)
 3. Decaid will automatically download, unpack `pantarhei.zip`, and activate the skin.
 
 ### Option B: Manual ZIP Installation
@@ -232,7 +233,7 @@ Package the built assets (`index.html` must sit directly at the root of `pantarh
 - **Install dependencies**: `npm install`
 - **Decaid OpenAPI / AsyncAPI check**: `npm run check:api`
 - **TypeScript typecheck**: `npm run typecheck`
-- **Run full test suite (35 suites)**: `npm test`
+- **Run full test suite (37 suites)**: `npm test`
 - **Production build**: `npm run build`
 - **Connect to Live Decaid Tablet during Development**:
   ```bash

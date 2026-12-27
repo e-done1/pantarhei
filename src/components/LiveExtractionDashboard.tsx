@@ -751,7 +751,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
       </div>
 
       {/* 2. REAL-TIME MOVING TELEMETRY GRAPH */}
-      <div className="w-full flex-1 mt-5 rounded-2xl overflow-hidden border border-decent-border/60 shadow-2xl relative flex flex-col">
+      <div className="w-full flex-1 min-h-0 mt-5 rounded-2xl overflow-hidden border border-decent-border/60 shadow-2xl relative flex flex-col">
         {/* Top of Graph: Coffee & Profile Name + Numeric Readouts & Phase Tracker */}
         <div className="flex items-center justify-between px-4 py-2 bg-decent-surface/90 border-b border-decent-border/40 text-xs font-mono">
           {/* Coffee Name and Profile Name at the top of the graph */}
@@ -965,7 +965,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
         </div>
 
         {/* Canvas Render Area */}
-        <div className="flex-1 w-full h-full relative">
+        <div className="flex-1 w-full min-h-0 relative">
           <canvas ref={chartCanvasRef} className="w-full h-full block" />
           <FloatingDeviationBadges
             alerts={liveDeviationAlerts}
