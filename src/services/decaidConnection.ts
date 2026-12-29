@@ -316,6 +316,7 @@ export function parseFirmwareProgressLine(line: string): FirmwareFlashProgress |
 export class DecaidClient {
   private isLiveMachineConnected = false;
   private isGatewayConnected = false;
+  private isFirmwareFlashing = false;
   private connectGeneration = 0;
   private scaleSyncInFlight: Promise<boolean> | null = null;
   private connectionManagerStatus: DecaidConnectionManagerStatus | null = null;
@@ -2112,7 +2113,14 @@ export class DecaidClient {
    * (unless already sleeping) so Decaid also turns off the scale display under
    * `scalePowerMode: "displayOff"`.
    */
+  public isFirmwareUpdating(): boolean {
+    return this.isFirmwareFlashing || this.machineInfo.state === "fwUpgrade";
+  }
+
   public async setScreensaverIdle(): Promise<void> {
+    if (this.isFirmwareUpdating()) {
+      return;
+    }
     const isAlreadySleeping =
       this.lastMachineSnapshot.state === "sleeping" || this.machineInfo.state === "sleeping";
     if (isAlreadySleeping) {
@@ -2354,6 +2362,9 @@ export class DecaidClient {
     steamConfig?: Partial<SteamTabConfig>;
     syncSteam?: boolean;
   }): Promise<boolean> {
+    if (this.isFirmwareUpdating()) {
+      return false;
+    }
     const targetGroupTemp =
       options?.targetGroupTemp != null && !isNaN(options.targetGroupTemp)
         ? Number(options.targetGroupTemp)
@@ -2469,6 +2480,9 @@ export class DecaidClient {
   }
 
   public async sleepMachine(): Promise<void> {
+    if (this.isFirmwareUpdating()) {
+      return;
+    }
     this.stopScaleAutoRetry();
     if (this.isLiveMachineConnected) {
       try {
@@ -3534,6 +3548,11 @@ export class DecaidClient {
   public async triggerFirmwareUpdate(
     onProgress?: (progress: FirmwareFlashProgress) => void
   ): Promise<UpdateExecutionResult> {
+    this.isFirmwareFlashing = true;
+    this.notifyDeviceListeners();
+    void this.setWakeLock(true);
+    void this.setDisplayBrightness(100);
+    try {
     if (this.isLiveMachineConnected) {
       try {
         // Query firmware catalog first and pick eligible artifact
@@ -3677,6 +3696,10 @@ export class DecaidClient {
       previousVersion: prev,
       newVersion: next,
     };
+    } finally {
+      this.isFirmwareFlashing = false;
+      this.notifyDeviceListeners();
+    }
   }
 
   public async cancelFirmwareUpdate(): Promise<{ ok: boolean; message: string }> {

@@ -1727,6 +1727,7 @@ export function App() {
 
   // Decaid Software & DE1 Machine Version State
   const [systemVersion, setSystemVersion] = useState<SystemVersionInfo>(() => decaid.getSystemVersion());
+  const [isFirmwareFlashing, setIsFirmwareFlashing] = useState<boolean>(() => decaid.isFirmwareUpdating());
   const hasUpdateAvailable = Boolean(
     machineStatus === "connected" &&
       (systemVersion.softwareUpdateAvailable || systemVersion.firmwareUpdateAvailable)
@@ -1736,6 +1737,7 @@ export function App() {
   useEffect(() => {
     const unsubDevice = decaid.addDeviceListener(() => {
       setSystemVersion(decaid.getSystemVersion());
+      setIsFirmwareFlashing(decaid.isFirmwareUpdating());
     });
 
     if (decaid.isLiveConnected()) {
@@ -1757,12 +1759,16 @@ export function App() {
 
   // Screensaver State Transitions: Sleep on activation (triggers scale displayOff in Decaid), Heat on wake
   const handleScreensaverActivate = useCallback(() => {
+    // Never sleep or dim while a DE1 firmware flash is active over BLE
+    if (decaid.isFirmwareUpdating()) return;
     decaid.setScreensaverIdle();
     decaid.setWakeLock(false);
     decaid.setDisplayBrightness(Math.round((screensaverConfig.dimmingLevel ?? 0.3) * 100));
   }, [screensaverConfig.dimmingLevel]);
 
   const handleScreensaverWake = useCallback(() => {
+    // Never send wake/heating BLE writes while a DE1 firmware flash is active
+    if (decaid.isFirmwareUpdating()) return;
     decaid.setWakeLock(true);
     decaid.setDisplayBrightness(100);
     const targetGroupTemp = Number(activeProfile?.target_temperature || activeProfile?.steps?.[0]?.temperature || 93.0);
@@ -6832,8 +6838,8 @@ export function App() {
       {/* Ambient Screensaver Overlay */}
       <ScreensaverOverlay
         config={screensaverConfig}
-        isMachineActive={isMachineActive}
-        isMachineSleeping={machineActivity.kind === "sleeping"}
+        isMachineActive={isMachineActive || isFirmwareFlashing || machineActivity.kind === "fwUpgrade"}
+        isMachineSleeping={machineActivity.kind === "sleeping" && !isFirmwareFlashing}
         manualTriggerCount={manualScreensaverCount}
         onScreensaverActivate={handleScreensaverActivate}
         onScreensaverWake={handleScreensaverWake}

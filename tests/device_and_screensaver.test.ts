@@ -735,3 +735,37 @@ test("Storage Quota Safety: custom profiles keep all 149 in memory while compact
     else (globalThis as any).localStorage = origLS;
   }
 });
+
+test("Firmware Flash Safety: blocks sleep, screensaver idle, and wake/heating BLE writes while flashing", async () => {
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = (async () => {
+    fetchCalls += 1;
+    return new Response("{}", { status: 200 });
+  }) as any;
+
+  const prevLive = (decaid as any).isLiveMachineConnected;
+  const prevState = (decaid as any).machineInfo.state;
+  const prevSnapState = (decaid as any).lastMachineSnapshot.state;
+  try {
+    (decaid as any).isLiveMachineConnected = true;
+    (decaid as any).machineInfo.state = "idle";
+    (decaid as any).lastMachineSnapshot.state = "idle";
+    (decaid as any).isFirmwareFlashing = true;
+
+    assert.equal(decaid.isFirmwareUpdating(), true);
+    await decaid.setScreensaverIdle();
+    await decaid.sleepMachine();
+    const heated = await decaid.triggerHeating({ targetGroupTemp: 93, targetSteamTemp: 150 });
+    await decaid.wakeMachine({ targetGroupTemp: 93 });
+
+    assert.equal(heated, false, "triggerHeating returns false during active firmware flash");
+    assert.equal(fetchCalls, 0, "zero BLE state/heating REST requests sent during firmware flash");
+  } finally {
+    (decaid as any).isFirmwareFlashing = false;
+    (decaid as any).isLiveMachineConnected = prevLive;
+    (decaid as any).machineInfo.state = prevState;
+    (decaid as any).lastMachineSnapshot.state = prevSnapState;
+    globalThis.fetch = originalFetch;
+  }
+});
