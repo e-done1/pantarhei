@@ -1,0 +1,63 @@
+{
+  "id": "madball-md1.reaplugin",
+  "name": "Madball MD1 Single Doser",
+  "author": "PantaRhei",
+  "description": "BLE driver and control UI for the Madball MD1 automatic coffee single doser.",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "permissions": [
+    "transport.ble",
+    "log",
+    "api",
+    "emit"
+  ],
+  "drivers": [
+    {
+      "id": "madball-md1",
+      "type": "sensor",
+      "ble": {
+        "match": {
+          "serviceUuids": [
+            "4d414442-414c-4c20-4d44-2d3100000000"
+          ]
+        }
+      },
+      "surfaces": [
+        {
+          "id": "settings",
+          "role": "settings",
+          "endpoint": "ui",
+          "label": "Madball MD1"
+        }
+      ]
+    }
+  ],
+  "settings": {},
+  "api": [
+    {
+      "id": "ui",
+      "type": "http",
+      "data": {}
+    },
+    {
+      "id": "status",
+      "type": "http",
+      "data": {}
+    },
+    {
+      "id": "command",
+      "type": "http",
+      "data": {}
+    },
+    {
+      "id": "skin",
+      "type": "http",
+      "data": {}
+    },
+    {
+      "id": "live",
+      "type": "websocket",
+      "data": {}
+    }
+  ]
+}
