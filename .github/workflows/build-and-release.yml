@@ -73,11 +73,19 @@ jobs:
           cd ..
           node scripts/verify-zip-package.mjs --zip pantarhei.zip
 
+      - name: Package Madball MD1 Decaid Plugin ZIP
+        run: |
+          cd madball-md1.reaplugin
+          zip -r ../madball-md1.reaplugin.zip manifest.json plugin.js README.md
+          cd ..
+
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
           name: pantarhei-skin
-          path: pantarhei.zip
+          path: |
+            pantarhei.zip
+            madball-md1.reaplugin.zip
           retention-days: 30
 
       - name: Publish Release Asset (on Tags)
@@ -90,6 +98,7 @@ jobs:
           make_latest: true
           files: |
             pantarhei.zip
+            madball-md1.reaplugin.zip
             public/downloads/pantarhei-companion.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

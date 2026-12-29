@@ -19,6 +19,11 @@ import {
   exitDecaidSkin,
   type DecaidConnectionManagerStatus,
 } from "../services/decaidConnection.ts";
+import {
+  checkMadballPluginStatus,
+  listMadballDevices,
+  type MadballDeviceSummary,
+} from "../services/madballDoser.ts";
 import type {
   DE1MachineInfo,
   MachineConnectionStatus,
@@ -31,6 +36,7 @@ interface DeviceStatusPopoverProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenConnectionSettings: () => void;
+  onOpenMadballDoser?: () => void;
   theme?: AppTheme;
   onToggleTheme?: () => void;
 }
@@ -39,6 +45,7 @@ export const DeviceStatusPopover: React.FC<DeviceStatusPopoverProps> = ({
   isOpen,
   onClose,
   onOpenConnectionSettings,
+  onOpenMadballDoser,
   theme = "dark",
   onToggleTheme,
 }) => {
@@ -70,6 +77,28 @@ export const DeviceStatusPopover: React.FC<DeviceStatusPopoverProps> = ({
     decaid.getConnectionManagerStatus()
   );
   const [isConnectingAction, setIsConnectingAction] = useState(false);
+  const [md1Devices, setMd1Devices] = useState<MadballDeviceSummary[]>([]);
+  const [md1PluginInstalled, setMd1PluginInstalled] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    const baseUrl = decaid.getBaseUrl();
+    void (async () => {
+      const pStatus = await checkMadballPluginStatus(baseUrl);
+      if (cancelled) return;
+      setMd1PluginInstalled(pStatus.installed);
+      if (pStatus.installed) {
+        const list = await listMadballDevices(baseUrl);
+        if (!cancelled) setMd1Devices(list);
+      } else {
+        setMd1Devices([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     const sync = () => {
@@ -394,6 +423,47 @@ export const DeviceStatusPopover: React.FC<DeviceStatusPopoverProps> = ({
             )}
           </div>
         </div>
+
+        {/* Madball MD1 Single Doser Card */}
+        {onOpenMadballDoser && (
+          <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center space-x-1.5 min-w-0">
+                <Scale className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                <span className="text-xs font-bold text-white truncate">
+                  {md1Devices[0]?.name || "Madball MD1 Single Doser"}
+                </span>
+              </div>
+              <span
+                className={`text-[10px] font-mono shrink-0 ${
+                  md1Devices.some((d) => d.state === "connected")
+                    ? "text-emerald-400 font-bold"
+                    : md1Devices.length > 0
+                    ? "text-amber-300"
+                    : "text-slate-400"
+                }`}
+              >
+                {md1Devices.some((d) => d.state === "connected")
+                  ? "CONNECTED"
+                  : md1Devices.length > 0
+                  ? "DISCOVERED"
+                  : md1PluginInstalled === false
+                  ? "PLUGIN NOT INSTALLED"
+                  : "STANDBY"}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenMadballDoser();
+              }}
+              className="w-full py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/50 text-cyan-200 text-xs font-bold cursor-pointer"
+            >
+              Open MD1 Station
+            </button>
+          </div>
+        )}
 
         {/* Footer Links */}
         <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800">

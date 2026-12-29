@@ -45,6 +45,11 @@ import {
   Camera,
 } from "lucide-react";
 import { renderSquareBagAvatar } from "../services/companionBridge.ts";
+import {
+  MadballDoserModal,
+  type MadballCoffeeContext,
+  type MadballApplyResult,
+} from "./MadballDoserModal.tsx";
 
 export interface NewBagFormPayload {
   weight: number;
@@ -141,6 +146,10 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
     desiredDoseGrams: number;
     impliedDoseGrams: number | null;
     reason?: string;
+  } | null>(null);
+  const [md1ModalState, setMd1ModalState] = useState<{
+    context: MadballCoffeeContext;
+    beanId?: string;
   } | null>(null);
 
   // Form Fields (numeric inputs stored as strings so clearing/decimals never snap back mid-typing)
@@ -1162,27 +1171,64 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
 
             {/* TOTAL AVAILABLE WEIGHT & SINGLE DOSE PORTIONS (Bag vs Canister/Tube Storage) */}
             <div ref={weightSectionRef} className="p-3 rounded-2xl bg-decent-dark/70 border border-decent-border/60 space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-xs font-bold text-white flex items-center space-x-1.5">
                   <Scale className="w-3.5 h-3.5 text-amber-400" />
                   <span>Package, Weight & Single Doses</span>
                 </span>
-                <span className="text-[11px] font-mono text-amber-400 font-bold">
-                  {(() => {
-                    const dispTotal = Number.isFinite(parsedNumericTotalGrams) && parsedNumericTotalGrams >= 0
-                      ? parsedNumericTotalGrams
-                      : 0;
-                    return dispTotal >= 1000
-                      ? `${(dispTotal / 1000).toFixed(2)} kg`
-                      : `${dispTotal}g`;
-                  })()}{" "}
-                  package
-                  {normalizeSingleDosePortions(formSingleDosePortions) !== undefined
-                    ? ` · ${normalizeSingleDosePortions(formSingleDosePortions)} ${
-                        normalizeSingleDosePortions(formSingleDosePortions) === 1 ? "tube" : "tubes"
-                      }`
-                    : ""}
-                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetDoseVal = newBagTargetBean
+                        ? newBagTargetBean.targetDose || 18.0
+                        : Number.isFinite(parsedNumericTargetDose) && parsedNumericTargetDose > 0
+                        ? parsedNumericTargetDose
+                        : 18.0;
+                      const existingPortionsVal = normalizeSingleDosePortions(formSingleDosePortions) ?? 0;
+                      const existingRemainingVal = Number.isFinite(parsedNumericRemainingGrams)
+                        ? Math.max(0, parsedNumericRemainingGrams)
+                        : 0;
+                      const bagTotalVal = Number.isFinite(parsedNumericTotalGrams)
+                        ? Math.max(0, parsedNumericTotalGrams)
+                        : 0;
+                      setMd1ModalState({
+                        context: {
+                          name: newBagTargetBean ? newBagTargetBean.name : formName.trim() || "New Coffee Lot",
+                          roaster: newBagTargetBean ? newBagTargetBean.roaster : formRoaster.trim() || undefined,
+                          targetDoseGrams: targetDoseVal,
+                          existingPortions: existingPortionsVal,
+                          existingRemainingGrams: existingRemainingVal,
+                          bagTotalGrams: bagTotalVal,
+                          isUndosedBag: existingPortionsVal === 0,
+                          defaultDosingMode: "full_bag",
+                          mode: "form",
+                        },
+                      });
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/60 text-cyan-200 font-bold text-[10.5px] flex items-center space-x-1 cursor-pointer transition-all active:scale-95"
+                    title="Single-dose this coffee using the Madball MD1 BLE doser"
+                  >
+                    <Scale className="w-3 h-3 text-cyan-300" />
+                    <span>Single-Dose with MD1</span>
+                  </button>
+                  <span className="text-[11px] font-mono text-amber-400 font-bold">
+                    {(() => {
+                      const dispTotal = Number.isFinite(parsedNumericTotalGrams) && parsedNumericTotalGrams >= 0
+                        ? parsedNumericTotalGrams
+                        : 0;
+                      return dispTotal >= 1000
+                        ? `${(dispTotal / 1000).toFixed(2)} kg`
+                        : `${dispTotal}g`;
+                    })()}{" "}
+                    package
+                    {normalizeSingleDosePortions(formSingleDosePortions) !== undefined
+                      ? ` · ${normalizeSingleDosePortions(formSingleDosePortions)} ${
+                          normalizeSingleDosePortions(formSingleDosePortions) === 1 ? "tube" : "tubes"
+                        }`
+                      : ""}
+                  </span>
+                </div>
               </div>
 
               {/* Fast Preset Package Size Chips */}
@@ -2206,6 +2252,32 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                                 <span className="leading-none">{b.isFavorite ? "★" : "☆"}</span>
                               </button>
 
+                              {/* Single-Dose with Madball MD1 */}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setMd1ModalState({
+                                    beanId: b.id,
+                                    context: {
+                                      name: b.name,
+                                      roaster: b.roaster,
+                                      targetDoseGrams: b.targetDose || 18.0,
+                                      existingPortions: b.singleDosePortions ?? 0,
+                                      existingRemainingGrams: b.remainingGrams ?? 0,
+                                      bagTotalGrams: b.totalGrams ?? 0,
+                                      isUndosedBag: !(typeof b.singleDosePortions === "number" && b.singleDosePortions > 0),
+                                      mode: "bean",
+                                    },
+                                  });
+                                }}
+                                className="text-[11px] font-semibold text-cyan-300 hover:text-cyan-200 flex items-center space-x-1 px-2 py-1 rounded-lg bg-cyan-950/35 border border-cyan-700/40 hover:bg-cyan-900/40 transition-all active:scale-95 cursor-pointer"
+                                title="Single-dose this coffee with the Madball MD1"
+                              >
+                                <Scale className="w-3 h-3" />
+                                <span>MD1</span>
+                              </button>
+
                               {/* Add New Bag */}
                               {onAddNewBag && (
                                 <button
@@ -2315,6 +2387,48 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
             </div>
           </div>
         )}
+        {/* Madball MD1 Single-Dose Station Modal */}
+        <MadballDoserModal
+          isOpen={Boolean(md1ModalState)}
+          onClose={() => setMd1ModalState(null)}
+          coffeeContext={md1ModalState?.context ?? null}
+          onApplyToCoffee={(result: MadballApplyResult) => {
+            if (!md1ModalState) return;
+            if (md1ModalState.context.mode === "form") {
+              setFormSingleDosePortions(String(result.singleDosePortions));
+              setFormRemainingGrams(result.totalWeighedGrams.toFixed(1));
+              const currTotal = Number.isFinite(parsedNumericTotalGrams) ? parsedNumericTotalGrams : 0;
+              if (result.applyMode === "replace" || result.totalWeighedGrams > currTotal) {
+                setFormTotalGrams(result.totalWeighedGrams.toFixed(1));
+              }
+              if (!newBagTargetBean) {
+                setFormTargetDose(result.targetDoseGrams.toFixed(1));
+              }
+              setSingleDoseWarning(null);
+            } else if (md1ModalState.beanId) {
+              const target = beans.find((b) => b.id === md1ModalState.beanId);
+              if (target) {
+                if (result.action === "deduct_single") {
+                  onSaveBean(deductBeanDose(target, result.addedGrams));
+                } else {
+                  const nextTotal =
+                    result.applyMode === "replace"
+                      ? result.totalWeighedGrams
+                      : Math.max(target.totalGrams || 0, result.totalWeighedGrams);
+                  onSaveBean({
+                    ...target,
+                    weightTracked: true,
+                    singleDosePortions: result.singleDosePortions,
+                    remainingGrams: result.totalWeighedGrams,
+                    totalGrams: nextTotal,
+                    targetDose: result.targetDoseGrams,
+                    updatedAt: new Date().toISOString(),
+                  });
+                }
+              }
+            }
+          }}
+        />
     </div>
   );
 

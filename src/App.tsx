@@ -131,6 +131,7 @@ import {
 } from "./utils/referenceEnvelope.ts";
 import { MaintenanceAssistantModal } from "./components/MaintenanceAssistantModal.tsx";
 import { DeviceStatusPopover } from "./components/DeviceStatusPopover.tsx";
+import { MadballDoserModal, type MadballApplyResult } from "./components/MadballDoserModal.tsx";
 import { ScreensaverOverlay } from "./components/ScreensaverOverlay.tsx";
 import { EquipmentSelectionModal } from "./components/EquipmentSelectionModal.tsx";
 import { BaristaAvatarBadge, resolveBaristaAvatarDataUrl } from "./components/BaristaAvatarBadge.tsx";
@@ -783,6 +784,7 @@ export function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [manualScreensaverCount, setManualScreensaverCount] = useState(0);
   const [isDevicePopoverOpen, setIsDevicePopoverOpen] = useState(false);
+  const [isMadballDoserOpen, setIsMadballDoserOpen] = useState(false);
 
   // Machine & Scale Connection Status (reactive from Decaid Gateway)
   const [machineStatus, setMachineStatus] = useState<MachineConnectionStatus>(() => decaid.getMachineStatus());
@@ -6850,8 +6852,66 @@ export function App() {
         isOpen={isDevicePopoverOpen}
         onClose={() => setIsDevicePopoverOpen(false)}
         onOpenConnectionSettings={() => handleOpenSettingsWithTab("pairing")}
+        onOpenMadballDoser={() => setIsMadballDoserOpen(true)}
         theme={theme}
         onToggleTheme={handleToggleTheme}
+      />
+
+      {/* Madball MD1 Single-Dose Station (Quick Access from Hardware Popover) */}
+      <MadballDoserModal
+        isOpen={isMadballDoserOpen}
+        onClose={() => setIsMadballDoserOpen(false)}
+        coffeeContext={
+          activeBean
+            ? {
+                name: activeBean.name,
+                roaster: activeBean.roaster,
+                targetDoseGrams: activeBean.targetDose || coffeeConfig.dose || 18.0,
+                existingPortions: activeBean.singleDosePortions ?? 0,
+                existingRemainingGrams: activeBean.remainingGrams ?? 0,
+                bagTotalGrams: activeBean.totalGrams ?? 0,
+                isUndosedBag: !(
+                  typeof activeBean.singleDosePortions === "number" &&
+                  activeBean.singleDosePortions > 0
+                ),
+                mode: "bean",
+              }
+            : {
+                name: "",
+                targetDoseGrams: coffeeConfig.dose || 18.0,
+                mode: "standalone",
+              }
+        }
+        onApplyToCoffee={
+          activeBean
+            ? (result: MadballApplyResult) => {
+                const updatedBean: PantaBean =
+                  result.action === "deduct_single"
+                    ? deductBeanDose(activeBean, result.addedGrams)
+                    : {
+                        ...activeBean,
+                        weightTracked: true,
+                        singleDosePortions: result.singleDosePortions,
+                        remainingGrams: result.totalWeighedGrams,
+                        totalGrams:
+                          result.applyMode === "replace"
+                            ? result.totalWeighedGrams
+                            : Math.max(activeBean.totalGrams || 0, result.totalWeighedGrams),
+                        targetDose: result.targetDoseGrams,
+                        updatedAt: new Date().toISOString(),
+                      };
+                setBeans((prev) => {
+                  const next = upsertBeanInList(prev, updatedBean);
+                  saveBeansToStorage(next);
+                  return next;
+                });
+                setActiveBean(updatedBean);
+                if (decaid.isLiveConnected()) {
+                  void saveBeanToDecaid(decaid.getBaseUrl(), updatedBean);
+                }
+              }
+            : undefined
+        }
       />
 
       {/* Simplicity Mode Quick-Shot Preset Editor */}
