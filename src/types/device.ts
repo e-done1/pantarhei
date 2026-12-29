@@ -67,6 +67,8 @@ export interface SystemVersionInfo {
   bleVersion: string;
   latestSoftwareVersion?: string;
   latestFirmwareVersion?: string;
+  latestFirmwareArtifactId?: string;
+  latestFirmwareReleaseNotes?: string;
   softwareUpdateAvailable: boolean;
   firmwareUpdateAvailable: boolean;
   softwareChannel: ReleaseChannel;
@@ -75,6 +77,13 @@ export interface SystemVersionInfo {
   isChecking?: boolean;
   lastChecked?: string;
   statusMessage?: string;
+}
+
+export interface FirmwareFlashProgress {
+  status: "erasing" | "uploading" | "verifying" | "done" | "error" | "cancelled";
+  progress: number; // 0..1, or -1 on error
+  message?: string;
+  error?: string;
 }
 
 export type UpdateTargetType = "software" | "firmware" | "both";

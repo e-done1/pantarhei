@@ -858,7 +858,7 @@ test("Decaid updates: parseDecaidAppUpdateState & parseDecaidFirmwareCatalog mat
       },
       "1333"
     ),
-    { available: true, latestVersion: "1358" }
+    { available: true, latestVersion: "1358", artifactId: "de1-1358" }
   );
 
   // FirmwareCatalog: machine=null or updateAvailable=false or same build -> false

@@ -59,6 +59,7 @@ import {
   type PairedScaleInfo,
   type DiscoveredScale,
   type SystemVersionInfo,
+  type FirmwareFlashProgress,
   type UpdateExecutionResult,
   type ReleaseChannel,
 } from "../types/device.ts";
@@ -183,7 +184,7 @@ export function parseDecaidAppUpdateState(
 export function parseDecaidFirmwareCatalog(
   fwCatalog: any,
   currentFw: string
-): { available: boolean; latestVersion: string } {
+): { available: boolean; latestVersion: string; artifactId?: string; releaseNotes?: string } {
   const fallback = String(currentFw || "").trim();
   if (!fwCatalog || fwCatalog.updateAvailable !== true || fwCatalog.machine == null) {
     return { available: false, latestVersion: fallback };
@@ -208,10 +209,108 @@ export function parseDecaidFirmwareCatalog(
   const normLatest = normalizeVersionString(artifactVersion);
   const normCurr = normalizeVersionString(currentFw);
   const available = Boolean(target && normLatest && normLatest !== normCurr);
-  return {
+  const artifactId = available && typeof target?.id === "string" ? target.id : undefined;
+  const releaseNotes =
+    available && typeof target?.releaseNotes === "string" && target.releaseNotes.trim()
+      ? target.releaseNotes.trim()
+      : undefined;
+  const result: { available: boolean; latestVersion: string; artifactId?: string; releaseNotes?: string } = {
     available,
     latestVersion: available ? artifactVersion : fallback,
   };
+  if (artifactId) result.artifactId = artifactId;
+  if (releaseNotes) result.releaseNotes = releaseNotes;
+  return result;
+}
+
+/**
+ * Parses one NDJSON progress event line emitted by Decaid's
+ * POST /api/v1/machine/firmware/apply (`FirmwareProgressEvent` schema).
+ */
+export function parseFirmwareProgressLine(line: string): FirmwareFlashProgress | null {
+  const trimmed = String(line || "").trim();
+  if (!trimmed) return null;
+  let parsed: any;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+
+  const rawStatus = String(parsed.status ?? parsed.type ?? parsed.event ?? "").toLowerCase();
+  const rawProgress = Number(parsed.progress);
+  const errorText =
+    typeof parsed.error === "string" && parsed.error.trim()
+      ? parsed.error.trim()
+      : undefined;
+  const stageSuffix =
+    typeof parsed.stage === "string" && parsed.stage.trim()
+      ? ` (stage: ${parsed.stage.trim()})`
+      : "";
+  const causeSuffix =
+    typeof parsed.cause === "string" && parsed.cause.trim()
+      ? ` — ${parsed.cause.trim()}`
+      : "";
+
+  if (rawStatus === "erasing") {
+    return {
+      status: "erasing",
+      progress: 0,
+      message: typeof parsed.message === "string" && parsed.message.trim()
+        ? parsed.message.trim()
+        : "Erasing DE1 flash memory...",
+    };
+  }
+  if (rawStatus === "uploading") {
+    const p = Number.isFinite(rawProgress) ? Math.max(0, Math.min(1, rawProgress)) : 0;
+    const pct = Math.round(p * 100);
+    return {
+      status: p >= 0.99 ? "verifying" : "uploading",
+      progress: p,
+      message: p >= 0.99
+        ? `Uploading ${pct}% — waiting for CRC verification...`
+        : `Uploading firmware via BLE (${pct}%)...`,
+    };
+  }
+  if (rawStatus === "verifying") {
+    const p = Number.isFinite(rawProgress) ? Math.max(0, Math.min(1, rawProgress)) : 1;
+    return {
+      status: "verifying",
+      progress: p,
+      message: typeof parsed.message === "string" && parsed.message.trim()
+        ? parsed.message.trim()
+        : "Verifying firmware CRC checksum...",
+    };
+  }
+  if (rawStatus === "done") {
+    return {
+      status: "done",
+      progress: 1,
+      message: typeof parsed.message === "string" && parsed.message.trim()
+        ? parsed.message.trim()
+        : "Firmware flash and CRC verification completed.",
+    };
+  }
+  if (rawStatus === "cancelled" || rawStatus === "canceled") {
+    return {
+      status: "cancelled",
+      progress: -1,
+      message: typeof parsed.message === "string" && parsed.message.trim()
+        ? parsed.message.trim()
+        : "Firmware update cancelled.",
+    };
+  }
+  if (rawStatus === "error" || rawStatus === "failed" || errorText) {
+    const combinedError = `${errorText || parsed.message || "Firmware flash failed."}${stageSuffix}${causeSuffix}`.trim();
+    return {
+      status: "error",
+      progress: -1,
+      error: combinedError,
+      message: combinedError,
+    };
+  }
+  return null;
 }
 
 export class DecaidClient {
@@ -313,6 +412,8 @@ export class DecaidClient {
   private clearPendingUpdateFlags(): void {
     this.systemVersion.softwareUpdateAvailable = false;
     this.systemVersion.firmwareUpdateAvailable = false;
+    this.systemVersion.latestFirmwareArtifactId = undefined;
+    this.systemVersion.latestFirmwareReleaseNotes = undefined;
   }
 
   private resetScaleSnapshot(): void {
@@ -3146,6 +3247,8 @@ export class DecaidClient {
         let latestFw = fw;
         let swUp = false;
         let fwUp = false;
+        let fwArtifactId: string | undefined;
+        let fwReleaseNotes: string | undefined;
         let checkedRemote = false;
 
         if (infoRes.status === "fulfilled" && infoRes.value.ok) {
@@ -3181,6 +3284,8 @@ export class DecaidClient {
           const parsedFw = parseDecaidFirmwareCatalog(fwCatalog, fw);
           fwUp = parsedFw.available;
           latestFw = parsedFw.latestVersion;
+          fwArtifactId = parsedFw.artifactId;
+          fwReleaseNotes = parsedFw.releaseNotes;
         }
 
         this.systemVersion = {
@@ -3189,6 +3294,8 @@ export class DecaidClient {
           bleVersion: this.machineInfo.bleVersion || "2.1",
           latestSoftwareVersion: latestSw,
           latestFirmwareVersion: latestFw,
+          latestFirmwareArtifactId: fwArtifactId,
+          latestFirmwareReleaseNotes: fwReleaseNotes,
           softwareUpdateAvailable: swUp,
           firmwareUpdateAvailable: fwUp,
           softwareChannel: inferReleaseChannel(sw),
@@ -3424,7 +3531,9 @@ export class DecaidClient {
     };
   }
 
-  public async triggerFirmwareUpdate(): Promise<UpdateExecutionResult> {
+  public async triggerFirmwareUpdate(
+    onProgress?: (progress: FirmwareFlashProgress) => void
+  ): Promise<UpdateExecutionResult> {
     if (this.isLiveMachineConnected) {
       try {
         // Query firmware catalog first and pick eligible artifact
@@ -3454,7 +3563,8 @@ export class DecaidClient {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ artifactId: targetArtifact.id }),
-              signal: createTimeoutSignal(120000),
+              // BLE firmware upload (~463 KB) takes 3-7 minutes; allow 15-minute ceiling
+              signal: createTimeoutSignal(900000),
             });
             if (!applyRes.ok) {
               return {
@@ -3464,32 +3574,70 @@ export class DecaidClient {
               };
             }
 
-            // Read NDJSON progress stream to terminal `done` or `error` event
-            const text = await applyRes.text();
-            let finalEvent: any = null;
-            for (const line of text.split(/\r?\n/)) {
-              const trimmed = line.trim();
-              if (!trimmed) continue;
-              try {
-                finalEvent = JSON.parse(trimmed);
-              } catch {}
+            // Stream NDJSON progress events line-by-line until terminal `done` or `error`
+            let finalEvent: FirmwareFlashProgress | null = null;
+            const handleLine = (rawLine: string) => {
+              const ev = parseFirmwareProgressLine(rawLine);
+              if (!ev) return;
+              finalEvent = ev;
+              onProgress?.(ev);
+            };
+
+            if (applyRes.body && typeof applyRes.body.getReader === "function") {
+              const reader = applyRes.body.getReader();
+              const decoder = new TextDecoder("utf-8");
+              let buffer = "";
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                const lines = buffer.split(/\r?\n/);
+                buffer = lines.pop() ?? "";
+                for (const line of lines) handleLine(line);
+              }
+              buffer += decoder.decode();
+              if (buffer.trim()) handleLine(buffer);
+            } else {
+              const text = await applyRes.text();
+              for (const line of text.split(/\r?\n/)) handleLine(line);
             }
 
-            const status = String(
-              finalEvent?.status || finalEvent?.type || finalEvent?.event || ""
-            ).toLowerCase();
-            if (status === "error" || status === "failed" || finalEvent?.error) {
+            const terminal = finalEvent as FirmwareFlashProgress | null;
+            if (!terminal) {
               return {
                 ok: false,
                 target: "firmware",
-                message: String(finalEvent?.error || finalEvent?.message || "Firmware flash failed."),
+                message: "Firmware update stream ended unexpectedly with no status events.",
               };
             }
+            if (terminal.status === "error") {
+              return {
+                ok: false,
+                target: "firmware",
+                message: terminal.error || terminal.message || "Firmware flash failed.",
+              };
+            }
+            if (terminal.status === "cancelled") {
+              return {
+                ok: false,
+                target: "firmware",
+                message: terminal.message || "Firmware update cancelled.",
+              };
+            }
+            if (terminal.status !== "done") {
+              return {
+                ok: false,
+                target: "firmware",
+                message: `Firmware update stream ended before verification completed (last state: ${terminal.status}).`,
+              };
+            }
+
+            await this.checkSystemVersions();
             return {
               ok: true,
               target: "firmware",
               message:
-                finalEvent?.message ||
+                terminal.message ||
                 `Firmware flash completed for artifact ${targetArtifact.id}.`,
             };
           }
@@ -3511,8 +3659,13 @@ export class DecaidClient {
     // Simulated Firmware OTA Update
     const prev = this.systemVersion.firmwareVersion;
     const next = this.systemVersion.latestFirmwareVersion || "1.44";
+    onProgress?.({ status: "erasing", progress: 0, message: "Erasing DE1 flash memory..." });
+    onProgress?.({ status: "uploading", progress: 0.5, message: "Uploading firmware via BLE (50%)..." });
+    onProgress?.({ status: "done", progress: 1, message: `DE1 firmware flashed to v${next}.` });
     this.systemVersion.firmwareVersion = next;
     this.systemVersion.firmwareUpdateAvailable = false;
+    this.systemVersion.latestFirmwareArtifactId = undefined;
+    this.systemVersion.latestFirmwareReleaseNotes = undefined;
     this.systemVersion.statusMessage = `DE1 firmware flashed to v${next}.`;
     this.machineInfo.firmwareVersion = next;
     this.notifyDeviceListeners();
@@ -3524,6 +3677,24 @@ export class DecaidClient {
       previousVersion: prev,
       newVersion: next,
     };
+  }
+
+  public async cancelFirmwareUpdate(): Promise<{ ok: boolean; message: string }> {
+    if (this.isLiveMachineConnected) {
+      try {
+        const res = await fetch(`${this.baseUrl}/api/v1/machine/firmware`, {
+          method: "DELETE",
+          signal: createTimeoutSignal(5000),
+        });
+        if (res.ok || res.status === 202) {
+          return { ok: true, message: "Firmware update cancellation requested." };
+        }
+        return { ok: false, message: `Cancel request rejected (HTTP ${res.status}).` };
+      } catch (err: any) {
+        return { ok: false, message: `Cancel failed: ${err.message || "Gateway error"}` };
+      }
+    }
+    return { ok: true, message: "Firmware update cancelled." };
   }
 
   public getSystemVersion(): SystemVersionInfo {

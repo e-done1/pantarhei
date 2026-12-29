@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import {
   DEFAULT_SCREENSAVER_CONFIG,
@@ -23,7 +25,11 @@ import {
   type DiscoveredScale,
   type ReleaseChannel,
 } from "../src/types/device.ts";
-import { decaid } from "../src/services/decaidConnection.ts";
+import {
+  decaid,
+  parseDecaidFirmwareCatalog,
+  parseFirmwareProgressLine,
+} from "../src/services/decaidConnection.ts";
 import { simulator } from "../src/services/telemetrySimulator.ts";
 import {
   DEFAULT_MAINTENANCE_CONFIG,
@@ -475,4 +481,76 @@ test("Heating Safety: startEspresso is blocked when machine group head is warmin
 
   // Reset
   (decaid as any).isLiveMachineConnected = false;
+});
+
+test("Firmware Catalog: Parses live Decaid 0.9.5 payload with artifactId and releaseNotes", () => {
+  const catalog = {
+    artifacts: [
+      {
+        id: "de1-1352",
+        build: 1352,
+        versionLabel: "1352",
+        releaseNotes: "Fixed an edge case where profile upload would clear NoAC lights.",
+        eligibility: { status: "applicable", reasons: [] },
+      },
+      {
+        id: "de1-1358",
+        build: 1358,
+        versionLabel: "1358",
+        releaseNotes: "Cold maintenance forwards requests through preheat; sleep and air-purge BLE requests allowed in refill state with no refill kit (out of water).",
+        eligibility: { status: "applicable", reasons: [] },
+      },
+    ],
+    machine: { model: "DE1Pro", build: 1333 },
+    recommendedArtifactId: "de1-1358",
+    updateAvailable: true,
+    operation: { state: "idle" },
+  };
+
+  const parsed = parseDecaidFirmwareCatalog(catalog, "1333");
+  assert.equal(parsed.available, true);
+  assert.equal(parsed.latestVersion, "1358");
+  assert.equal(parsed.artifactId, "de1-1358");
+  assert.ok(parsed.releaseNotes?.includes("Cold maintenance forwards requests"));
+
+  const same = parseDecaidFirmwareCatalog({ ...catalog, updateAvailable: false }, "1358");
+  assert.equal(same.available, false);
+  assert.equal(same.artifactId, undefined);
+  assert.equal(same.releaseNotes, undefined);
+});
+
+test("Firmware NDJSON Progress: Parses erasing, uploading, verifying, done, error, and invalid lines", () => {
+  const erasing = parseFirmwareProgressLine('{"status":"erasing","progress":0.0}');
+  assert.equal(erasing?.status, "erasing");
+  assert.equal(erasing?.progress, 0);
+
+  const uploading = parseFirmwareProgressLine('{"status":"uploading","progress":0.45}');
+  assert.equal(uploading?.status, "uploading");
+  assert.equal(uploading?.progress, 0.45);
+  assert.ok(uploading?.message?.includes("45%"));
+
+  const nearDone = parseFirmwareProgressLine('{"status":"uploading","progress":0.99}');
+  assert.equal(nearDone?.status, "verifying");
+  assert.ok(nearDone?.message?.includes("CRC verification"));
+
+  const done = parseFirmwareProgressLine('{"status":"done","progress":1.0}');
+  assert.equal(done?.status, "done");
+  assert.equal(done?.progress, 1);
+
+  const err = parseFirmwareProgressLine('{"status":"error","progress":-1.0,"error":"CRC mismatch","stage":"verify"}');
+  assert.equal(err?.status, "error");
+  assert.equal(err?.progress, -1);
+  assert.ok(err?.error?.includes("CRC mismatch"));
+  assert.ok(err?.error?.includes("verify"));
+
+  assert.equal(parseFirmwareProgressLine("not-json"), null);
+  assert.equal(parseFirmwareProgressLine("   "), null);
+});
+
+test("SettingsModal Update Banner: Spins only on type === 'loading', never on completed 'info'", () => {
+  const src = fs.readFileSync(path.resolve("src/components/SettingsModal.tsx"), "utf8");
+  assert.ok(src.includes('type: "success" | "error" | "info" | "loading";'), "updateFeedback distinguishes loading vs info");
+  assert.ok(src.includes('updateFeedback.type === "loading" ?'), "spinner branch checks loading explicitly");
+  assert.ok(src.includes("Confirm &amp; Flash"), "two-step firmware flash confirmation exists");
+  assert.ok(src.includes("decaid.cancelFirmwareUpdate()"), "cancel flash calls DELETE /api/v1/machine/firmware");
 });

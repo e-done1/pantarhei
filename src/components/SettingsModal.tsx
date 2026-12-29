@@ -182,7 +182,7 @@ import {
   clearScreensaverImages,
   DEFAULT_OFFLINE_SCREENSAVER_IMAGES,
 } from "../services/screensaverImageStore.ts";
-import type { SystemVersionInfo, ReleaseChannel } from "../types/device.ts";
+import type { SystemVersionInfo, ReleaseChannel, FirmwareFlashProgress } from "../types/device.ts";
 import type { ScalePowerMode } from "../services/decaidConnection.ts";
 import type { MachineMaintenanceConfig } from "../types/maintenance.ts";
 import {
@@ -754,9 +754,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [systemVersion, setSystemVersion] = useState<SystemVersionInfo>(() => decaid.getSystemVersion());
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
   const [isUpdatingFirmware, setIsUpdatingFirmware] = useState(false);
+  const [isCancellingFirmware, setIsCancellingFirmware] = useState(false);
+  const [confirmFirmwareFlash, setConfirmFirmwareFlash] = useState(false);
+  const [firmwareFlashProgress, setFirmwareFlashProgress] = useState<FirmwareFlashProgress | null>(null);
   const [isUpdatingSoftware, setIsUpdatingSoftware] = useState(false);
   const [updateFeedback, setUpdateFeedback] = useState<{
-    type: "success" | "error" | "info";
+    type: "success" | "error" | "info" | "loading";
     message: string;
   } | null>(null);
 
@@ -952,7 +955,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (newChannel === systemVersion.targetChannel || isCheckingUpdates) return;
     setIsCheckingUpdates(true);
     setUpdateFeedback({
-      type: "info",
+      type: "loading",
       message: `Switching update channel to ${newChannel.toUpperCase()} and checking for releases...`,
     });
     try {
@@ -1005,16 +1008,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleUpdateFirmware = async () => {
+    setConfirmFirmwareFlash(false);
     setIsUpdatingFirmware(true);
+    setIsCancellingFirmware(false);
+    setFirmwareFlashProgress({
+      status: "erasing",
+      progress: 0,
+      message: "Starting DE1 firmware flash via BLE...",
+    });
     setUpdateFeedback({
-      type: "info",
-      message: "Flashing DE1 machine firmware via BLE... Please keep machine powered on.",
+      type: "loading",
+      message: "Flashing DE1 machine firmware via BLE... Please keep machine powered on (takes ~3–7 min).",
     });
     try {
-      const res = await decaid.triggerFirmwareUpdate();
+      const res = await decaid.triggerFirmwareUpdate((prog) => {
+        setFirmwareFlashProgress(prog);
+        if (prog.message) {
+          setUpdateFeedback({
+            type: prog.status === "error" ? "error" : prog.status === "done" ? "success" : "loading",
+            message: prog.message,
+          });
+        }
+      });
       setSystemVersion(decaid.getSystemVersion());
       setMachineInfo(decaid.getMachineInfo());
       if (res.ok) {
+        setFirmwareFlashProgress(null);
         setUpdateFeedback({
           type: "success",
           message: res.message,
@@ -1032,13 +1051,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       });
     } finally {
       setIsUpdatingFirmware(false);
+      setIsCancellingFirmware(false);
+    }
+  };
+
+  const handleCancelFirmwareFlash = async () => {
+    setIsCancellingFirmware(true);
+    try {
+      const res = await decaid.cancelFirmwareUpdate();
+      setUpdateFeedback({
+        type: res.ok ? "info" : "error",
+        message: res.message,
+      });
+    } finally {
+      setIsCancellingFirmware(false);
     }
   };
 
   const handleUpdateSoftware = async () => {
     setIsUpdatingSoftware(true);
     setUpdateFeedback({
-      type: "info",
+      type: "loading",
       message: "Downloading and updating Decaid software package...",
     });
     try {
@@ -3046,7 +3079,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
-                    onClick={handleUpdateFirmware}
+                    onClick={() => setConfirmFirmwareFlash((prev) => !prev)}
                     disabled={!systemVersion.firmwareUpdateAvailable || isUpdatingFirmware || isCheckingUpdates || isUpdatingSoftware}
                     className={`p-3 rounded-xl border text-left transition-all ${
                       systemVersion.firmwareUpdateAvailable
@@ -3125,6 +3158,95 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </div>
 
+                {/* Release Notes Hint for Pending DE1 Firmware */}
+                {systemVersion.firmwareUpdateAvailable &&
+                  systemVersion.latestFirmwareReleaseNotes &&
+                  !confirmFirmwareFlash &&
+                  !isUpdatingFirmware && (
+                    <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-100/90 leading-snug">
+                      <span className="font-bold text-amber-300">v{systemVersion.latestFirmwareVersion} notes: </span>
+                      {systemVersion.latestFirmwareReleaseNotes}
+                    </div>
+                  )}
+
+                {/* Two-Step Confirmation Card Before Flashing DE1 Firmware */}
+                {confirmFirmwareFlash && !isUpdatingFirmware && systemVersion.firmwareUpdateAvailable && (
+                  <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/60 space-y-2.5">
+                    <div className="flex items-start space-x-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                      <div className="text-[11px] text-amber-100 space-y-1">
+                        <div className="font-bold text-white">
+                          Confirm DE1 Firmware Flash: v{machineInfo.firmwareVersion || "?"} → v{systemVersion.latestFirmwareVersion}
+                        </div>
+                        {systemVersion.latestFirmwareReleaseNotes && (
+                          <div className="text-amber-200/90 leading-snug">
+                            {systemVersion.latestFirmwareReleaseNotes}
+                          </div>
+                        )}
+                        <div className="text-amber-300/90">
+                          BLE firmware flashing takes ~3–7 minutes. Keep the DE1 powered on and the tablet nearby until verification finishes.
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-end space-x-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmFirmwareFlash(false)}
+                        className="px-3 py-1.5 rounded-lg bg-decent-dark border border-decent-border text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleUpdateFirmware}
+                        className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer shadow-sm"
+                      >
+                        Confirm &amp; Flash v{systemVersion.latestFirmwareVersion}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Live NDJSON Firmware Flash Progress Bar */}
+                {isUpdatingFirmware && firmwareFlashProgress && (
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-400/40 space-y-2">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-amber-200 flex items-center space-x-1.5">
+                        <RefreshCw className="w-3.5 h-3.5 text-amber-400 animate-spin shrink-0" />
+                        <span>
+                          {firmwareFlashProgress.status === "erasing"
+                            ? "Erasing DE1 flash memory…"
+                            : firmwareFlashProgress.status === "verifying"
+                            ? "Verifying CRC checksum…"
+                            : `Uploading firmware (${Math.round(Math.max(0, firmwareFlashProgress.progress) * 100)}%)…`}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCancelFirmwareFlash}
+                        disabled={isCancellingFirmware}
+                        className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/50 text-rose-200 text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {isCancellingFirmware ? "Cancelling…" : "Cancel Flash"}
+                      </button>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden border border-decent-border/50">
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          firmwareFlashProgress.status === "erasing"
+                            ? "bg-amber-400/70 animate-pulse w-1/4"
+                            : "bg-amber-400"
+                        }`}
+                        style={
+                          firmwareFlashProgress.status === "erasing"
+                            ? undefined
+                            : { width: `${Math.max(4, Math.min(100, Math.round(Math.max(0, firmwareFlashProgress.progress) * 100)))}%` }
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {/* Feedback & Status Message Banner */}
                 {updateFeedback && (
                   <div className={`p-2.5 rounded-xl text-xs flex items-center space-x-2 border animate-in fade-in duration-150 ${
@@ -3138,8 +3260,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                     ) : updateFeedback.type === "error" ? (
                       <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-                    ) : (
+                    ) : updateFeedback.type === "loading" ? (
                       <RefreshCw className="w-4 h-4 text-amber-400 animate-spin shrink-0" />
+                    ) : (
+                      <Download className="w-4 h-4 text-amber-400 shrink-0" />
                     )}
                     <span className="flex-1 font-medium">{updateFeedback.message}</span>
                   </div>
