@@ -30,6 +30,20 @@ import {
   parseDecaidFirmwareCatalog,
   parseFirmwareProgressLine,
 } from "../src/services/decaidConnection.ts";
+import {
+  SHOT_HISTORY_LOCAL_STORAGE_BUDGET,
+  compactShotsForLocalStorage,
+  downsampleTelemetryForCache,
+  saveShotHistoryToStorage,
+  type ShotRecord,
+} from "../src/types/shot.ts";
+import {
+  CUSTOM_PROFILES_STORAGE_KEY,
+  compactProfilesForLocalStorage,
+  loadCustomProfilesFromStorage,
+  saveCustomProfilesToStorage,
+  type ProfileItem,
+} from "../src/types/profile.ts";
 import { simulator } from "../src/services/telemetrySimulator.ts";
 import {
   DEFAULT_MAINTENANCE_CONFIG,
@@ -553,4 +567,171 @@ test("SettingsModal Update Banner: Spins only on type === 'loading', never on co
   assert.ok(src.includes('updateFeedback.type === "loading" ?'), "spinner branch checks loading explicitly");
   assert.ok(src.includes("Confirm &amp; Flash"), "two-step firmware flash confirmation exists");
   assert.ok(src.includes("decaid.cancelFirmwareUpdate()"), "cancel flash calls DELETE /api/v1/machine/firmware");
+  assert.ok(src.includes("fixed inset-0 z-[70]") && src.includes('aria-labelledby="de1-firmware-modal-title"'), "firmware confirm/progress uses centered modal overlay");
+});
+
+test("Storage Quota Safety: downsampleTelemetryForCache preserves endpoints and step boundaries", () => {
+  const points = Array.from({ length: 300 }, (_, i) => ({
+    timestamp: i * 100,
+    timeSeconds: i * 0.1,
+    pressure: i < 80 ? 2.5 : i < 160 ? 8.5 : 5.5,
+    targetPressure: 8.5,
+    flow: 2.0,
+    targetFlow: 2.0,
+    weightFlow: 1.5,
+    weight: i * 0.15,
+    groupTemperature: 93,
+    targetGroupTemp: 93,
+    steamTemperature: 150,
+    puckResistance: 1.2,
+    phase: (i < 80 ? "preinfusion" : "extraction") as const,
+    profileFrame: i < 80 ? 0 : i < 160 ? 1 : 2,
+    stepName: i < 80 ? "Preinfusion" : i < 160 ? "Ramp" : "Decline",
+    channelDetected: false,
+  }));
+
+  const sampled = downsampleTelemetryForCache(points, 40);
+  assert.equal(sampled.length, 40);
+  assert.equal(sampled[0].timeSeconds, points[0].timeSeconds);
+  assert.equal(sampled[sampled.length - 1].timeSeconds, points[points.length - 1].timeSeconds);
+  assert.ok(sampled.some((p) => p.profileFrame === 1 && p.timeSeconds === 8), "preserves step transition to frame 1");
+  assert.ok(sampled.some((p) => p.profileFrame === 2 && p.timeSeconds === 16), "preserves step transition to frame 2");
+});
+
+test("Storage Quota Safety: compactShotsForLocalStorage & saveShotHistoryToStorage handle quota limits", () => {
+  const heavyTel = Array.from({ length: 300 }, (_, i) => ({
+    timestamp: i * 100,
+    timeSeconds: i * 0.1,
+    pressure: 8.0,
+    targetPressure: 8.0,
+    flow: 2.0,
+    targetFlow: 2.0,
+    weightFlow: 1.5,
+    weight: i * 0.1,
+    groupTemperature: 93,
+    targetGroupTemp: 93,
+    steamTemperature: 150,
+    puckResistance: 2.0,
+    phase: "extraction" as const,
+    profileFrame: 0,
+    channelDetected: false,
+  }));
+  const shots: ShotRecord[] = Array.from({ length: 100 }, (_, i) => ({
+    id: `shot-${i}`,
+    timestamp: 1_700_000_000_000 - i * 60_000,
+    dateFormatted: `Shot ${i}`,
+    beanId: "b1",
+    beanName: "Chelchele",
+    roaster: "Peony",
+    profileTitle: "Blooming Espresso",
+    targetDose: 18,
+    actualDose: 18,
+    targetYield: 38,
+    actualYield: 38,
+    durationSeconds: 30,
+    peakPressure: 8.5,
+    avgFlow: 2.0,
+    ratio: 2.1,
+    rating: i === 42 ? 9.6 : 8.2,
+    isGoldenShot: i === 42,
+    channelDetected: false,
+    channelCount: 0,
+    tags: [],
+    telemetry: heavyTel,
+  }));
+
+  const compacted = compactShotsForLocalStorage(shots);
+  assert.equal(compacted.length, 100);
+  assert.equal(compacted[0].telemetry.length, 100, "recent shot keeps downsampled curve");
+  assert.equal(compacted[42].telemetry.length, 100, "golden shot keeps downsampled curve");
+  assert.equal(compacted[50].telemetry.length, 0, "older non-golden shot drops raw curve");
+  assert.ok(JSON.stringify(compacted).length < SHOT_HISTORY_LOCAL_STORAGE_BUDGET);
+
+  const origWindow = (globalThis as any).window;
+  const origLS = (globalThis as any).localStorage;
+  const store = new Map<string, string>();
+  const mockLS = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      if (v.length > 500_000) {
+        const err = new Error("QuotaExceededError");
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+      store.set(k, v);
+    },
+    removeItem: (k: string) => store.delete(k),
+  };
+  try {
+    (globalThis as any).window = { localStorage: mockLS };
+    (globalThis as any).localStorage = mockLS;
+    const res = saveShotHistoryToStorage(shots);
+    assert.equal(res.ok, true, "progressively compacts under 500KB limit");
+    assert.ok((store.get("pantarhei_shot_history") || "").length <= 500_000);
+  } finally {
+    if (origWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = origWindow;
+    if (origLS === undefined) delete (globalThis as any).localStorage;
+    else (globalThis as any).localStorage = origLS;
+  }
+});
+
+test("Storage Quota Safety: custom profiles keep all 149 in memory while compacting localStorage", () => {
+  const profiles: ProfileItem[] = Array.from({ length: 149 }, (_, i) => ({
+    id: `prof-${i}`,
+    title: `Profile ${i}`,
+    author: "Idan",
+    category: "espresso",
+    notes: "Long description ".repeat(40),
+    isCustom: i < 5,
+    steps: Array.from({ length: 4 }, (_, s) => ({
+      name: `Step ${s}`,
+      temperature: "93",
+      sensor: "coffee" as const,
+      pump: "pressure" as const,
+      transition: "smooth" as const,
+      pressure: "8.0",
+      flow: "2.0",
+      seconds: "10",
+      volume: "0",
+      weight: "0",
+    })),
+  }));
+
+  const compacted = compactProfilesForLocalStorage(profiles, 40);
+  assert.equal(compacted.length, 40);
+  assert.ok(compacted.slice(0, 5).every((p) => p.isCustom), "custom profiles prioritized first");
+  assert.ok((compacted[0].notes || "").length <= 400, "long notes trimmed on compact");
+
+  const origWindow = (globalThis as any).window;
+  const origLS = (globalThis as any).localStorage;
+  const store = new Map<string, string>();
+  const mockLS = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      if (v.length > 100_000) {
+        const err = new Error("QuotaExceededError");
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+      store.set(k, v);
+    },
+    removeItem: (k: string) => store.delete(k),
+  };
+  try {
+    (globalThis as any).window = { localStorage: mockLS };
+    (globalThis as any).localStorage = mockLS;
+    saveCustomProfilesToStorage(profiles);
+    assert.ok((store.get(CUSTOM_PROFILES_STORAGE_KEY) || "").length <= 100_000, "persisted JSON fits quota");
+    assert.equal(loadCustomProfilesFromStorage().length, 149, "all 149 synced profiles stay live in memory");
+
+    // External localStorage overwrite invalidates the in-memory cache cleanly
+    store.set(CUSTOM_PROFILES_STORAGE_KEY, JSON.stringify([profiles[0]]));
+    assert.equal(loadCustomProfilesFromStorage().length, 1, "external overwrite invalidates cache");
+  } finally {
+    if (origWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = origWindow;
+    if (origLS === undefined) delete (globalThis as any).localStorage;
+    else (globalThis as any).localStorage = origLS;
+  }
 });

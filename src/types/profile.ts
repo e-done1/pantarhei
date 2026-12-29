@@ -195,32 +195,96 @@ export function cloneProfile(source: ProfileItem, newTitle?: string): ProfileIte
  */
 export const CUSTOM_PROFILES_STORAGE_KEY = "pantarhei_custom_profiles";
 
+export const CUSTOM_PROFILES_LOCAL_STORAGE_BUDGET = 1_200_000;
+
+let cachedCustomProfiles: ProfileItem[] | null = null;
+let lastPersistedCustomProfilesRaw: string | null = null;
+
 /**
- * Load custom profiles from local storage with error safety
+ * Compacts profiles for quota-safe localStorage persistence while preserving
+ * custom barista profiles first and deduplicating by normalized title.
+ */
+export function compactProfilesForLocalStorage(
+  profiles: ProfileItem[],
+  maxCount?: number
+): ProfileItem[] {
+  const seen = new Set<string>();
+  const deduped: ProfileItem[] = [];
+  for (const p of profiles) {
+    if (!p || !p.title) continue;
+    const key = p.title.trim().toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(
+      p.notes && p.notes.length > 400
+        ? { ...p, notes: `${p.notes.slice(0, 397)}...` }
+        : p
+    );
+  }
+  if (typeof maxCount === "number" && deduped.length > maxCount) {
+    const ordered = [
+      ...deduped.filter((p) => p.isCustom),
+      ...deduped.filter((p) => !p.isCustom),
+    ];
+    return ordered.slice(0, maxCount);
+  }
+  return deduped;
+}
+
+/**
+ * Load custom profiles from memory cache (when synced profiles exceed localStorage
+ * quota) or local storage with error safety.
  */
 export function loadCustomProfilesFromStorage(): ProfileItem[] {
   try {
     const raw = typeof window !== "undefined" ? localStorage.getItem(CUSTOM_PROFILES_STORAGE_KEY) : null;
+    if (cachedCustomProfiles && raw !== null && raw === lastPersistedCustomProfilesRaw) {
+      return cachedCustomProfiles;
+    }
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    const list = Array.isArray(parsed) ? parsed : [];
+    cachedCustomProfiles = list;
+    lastPersistedCustomProfilesRaw = raw;
+    return list;
   } catch (err) {
     console.warn("[PantaRhei] Failed to load custom profiles from storage:", err);
-    return [];
+    return cachedCustomProfiles || [];
   }
 }
 
 /**
- * Save custom profiles to local storage
+ * Save custom profiles to memory cache (keeping all synced profiles live) and
+ * progressively compact for WebView localStorage quota safety.
  */
 export function saveCustomProfilesToStorage(profiles: ProfileItem[]): void {
-  try {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(CUSTOM_PROFILES_STORAGE_KEY, JSON.stringify(profiles));
+  cachedCustomProfiles = profiles;
+  if (typeof window === "undefined") return;
+
+  const tiers: Array<() => ProfileItem[]> = [
+    () => profiles,
+    () => compactProfilesForLocalStorage(profiles),
+    () => compactProfilesForLocalStorage(profiles, 80),
+    () => compactProfilesForLocalStorage(profiles, 40),
+    () => compactProfilesForLocalStorage(profiles.filter((p) => p.isCustom)),
+  ];
+
+  let lastErr: any = null;
+  for (let i = 0; i < tiers.length; i++) {
+    try {
+      const json = JSON.stringify(tiers[i]());
+      if (i === 0 && json.length > CUSTOM_PROFILES_LOCAL_STORAGE_BUDGET) {
+        continue;
+      }
+      localStorage.setItem(CUSTOM_PROFILES_STORAGE_KEY, json);
+      lastPersistedCustomProfilesRaw = json;
+      return;
+    } catch (err) {
+      lastErr = err;
     }
-  } catch (err) {
-    console.error("[PantaRhei] Failed to save custom profiles to storage:", err);
   }
+
+  console.error("[PantaRhei] Failed to save custom profiles to storage:", lastErr);
 }
 
 export const RECENT_PROFILES_STORAGE_KEY = "pantarhei_recent_profiles";

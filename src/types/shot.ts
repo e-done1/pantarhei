@@ -104,22 +104,133 @@ export function loadShotHistoryFromStorage(): ShotRecord[] {
   }
 }
 
+export const SHOT_HISTORY_LOCAL_STORAGE_BUDGET = 1_600_000;
+
 /**
- * Saves shot history to local storage and reports quota/write failures.
+ * Downsamples a telemetry array for localStorage caching while preserving
+ * start/end points and every step transition boundary (`profileFrame`/`stepName`).
+ */
+export function downsampleTelemetryForCache(
+  points: TelemetryPoint[],
+  maxPoints = 100
+): TelemetryPoint[] {
+  if (!Array.isArray(points) || points.length === 0) return [];
+  if (maxPoints <= 0) return [];
+  if (points.length <= maxPoints) return points;
+  if (maxPoints === 1) return [points[0]];
+
+  const keep = new Set<number>([0, points.length - 1]);
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1];
+    const curr = points[i];
+    if (
+      (curr.profileFrame !== undefined && curr.profileFrame !== prev.profileFrame) ||
+      (curr.stepName !== undefined && curr.stepName !== prev.stepName)
+    ) {
+      keep.add(i);
+    }
+  }
+
+  // If step boundaries already fill or exceed budget, sample evenly across them
+  if (keep.size >= maxPoints) {
+    const sorted = Array.from(keep).sort((a, b) => a - b);
+    const out: TelemetryPoint[] = [];
+    for (let i = 0; i < maxPoints; i++) {
+      const idx = Math.round((i * (sorted.length - 1)) / (maxPoints - 1));
+      out.push(points[sorted[idx]]);
+    }
+    return out;
+  }
+
+  const remaining = maxPoints - keep.size;
+  const step = (points.length - 1) / (remaining + 1);
+  for (let i = 1; i <= remaining; i++) {
+    keep.add(Math.min(points.length - 1, Math.round(i * step)));
+  }
+
+  // Fill any rounding collisions deterministically
+  let cursor = 1;
+  while (keep.size < maxPoints && cursor < points.length - 1) {
+    keep.add(cursor);
+    cursor++;
+  }
+
+  return Array.from(keep)
+    .sort((a, b) => a - b)
+    .slice(0, maxPoints)
+    .map((idx) => points[idx]);
+}
+
+/**
+ * Compacts shot records for WebView localStorage while keeping recent shots
+ * and Golden Shots inspectable with downsampled curves.
+ */
+export function compactShotsForLocalStorage(
+  shots: ShotRecord[],
+  opts: {
+    maxFullTelemetryShots?: number;
+    maxTelemetryPoints?: number;
+    maxTotalShots?: number;
+  } = {}
+): ShotRecord[] {
+  const maxFullTelemetryShots = opts.maxFullTelemetryShots ?? 15;
+  const maxTelemetryPoints = opts.maxTelemetryPoints ?? 100;
+  const maxTotalShots = opts.maxTotalShots ?? 100;
+
+  return shots.slice(0, maxTotalShots).map((shot, idx) => {
+    const keepCurve =
+      maxTelemetryPoints > 0 && (idx < maxFullTelemetryShots || Boolean(shot.isGoldenShot));
+    if (!keepCurve) {
+      return shot.telemetry && shot.telemetry.length > 0
+        ? { ...shot, telemetry: [] }
+        : shot;
+    }
+    if (!Array.isArray(shot.telemetry) || shot.telemetry.length <= maxTelemetryPoints) {
+      return shot;
+    }
+    return {
+      ...shot,
+      telemetry: downsampleTelemetryForCache(shot.telemetry, maxTelemetryPoints),
+    };
+  });
+}
+
+/**
+ * Saves shot history to local storage with progressive telemetry compaction
+ * and a strict size budget so synced shots never trigger WebView QuotaExceededError.
  */
 export function saveShotHistoryToStorage(shots: ShotRecord[]): { ok: boolean; error?: string } {
-  try {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(SHOT_HISTORY_STORAGE_KEY, JSON.stringify(shots));
+  if (typeof window === "undefined") return { ok: true };
+
+  const tiers: Array<() => ShotRecord[]> = [
+    () => shots,
+    () => compactShotsForLocalStorage(shots, { maxFullTelemetryShots: 15, maxTelemetryPoints: 100, maxTotalShots: 100 }),
+    () => compactShotsForLocalStorage(shots, { maxFullTelemetryShots: 5, maxTelemetryPoints: 60, maxTotalShots: 80 }),
+    () => compactShotsForLocalStorage(shots, { maxFullTelemetryShots: 0, maxTelemetryPoints: 0, maxTotalShots: 60 }),
+    () => compactShotsForLocalStorage(shots, { maxFullTelemetryShots: 0, maxTelemetryPoints: 0, maxTotalShots: 25 }),
+  ];
+
+  let lastErr: any = null;
+  for (let i = 0; i < tiers.length; i++) {
+    try {
+      const payload = tiers[i]();
+      const json = JSON.stringify(payload);
+      // Enforce budget cap on full-curve write so shot history doesn't starve other keys
+      if (i === 0 && json.length > SHOT_HISTORY_LOCAL_STORAGE_BUDGET) {
+        continue;
+      }
+      localStorage.setItem(SHOT_HISTORY_STORAGE_KEY, json);
+      return { ok: true };
+    } catch (err: any) {
+      lastErr = err;
     }
-    return { ok: true };
-  } catch (err: any) {
-    console.error("[PantaRhei] Failed to save shot history to storage:", err);
-    return {
-      ok: false,
-      error: err?.message || "Failed to persist shot history to local storage",
-    };
   }
+
+  console.error("[PantaRhei] Failed to save shot history to storage:", lastErr);
+  return {
+    ok: false,
+    error: lastErr?.message || "Failed to persist shot history to local storage",
+  };
 }
 
 /**

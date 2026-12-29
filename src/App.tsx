@@ -3474,6 +3474,15 @@ export function App() {
     activeDose?: number;
     activeTargetYield?: number;
   }) => {
+    let mergedShotsList: ShotRecord[] = shotsRef.current;
+    if (data.shots && data.shots.length > 0) {
+      mergedShotsList = mergeShots(shotsRef.current, data.shots, "merge_deduplicate");
+      shotsRef.current = mergedShotsList;
+      setShots(mergedShotsList);
+      // Persist compacted shots first to free WebView localStorage space before profiles
+      saveShotHistoryToStorage(mergedShotsList);
+    }
+
     if (data.profiles && data.profiles.length > 0) {
       const mergedProfs = mergeProfiles(
         loadCustomProfilesFromStorage(),
@@ -3482,14 +3491,6 @@ export function App() {
       );
       saveCustomProfilesToStorage(mergedProfs);
       setProfileLibraryRev((r) => r + 1);
-    }
-
-    let mergedShotsList: ShotRecord[] = shotsRef.current;
-    if (data.shots && data.shots.length > 0) {
-      mergedShotsList = mergeShots(shotsRef.current, data.shots, "merge_deduplicate");
-      shotsRef.current = mergedShotsList;
-      setShots(mergedShotsList);
-      saveShotHistoryToStorage(mergedShotsList);
     }
 
     const shotRecentEntries: RecentProfileEntry[] = (data.shots || [])

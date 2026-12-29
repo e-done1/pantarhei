@@ -757,6 +757,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [isCancellingFirmware, setIsCancellingFirmware] = useState(false);
   const [confirmFirmwareFlash, setConfirmFirmwareFlash] = useState(false);
   const [firmwareFlashProgress, setFirmwareFlashProgress] = useState<FirmwareFlashProgress | null>(null);
+  const firmwareStatusRef = useRef<HTMLDivElement | null>(null);
   const [isUpdatingSoftware, setIsUpdatingSoftware] = useState(false);
   const [updateFeedback, setUpdateFeedback] = useState<{
     type: "success" | "error" | "info" | "loading";
@@ -923,6 +924,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       void decaid.fetchScalePowerMode().then((mode) => setScalePowerMode(mode));
     }
   }, [isOpen, activeTab]);
+
+  useEffect(() => {
+    if (updateFeedback && (updateFeedback.type === "success" || updateFeedback.type === "error")) {
+      firmwareStatusRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [updateFeedback]);
 
   const handleCheckUpdates = async () => {
     setIsCheckingUpdates(true);
@@ -3079,7 +3086,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
-                    onClick={() => setConfirmFirmwareFlash((prev) => !prev)}
+                    onClick={() => setConfirmFirmwareFlash(true)}
                     disabled={!systemVersion.firmwareUpdateAvailable || isUpdatingFirmware || isCheckingUpdates || isUpdatingSoftware}
                     className={`p-3 rounded-xl border text-left transition-all ${
                       systemVersion.firmwareUpdateAvailable
@@ -3169,87 +3176,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   )}
 
-                {/* Two-Step Confirmation Card Before Flashing DE1 Firmware */}
-                {confirmFirmwareFlash && !isUpdatingFirmware && systemVersion.firmwareUpdateAvailable && (
-                  <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/60 space-y-2.5">
-                    <div className="flex items-start space-x-2">
-                      <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-                      <div className="text-[11px] text-amber-100 space-y-1">
-                        <div className="font-bold text-white">
-                          Confirm DE1 Firmware Flash: v{machineInfo.firmwareVersion || "?"} → v{systemVersion.latestFirmwareVersion}
-                        </div>
-                        {systemVersion.latestFirmwareReleaseNotes && (
-                          <div className="text-amber-200/90 leading-snug">
-                            {systemVersion.latestFirmwareReleaseNotes}
-                          </div>
-                        )}
-                        <div className="text-amber-300/90">
-                          BLE firmware flashing takes ~3–7 minutes. Keep the DE1 powered on and the tablet nearby until verification finishes.
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-end space-x-2">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmFirmwareFlash(false)}
-                        className="px-3 py-1.5 rounded-lg bg-decent-dark border border-decent-border text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleUpdateFirmware}
-                        className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer shadow-sm"
-                      >
-                        Confirm &amp; Flash v{systemVersion.latestFirmwareVersion}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Live NDJSON Firmware Flash Progress Bar */}
-                {isUpdatingFirmware && firmwareFlashProgress && (
-                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-400/40 space-y-2">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-amber-200 flex items-center space-x-1.5">
-                        <RefreshCw className="w-3.5 h-3.5 text-amber-400 animate-spin shrink-0" />
-                        <span>
-                          {firmwareFlashProgress.status === "erasing"
-                            ? "Erasing DE1 flash memory…"
-                            : firmwareFlashProgress.status === "verifying"
-                            ? "Verifying CRC checksum…"
-                            : `Uploading firmware (${Math.round(Math.max(0, firmwareFlashProgress.progress) * 100)}%)…`}
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleCancelFirmwareFlash}
-                        disabled={isCancellingFirmware}
-                        className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/50 text-rose-200 text-[10px] font-bold cursor-pointer disabled:opacity-50"
-                      >
-                        {isCancellingFirmware ? "Cancelling…" : "Cancel Flash"}
-                      </button>
-                    </div>
-                    <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden border border-decent-border/50">
-                      <div
-                        className={`h-full transition-all duration-300 ${
-                          firmwareFlashProgress.status === "erasing"
-                            ? "bg-amber-400/70 animate-pulse w-1/4"
-                            : "bg-amber-400"
-                        }`}
-                        style={
-                          firmwareFlashProgress.status === "erasing"
-                            ? undefined
-                            : { width: `${Math.max(4, Math.min(100, Math.round(Math.max(0, firmwareFlashProgress.progress) * 100)))}%` }
-                        }
-                      />
-                    </div>
-                  </div>
-                )}
+                {/* Inline Release Notes Hint (confirmation & live progress render in centered modal below) */}
 
                 {/* Feedback & Status Message Banner */}
                 {updateFeedback && (
-                  <div className={`p-2.5 rounded-xl text-xs flex items-center space-x-2 border animate-in fade-in duration-150 ${
+                  <div
+                    ref={firmwareStatusRef}
+                    className={`p-2.5 rounded-xl text-xs flex items-center space-x-2 border animate-in fade-in duration-150 ${
                     updateFeedback.type === "success"
                       ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
                       : updateFeedback.type === "error"
@@ -6060,6 +5993,120 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         )}
       </div>
+
+      {/* Centered DE1 Firmware Confirmation & Live Flash Progress Modal */}
+      {((confirmFirmwareFlash && systemVersion.firmwareUpdateAvailable) ||
+        (isUpdatingFirmware && firmwareFlashProgress)) && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="de1-firmware-modal-title"
+          onClick={() => {
+            if (!isUpdatingFirmware) setConfirmFirmwareFlash(false);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-decent-surface border border-amber-400/60 shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {isUpdatingFirmware && firmwareFlashProgress ? (
+              <>
+                <div className="flex items-start space-x-3">
+                  <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center shrink-0">
+                    <RefreshCw className="w-5 h-5 text-amber-400 animate-spin" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3 id="de1-firmware-modal-title" className="text-sm font-bold text-white">
+                      Flashing DE1 Firmware…
+                    </h3>
+                    <p className="text-xs text-amber-200 mt-0.5">
+                      {firmwareFlashProgress.status === "erasing"
+                        ? "Erasing DE1 flash memory…"
+                        : firmwareFlashProgress.status === "verifying"
+                        ? "Verifying CRC checksum…"
+                        : `Uploading firmware via BLE (${Math.round(Math.max(0, firmwareFlashProgress.progress) * 100)}%)…`}
+                    </p>
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="w-full h-3 rounded-full bg-slate-900 overflow-hidden border border-decent-border/60">
+                    <div
+                      className={`h-full transition-all duration-300 ${
+                        firmwareFlashProgress.status === "erasing"
+                          ? "bg-amber-400/70 animate-pulse w-1/4"
+                          : "bg-amber-400"
+                      }`}
+                      style={
+                        firmwareFlashProgress.status === "erasing"
+                          ? undefined
+                          : { width: `${Math.max(4, Math.min(100, Math.round(Math.max(0, firmwareFlashProgress.progress) * 100)))}%` }
+                      }
+                    />
+                  </div>
+                  {firmwareFlashProgress.message && (
+                    <p className="text-[11px] text-decent-muted">{firmwareFlashProgress.message}</p>
+                  )}
+                  <p className="text-[11px] text-amber-300/90">
+                    Keep the DE1 powered on and the tablet nearby until verification finishes (~3–7 min).
+                  </p>
+                </div>
+                <div className="flex items-center justify-end pt-1">
+                  <button
+                    type="button"
+                    onClick={handleCancelFirmwareFlash}
+                    disabled={isCancellingFirmware}
+                    className="px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/50 text-rose-200 text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {isCancellingFirmware ? "Cancelling…" : "Cancel Flash"}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex items-start space-x-3">
+                  <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-5 h-5 text-amber-300" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3 id="de1-firmware-modal-title" className="text-sm font-bold text-white">
+                      Confirm DE1 Firmware Flash: v{machineInfo.firmwareVersion || "?"} → v{systemVersion.latestFirmwareVersion}
+                    </h3>
+                    <p className="text-xs text-decent-muted mt-0.5">
+                      Bundled Decaid artifact ({systemVersion.latestFirmwareArtifactId || "recommended"})
+                    </p>
+                  </div>
+                </div>
+                {systemVersion.latestFirmwareReleaseNotes && (
+                  <div className="p-3 rounded-xl bg-decent-dark border border-decent-border/70 text-xs text-amber-100/90 leading-relaxed">
+                    <span className="font-bold text-amber-300">Release notes: </span>
+                    {systemVersion.latestFirmwareReleaseNotes}
+                  </div>
+                )}
+                <p className="text-xs text-amber-200/90 leading-relaxed">
+                  BLE firmware flashing takes ~3–7 minutes. Keep the DE1 powered on and the tablet nearby until verification finishes.
+                </p>
+                <div className="flex items-center justify-end space-x-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmFirmwareFlash(false)}
+                    className="px-4 py-2 rounded-xl bg-decent-dark border border-decent-border text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleUpdateFirmware}
+                    className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer shadow-md"
+                  >
+                    Confirm &amp; Flash v{systemVersion.latestFirmwareVersion}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
