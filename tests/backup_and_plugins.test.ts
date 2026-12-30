@@ -15,10 +15,18 @@ import {
   type PantaRheiSettingsPayload,
 } from "../src/types/backup.ts";
 import {
+  assembleBackupSettingsPayload,
   buildBackupEnvelope,
   saveAutoBackup,
   getAutoBackups,
   executeBackupImport,
+  downloadDecaidFullArchive,
+  importDecaidFullArchive,
+  loadSettingsSnapshotsFromDecaid,
+  saveSettingsSnapshotToDecaid,
+  deleteSettingsSnapshotFromDecaid,
+  MAX_SETTINGS_SNAPSHOTS,
+  SETTINGS_SNAPSHOTS_STORE_KEY,
 } from "../src/services/backupManager.ts";
 import {
   formatShotForDYE,
@@ -620,5 +628,252 @@ test("Version Sync: APP_VERSION, backup envelopes, and skin manifests match pack
   ]) {
     const manifest = JSON.parse(fs.readFileSync(path.join(root, relPath), "utf-8"));
     assert.equal(manifest.version, pkg.version, `${relPath} version must match package.json`);
+  }
+});
+
+test("Settings-Only JSON: round-trips settingsBundle, simplicityMode, simplicityPresets, grindMemory & scrubs secrets", () => {
+  const assembled = assembleBackupSettingsPayload({
+    headerConfig: SAMPLE_SETTINGS.headerConfig,
+    clockPaletteId: SAMPLE_SETTINGS.clockPaletteId,
+    fluidEnabled: SAMPLE_SETTINGS.fluidEnabled,
+    screensaverConfig: SAMPLE_SETTINGS.screensaverConfig,
+    cockpitConfigs: SAMPLE_SETTINGS.cockpitConfigs,
+    scaleConfig: SAMPLE_SETTINGS.scaleConfig,
+    deviceConfig: SAMPLE_SETTINGS.deviceConfig,
+    simplicityMode: true,
+    simplicityPresets: [
+      {
+        slotIndex: 0,
+        name: "Morning",
+        beanId: "b1",
+        beanName: "Worka Sakaro",
+        profileId: "p1",
+        profileTitle: "Peony Flow",
+        dose: 18,
+        output: 45,
+      },
+      null,
+      null,
+      null,
+    ],
+    grindMemory: [
+      {
+        id: "gm-1",
+        beanKey: "worka",
+        profileTitle: "Peony Flow",
+        grinderId: "eg-1",
+        grinderModel: "EG-1",
+        setting: "4.2",
+        updatedAt: 1731790000000,
+      },
+    ],
+    settingsBundle: {
+      version: 1,
+      updatedAt: "2026-12-30T10:00:00.000Z",
+      channelSensitivity: "sensitive",
+      stepTriggersVisible: false,
+      waterDisplayUnit: "percent",
+      leftPanePresets: { steamTemp: [140, 155], waterTemp: [85, 92], waterVol: [120, 200] },
+      visualizerPrefs: {
+        enabled: true,
+        autoUpload: true,
+        username: "idan",
+        password: "TOP_SECRET_PASSWORD",
+        userToken: "SECRET_TOKEN",
+        apiKey: "SECRET_KEY",
+      },
+    },
+    visualizerConfig: {
+      username: "idan",
+      password: "TOP_SECRET_PASSWORD",
+      userToken: "SECRET_TOKEN",
+    },
+  });
+
+  const env = buildBackupEnvelope({ type: "settings", settings: assembled });
+  assert.equal(env.type, "settings");
+  assert.equal(env.settings.simplicityMode, true);
+  assert.equal(env.settings.simplicityPresets?.[0]?.name, "Morning");
+  assert.equal(env.settings.grindMemory?.[0]?.setting, "4.2");
+  assert.equal(env.settings.settingsBundle?.channelSensitivity, "sensitive");
+  assert.equal(env.settings.settingsBundle?.stepTriggersVisible, false);
+  assert.equal(env.settings.settingsBundle?.waterDisplayUnit, "percent");
+  assert.deepEqual(env.settings.settingsBundle?.leftPanePresets?.steamTemp, [140, 155]);
+
+  // Secrets must be scrubbed from both pluginSettings and settingsBundle
+  assert.equal(env.settings.pluginSettings?.visualizer?.password, "");
+  assert.equal(env.settings.pluginSettings?.visualizer?.userToken, "");
+  assert.equal(env.settings.settingsBundle?.visualizerPrefs?.username, "idan");
+  assert.equal(env.settings.settingsBundle?.visualizerPrefs?.password, undefined);
+  assert.equal(env.settings.settingsBundle?.visualizerPrefs?.userToken, undefined);
+  assert.equal(env.settings.settingsBundle?.visualizerPrefs?.apiKey, undefined);
+
+  const imported = executeBackupImport(
+    env,
+    { profiles: SAMPLE_PROFILES, beans: SAMPLE_BEANS, shots: SAMPLE_SHOTS },
+    "merge_deduplicate"
+  );
+  assert.equal(imported.success, true);
+  assert.equal(imported.importedProfiles.length, SAMPLE_PROFILES.length);
+  assert.equal(imported.importedBeans.length, SAMPLE_BEANS.length);
+  assert.equal(imported.importedShots.length, SAMPLE_SHOTS.length);
+  assert.equal(imported.restoredSettings?.simplicityMode, true);
+  assert.equal(imported.restoredSettings?.settingsBundle?.channelSensitivity, "sensitive");
+});
+
+test("Server-Side Settings Restore Points: save, load, delete, cap at 5, and scrub secrets in Decaid KV", async () => {
+  const prevStorage = (globalThis as any).localStorage;
+  const prevFetch = globalThis.fetch;
+  const mem = new Map<string, string>();
+  const remote = new Map<string, unknown>();
+
+  const prevReachable = decaid.isGatewayReachable;
+  const prevBaseUrl = decaid.getBaseUrl;
+  (decaid as any).isGatewayReachable = () => true;
+  (decaid as any).getBaseUrl = () => "http://127.0.0.1:8080";
+
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => (mem.has(k) ? mem.get(k)! : null),
+    setItem: (k: string, v: string) => mem.set(k, String(v)),
+    removeItem: (k: string) => mem.delete(k),
+    clear: () => mem.clear(),
+  };
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method || "GET").toUpperCase();
+    if (url.endsWith(`/api/v1/store/pantarhei/${SETTINGS_SNAPSHOTS_STORE_KEY}`)) {
+      if (method === "POST") {
+        remote.set(SETTINGS_SNAPSHOTS_STORE_KEY, JSON.parse(String(init?.body || "[]")));
+        return { ok: true, status: 200, json: async () => ({}) } as any;
+      }
+      if (method === "GET") {
+        if (!remote.has(SETTINGS_SNAPSHOTS_STORE_KEY)) {
+          return { ok: false, status: 404, json: async () => ({}) } as any;
+        }
+        return { ok: true, status: 200, json: async () => remote.get(SETTINGS_SNAPSHOTS_STORE_KEY) } as any;
+      }
+    }
+    return { ok: false, status: 404, json: async () => ({}) } as any;
+  }) as typeof fetch;
+
+  try {
+    let lastId = "";
+    for (let i = 1; i <= MAX_SETTINGS_SNAPSHOTS + 2; i++) {
+      const saved = await saveSettingsSnapshotToDecaid({
+        label: `Snap ${i}`,
+        settings: {
+          ...SAMPLE_SETTINGS,
+          pluginSettings: {
+            visualizer: { username: "idan", password: "SECRET", userToken: "TOK" },
+          },
+        },
+      });
+      assert.equal(saved.ok, true);
+      assert.equal(saved.synced, true);
+      lastId = saved.entry.id;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+
+    const loaded = await loadSettingsSnapshotsFromDecaid();
+    assert.equal(loaded.length, MAX_SETTINGS_SNAPSHOTS);
+    assert.equal(loaded[0].label, `Snap ${MAX_SETTINGS_SNAPSHOTS + 2}`);
+    assert.equal(loaded[0].settings.pluginSettings?.visualizer?.password, "");
+    assert.equal(loaded[0].settings.pluginSettings?.visualizer?.userToken, "");
+
+    const afterDelete = await deleteSettingsSnapshotFromDecaid(lastId);
+    assert.equal(afterDelete.snapshots.length, MAX_SETTINGS_SNAPSHOTS - 1);
+    assert.ok(!afterDelete.snapshots.some((s) => s.id === lastId));
+  } finally {
+    globalThis.fetch = prevFetch;
+    (globalThis as any).localStorage = prevStorage;
+    (decaid as any).isGatewayReachable = prevReachable;
+    (decaid as any).getBaseUrl = prevBaseUrl;
+  }
+});
+
+test("Decaid Full Archive (.zip): export parses Content-Disposition and import handles 200/202/207/400", async () => {
+  const prevFetch = globalThis.fetch;
+  const requests: Array<{ url: string; method: string; contentType?: string }> = [];
+
+  try {
+    // 1. Export succeeds and parses filename
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method || "GET").toUpperCase();
+      requests.push({
+        url,
+        method,
+        contentType: (init?.headers as Record<string, string> | undefined)?.["Content-Type"],
+      });
+
+      if (url.endsWith("/api/v1/data/export") && method === "GET") {
+        return new Response(new Blob(["PK\x03\x04ZIP"], { type: "application/zip" }), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/zip",
+            "Content-Disposition": 'attachment; filename="decent_export_20261230.zip"',
+          },
+        });
+      }
+      if (url.endsWith("/api/v1/data/import?onConflict=overwrite") && method === "POST") {
+        return new Response(JSON.stringify({ ok: true, sections: { store: "ok" } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 400 });
+    }) as typeof fetch;
+
+    const exp = await downloadDecaidFullArchive("http://127.0.0.1:8080/");
+    assert.equal(exp.ok, true);
+    assert.equal(exp.filename, "decent_export_20261230.zip");
+    assert.ok((exp.bytes || 0) > 0);
+
+    const imp200 = await importDecaidFullArchive(
+      "http://127.0.0.1:8080",
+      new Blob(["PK\x03\x04ZIP"], { type: "application/zip" }),
+      "overwrite"
+    );
+    assert.equal(imp200.ok, true);
+    assert.equal(imp200.status, 200);
+    assert.equal(imp200.deferred, undefined);
+
+    // 2. Deferred 202
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ importId: "imp-42" }), {
+        status: 202,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch;
+    const imp202 = await importDecaidFullArchive("http://127.0.0.1:8080", new Blob(["ZIP"]), "skip");
+    assert.equal(imp202.ok, true);
+    assert.equal(imp202.status, 202);
+    assert.equal(imp202.deferred, true);
+    assert.equal(imp202.importId, "imp-42");
+
+    // 3. Partial 207
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ warnings: ["one warning"] }), {
+        status: 207,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch;
+    const imp207 = await importDecaidFullArchive("http://127.0.0.1:8080", new Blob(["ZIP"]), "overwrite");
+    assert.equal(imp207.ok, true);
+    assert.equal(imp207.status, 207);
+    assert.equal(imp207.partial, true);
+
+    // 4. Error 400
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: "Invalid backup archive" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch;
+    const imp400 = await importDecaidFullArchive("http://127.0.0.1:8080", new Blob(["BAD"]), "overwrite");
+    assert.equal(imp400.ok, false);
+    assert.equal(imp400.status, 400);
+    assert.ok(imp400.message.includes("Invalid backup archive"));
+    assert.equal(requests[1]?.contentType, "application/zip");
+  } finally {
+    globalThis.fetch = prevFetch;
   }
 });

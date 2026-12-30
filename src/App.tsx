@@ -264,7 +264,7 @@ import {
   type GrindMemoryEntry,
 } from "./services/grindersService.ts";
 import type { ScreensaverConfig } from "./types/screensaver.ts";
-import { loadScreensaverConfigFromStorage } from "./types/screensaver.ts";
+import { loadScreensaverConfigFromStorage, saveScreensaverConfigToStorage } from "./types/screensaver.ts";
 import type { ShotRecord } from "./types/shot.ts";
 import type { EquipmentInventory, ActiveEquipmentSelection } from "./types/equipment.ts";
 import type { MachineMaintenanceConfig } from "./types/maintenance.ts";
@@ -1749,6 +1749,12 @@ export function App() {
   const [systemVersion, setSystemVersion] = useState<SystemVersionInfo>(() => decaid.getSystemVersion());
   const [isFirmwareFlashing, setIsFirmwareFlashing] = useState<boolean>(() => decaid.isFirmwareUpdating());
   const [gatewayReachable, setGatewayReachable] = useState<boolean>(() => decaid.isGatewayReachable());
+  const [kvHydrationNonce, setKvHydrationNonce] = useState(0);
+  const handleReloadFromDecaidKv = useCallback(() => {
+    decaidStore.resetEtagCache();
+    kvHydratedRef.current = false;
+    setKvHydrationNonce((n) => n + 1);
+  }, []);
   const hasUpdateAvailable = Boolean(
     machineStatus === "connected" &&
       (systemVersion.softwareUpdateAvailable || systemVersion.firmwareUpdateAvailable)
@@ -4094,7 +4100,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [machineStatus, gatewayReachable]);
+  }, [machineStatus, gatewayReachable, kvHydrationNonce]);
 
   // Flush debounced upgrade-safe settings bundle whenever any local-only setting changes
   useEffect(() => {
@@ -4685,22 +4691,104 @@ export function App() {
           });
           return;
         }
-        saveCustomProfilesToStorage(res.importedProfiles);
-        setProfileLibraryRev((r) => r + 1);
-        setBeans(res.importedBeans);
-        saveBeansToStorage(res.importedBeans);
-        shotsRef.current = res.importedShots;
-        setShots(res.importedShots);
-        saveShotHistoryToStorage(res.importedShots);
-        if (res.importedBaristas) persistBaristas(res.importedBaristas);
-        if (res.importedCustomers) persistCustomers(res.importedCustomers);
+        if (rawPayload.type !== "settings") {
+          saveCustomProfilesToStorage(res.importedProfiles);
+          setProfileLibraryRev((r) => r + 1);
+          setBeans(res.importedBeans);
+          saveBeansToStorage(res.importedBeans);
+          shotsRef.current = res.importedShots;
+          setShots(res.importedShots);
+          saveShotHistoryToStorage(res.importedShots);
+          if (res.importedBaristas) persistBaristas(res.importedBaristas);
+          if (res.importedCustomers) persistCustomers(res.importedCustomers);
+        }
+        if (res.restoredSettings) {
+          const s = res.restoredSettings;
+          if (s.settingsBundle) {
+            const hydrated = applySettingsBundleToLocal(s.settingsBundle);
+            if (hydrated) {
+              if (hydrated.screensaverConfig) setScreensaverConfig(loadScreensaverConfigFromStorage());
+              if (hydrated.barDisplayPrefs) {
+                const nextBar = loadBarDisplayPrefs();
+                setBarDisplayPrefs(nextBar);
+                applyUiScalePercent(nextBar.uiScalePercent);
+              }
+              if (hydrated.machineMaintenanceConfig) setMachineMaintenanceConfig(loadMaintenanceConfig());
+              if (hydrated.stopPredictionStore) setStopPredictionStore(loadStopPredictionStore());
+              if (hydrated.activeSelections?.activeProfileTitle) {
+                setActiveProfileTitle(hydrated.activeSelections.activeProfileTitle);
+              }
+            }
+          }
+          if (s.theme) handleThemeChange(normalizeAppTheme(s.theme));
+          if (s.pngCardConfig) handlePngCardConfigChange(s.pngCardConfig);
+          if (s.headerConfig) handleHeaderConfigChange(s.headerConfig);
+          if (s.clockPaletteId) handleClockPaletteChange(s.clockPaletteId);
+          if (typeof s.fluidEnabled === "boolean") handleFluidEnabledChange(s.fluidEnabled);
+          if (typeof s.simplicityMode === "boolean") {
+            setIsSimplicityMode(s.simplicityMode);
+            setIsLeftPaneCollapsed(s.simplicityMode);
+            saveSimplicityMode(s.simplicityMode);
+            void decaidStore.set("simplicity_mode", s.simplicityMode);
+          }
+          if (Array.isArray(s.simplicityPresets) && s.simplicityPresets.length === 4) {
+            setSimplicityPresets(s.simplicityPresets);
+            saveSimplicityPresets(s.simplicityPresets);
+            void decaidStore.set("simplicity_presets", s.simplicityPresets);
+          }
+          if (Array.isArray(s.grindMemory)) {
+            setGrindMemory(s.grindMemory);
+            saveGrindMemory(s.grindMemory);
+            void decaidStore.set(GRIND_MEMORY_STORE_KEY, s.grindMemory);
+          }
+          if (s.screensaverConfig) {
+            saveScreensaverConfigToStorage(s.screensaverConfig);
+            setScreensaverConfig(s.screensaverConfig);
+          }
+          if (s.cockpitConfigs) {
+            if (s.cockpitConfigs.coffee) handleCoffeeConfigChange(s.cockpitConfigs.coffee);
+            if (s.cockpitConfigs.steam) handleSteamConfigChange(s.cockpitConfigs.steam);
+            if (s.cockpitConfigs.water) handleWaterConfigChange(s.cockpitConfigs.water);
+            if (s.cockpitConfigs.maintenance) handleCockpitMaintenanceConfigChange(s.cockpitConfigs.maintenance);
+          }
+          if (s.equipmentInventory) handleEquipmentInventoryChange(s.equipmentInventory);
+          if (s.activeEquipment) saveActiveEquipment(s.activeEquipment);
+          if (s.machineMaintenanceConfig) handleMaintenanceConfigChange(s.machineMaintenanceConfig);
+          if (s.baristaStartupPolicy) handleBaristaStartupPolicyChange(s.baristaStartupPolicy);
+          if (Array.isArray(s.drinkWorkflows)) {
+            const wfs = s.drinkWorkflows.map(normalizeDrinkWorkflow);
+            setDrinkWorkflows(wfs);
+            saveDrinkWorkflowsToStorage(wfs);
+            void decaidStore.set(DRINK_WORKFLOWS_STORE_KEY, wfs);
+          }
+          if (Array.isArray(s.steamTimerPresets)) {
+            setSteamTimerPresets(s.steamTimerPresets);
+            saveSteamTimerPresetsToStorage(s.steamTimerPresets);
+            void decaidStore.set(STEAM_TIMER_PRESETS_STORE_KEY, s.steamTimerPresets);
+          }
+          if (Array.isArray(s.drinkCombos)) {
+            setDrinkCombos(s.drinkCombos);
+            saveDrinkCombosToStorage(s.drinkCombos);
+            void decaidStore.set(DRINK_COMBOS_STORE_KEY, s.drinkCombos);
+          }
+          if (s.soundPrefs) handleSoundPrefsChange(normalizeSoundPreferences(s.soundPrefs));
+          if (s.refAlertConfig) handleUpdateRefAlertConfig(normalizeRefAlertConfig(s.refAlertConfig));
+          if (s.pinnedRefRegistry) handleUpdatePinnedRefRegistry(normalizePinnedRefRegistry(s.pinnedRefRegistry));
+          if (s.barDisplayPrefs) handleBarDisplayPrefsChange(s.barDisplayPrefs);
+          if (s.stopPredictionStore) handleStopPredictionStoreChange(s.stopPredictionStore);
+          void decaidStore.set(SETTINGS_BUNDLE_STORE_KEY, collectLocalSettingsBundle());
+        }
         await acknowledgeCompanionEvent({
           eventId: event.eventId,
           status: "applied",
           message: res.message,
           processedAt: Date.now(),
         });
-        setUlNotice("Backup restored from Mobile Companion");
+        setUlNotice(
+          rawPayload.type === "settings"
+            ? "Settings restored from Mobile Companion"
+            : "Backup restored from Mobile Companion"
+        );
       } catch {
         await acknowledgeCompanionEvent({
           eventId: event.eventId,
@@ -6704,6 +6792,26 @@ export function App() {
         onUpdateRefAlertConfig={handleUpdateRefAlertConfig}
         pinnedRefRegistry={pinnedRefRegistry}
         onUpdatePinnedRefRegistry={handleUpdatePinnedRefRegistry}
+        isSimplicityMode={isSimplicityMode}
+        onSimplicityModeChange={(next) => {
+          setIsSimplicityMode(next);
+          setIsLeftPaneCollapsed(next);
+          saveSimplicityMode(next);
+          void decaidStore.set("simplicity_mode", next);
+        }}
+        simplicityPresets={simplicityPresets}
+        onSimplicityPresetsChange={(next) => {
+          setSimplicityPresets(next);
+          saveSimplicityPresets(next);
+          void decaidStore.set("simplicity_presets", next);
+        }}
+        grindMemory={grindMemory}
+        onGrindMemoryChange={(next) => {
+          setGrindMemory(next);
+          saveGrindMemory(next);
+          void decaidStore.set(GRIND_MEMORY_STORE_KEY, next);
+        }}
+        onReloadFromDecaidKv={handleReloadFromDecaidKv}
       />
 
       {/* Pre-Shot Stop-at-Weight Scale Warning Modal */}

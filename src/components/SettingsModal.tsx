@@ -66,12 +66,25 @@ import {
   assembleBackupSettingsPayload,
   buildBackupEnvelope,
   downloadBackupFile,
+  downloadDecaidFullArchive,
+  importDecaidFullArchive,
   pushBackupToNetworkDevice,
   saveAutoBackup,
   getAutoBackups,
   executeBackupImport,
+  loadSettingsSnapshotsFromDecaid,
+  saveSettingsSnapshotToDecaid,
+  deleteSettingsSnapshotFromDecaid,
   type AutoBackupEntry,
+  type SettingsSnapshotEntry,
 } from "../services/backupManager.ts";
+import {
+  collectLocalSettingsBundle,
+  applySettingsBundleToLocal,
+  scheduleSettingsBundleSync,
+} from "../services/settingsPersistence.ts";
+import type { SimplicityPresetSlots } from "../types/presets.ts";
+import type { GrindMemoryEntry } from "../services/grindersService.ts";
 import {
   loadDYESettings,
   saveDYESettings,
@@ -163,6 +176,8 @@ import {
   Mic,
   Volume2,
   Play,
+  RotateCcw,
+  Archive,
 } from "lucide-react";
 import {
   SOUND_EVENT_META,
@@ -326,6 +341,13 @@ interface SettingsModalProps {
   onUpdateRefAlertConfig?: (next: ReferenceAlertConfig) => void;
   pinnedRefRegistry?: PinnedReferenceRegistry;
   onUpdatePinnedRefRegistry?: (next: PinnedReferenceRegistry) => void;
+  isSimplicityMode?: boolean;
+  onSimplicityModeChange?: (enabled: boolean) => void;
+  simplicityPresets?: SimplicityPresetSlots;
+  onSimplicityPresetsChange?: (presets: SimplicityPresetSlots) => void;
+  grindMemory?: GrindMemoryEntry[];
+  onGrindMemoryChange?: (entries: GrindMemoryEntry[]) => void;
+  onReloadFromDecaidKv?: () => void;
 }
 
 const FONT_OPTIONS = [
@@ -404,6 +426,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdateRefAlertConfig,
   pinnedRefRegistry,
   onUpdatePinnedRefRegistry,
+  isSimplicityMode,
+  onSimplicityModeChange,
+  simplicityPresets,
+  onSimplicityPresetsChange,
+  grindMemory,
+  onGrindMemoryChange,
+  onReloadFromDecaidKv,
 }) => {
   // Navigation: 2-row tabs (Appearance, Shot Card PNG, Baristas, Customers, Screensaver / Equipment, Pairing, Plugins, AI & Voice, Backup)
   const [activeTab, setActiveTab] = useState<
@@ -851,7 +880,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [networkPushResult, setNetworkPushResult] = useState<{ success: boolean; message: string } | null>(null);
   const [phoneBackupQrUrl, setPhoneBackupQrUrl] = useState("");
   const [phoneBackupShareUrl, setPhoneBackupShareUrl] = useState("");
+  const [phoneBackupMode, setPhoneBackupMode] = useState<"full" | "settings">("full");
   const [isGeneratingPhoneBackup, setIsGeneratingPhoneBackup] = useState(false);
+
+  // Decaid Full Archive (.zip) State
+  const [isExportingDecaidArchive, setIsExportingDecaidArchive] = useState(false);
+  const [isImportingDecaidArchive, setIsImportingDecaidArchive] = useState(false);
+  const [decaidArchiveConflict, setDecaidArchiveConflict] = useState<"overwrite" | "skip">("overwrite");
+  const [decaidArchiveToast, setDecaidArchiveToast] = useState<{
+    type: "success" | "warning" | "error";
+    message: string;
+  } | null>(null);
+
+  // Server-Side Settings Restore Points (Decaid KV)
+  const [serverSnapshots, setServerSnapshots] = useState<SettingsSnapshotEntry[]>([]);
+  const [snapshotLabelInput, setSnapshotLabelInput] = useState("");
+  const [isSavingSnapshot, setIsSavingSnapshot] = useState(false);
+  const [isLoadingSnapshots, setIsLoadingSnapshots] = useState(false);
+  const [snapshotToast, setSnapshotToast] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
   // AI & Voice Configuration State (strictly on-tablet)
   const aiConfig = propsAiConfig || DEFAULT_AI_CONFIG;
@@ -1129,6 +1175,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (isOpen) {
       setAutoBackups(getAutoBackups());
       setCurrentCustomProfiles(loadCustomProfilesFromStorage());
+      if (activeTab === "backup") {
+        setIsLoadingSnapshots(true);
+        void loadSettingsSnapshotsFromDecaid()
+          .then((list) => setServerSnapshots(list))
+          .finally(() => setIsLoadingSnapshots(false));
+      }
     }
   }, [isOpen, activeTab]);
 
@@ -1281,9 +1333,125 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       pinnedRefRegistry,
       barDisplayPrefs,
       stopPredictionStore,
+      simplicityMode: isSimplicityMode,
+      simplicityPresets,
+      grindMemory,
+      settingsBundle: collectLocalSettingsBundle(),
       visualizerConfig,
       dyeConfig,
     });
+
+  const applyRestoredSettingsToApp = (s: PantaRheiSettingsPayload) => {
+    if (s.settingsBundle) {
+      const hydrated = applySettingsBundleToLocal(s.settingsBundle);
+      if (hydrated) {
+        if (hydrated.screensaverConfig) {
+          const nextSs = loadScreensaverConfigFromStorage();
+          setScreensaver(nextSs);
+          onScreensaverConfigChange?.(nextSs);
+        }
+        if (hydrated.machineMaintenanceConfig) {
+          const nextMaint = loadMaintenanceConfig();
+          setMaintCfg(nextMaint);
+          onMaintenanceConfigChange?.(nextMaint);
+        }
+        if (hydrated.dyeSettings) {
+          setDyeConfig(loadDYESettings());
+        }
+        if (hydrated.visualizerPrefs) {
+          setVisualizerConfig(loadVisualizerSettings());
+        }
+      }
+    }
+    if (s.pngCardConfig) {
+      setLocalPngConfig(s.pngCardConfig);
+      savePngCardConfig(s.pngCardConfig);
+      onPngCardConfigChange?.(s.pngCardConfig);
+    }
+    if (s.theme && onThemeChange) onThemeChange(normalizeAppTheme(s.theme));
+    if (s.headerConfig) onHeaderConfigChange(s.headerConfig);
+    if (s.clockPaletteId) onClockPaletteChange(s.clockPaletteId);
+    if (typeof s.fluidEnabled === "boolean") onFluidEnabledChange(s.fluidEnabled);
+    if (typeof s.simplicityMode === "boolean") onSimplicityModeChange?.(s.simplicityMode);
+    if (Array.isArray(s.simplicityPresets) && s.simplicityPresets.length === 4) {
+      onSimplicityPresetsChange?.(s.simplicityPresets);
+    }
+    if (Array.isArray(s.grindMemory)) {
+      onGrindMemoryChange?.(s.grindMemory);
+    }
+    if (s.screensaverConfig) {
+      setScreensaver(s.screensaverConfig);
+      saveScreensaverConfigToStorage(s.screensaverConfig);
+      onScreensaverConfigChange?.(s.screensaverConfig);
+    }
+    if (s.cockpitConfigs && onCockpitConfigsChange) {
+      onCockpitConfigsChange(s.cockpitConfigs);
+    }
+    if (s.equipmentInventory) {
+      setEquipmentInv(s.equipmentInventory);
+      saveEquipmentInventory(s.equipmentInventory);
+      onEquipmentInventoryChange?.(s.equipmentInventory);
+    }
+    if (s.machineMaintenanceConfig) {
+      setMaintCfg(s.machineMaintenanceConfig);
+      saveMaintenanceConfig(s.machineMaintenanceConfig);
+      onMaintenanceConfigChange?.(s.machineMaintenanceConfig);
+    }
+    if (s.activeEquipment) {
+      saveActiveEquipment(s.activeEquipment);
+    }
+    if (s.baristaStartupPolicy) {
+      onBaristaStartupPolicyChange?.(s.baristaStartupPolicy);
+    }
+    if (Array.isArray(s.drinkWorkflows)) {
+      saveDrinkWorkflowsToStorage(s.drinkWorkflows);
+      void decaidStore.set(DRINK_WORKFLOWS_STORE_KEY, s.drinkWorkflows);
+    }
+    if (Array.isArray(s.steamTimerPresets)) {
+      saveSteamTimerPresetsToStorage(s.steamTimerPresets);
+      void decaidStore.set(STEAM_TIMER_PRESETS_STORE_KEY, s.steamTimerPresets);
+    }
+    if (Array.isArray(s.drinkCombos)) {
+      saveDrinkCombosToStorage(s.drinkCombos);
+      void decaidStore.set(DRINK_COMBOS_STORE_KEY, s.drinkCombos);
+    }
+    if (s.soundPrefs) {
+      const normalized = normalizeSoundPreferences(s.soundPrefs);
+      saveSoundPreferences(normalized);
+      onSoundPrefsChange?.(normalized);
+    }
+    if (s.refAlertConfig) {
+      const normalized = normalizeRefAlertConfig(s.refAlertConfig);
+      saveRefAlertConfig(normalized);
+      onUpdateRefAlertConfig?.(normalized);
+    }
+    if (s.pinnedRefRegistry) {
+      const normalized = normalizePinnedRefRegistry(s.pinnedRefRegistry);
+      savePinnedRefRegistry(normalized);
+      onUpdatePinnedRefRegistry?.(normalized);
+    }
+    if (s.barDisplayPrefs && onBarDisplayPrefsChange) {
+      onBarDisplayPrefsChange(s.barDisplayPrefs);
+    }
+    if (s.stopPredictionStore && onStopPredictionStoreChange) {
+      onStopPredictionStoreChange(s.stopPredictionStore);
+    }
+    if (s.pluginSettings?.visualizer) {
+      const existingVz = loadVisualizerSettings();
+      const restoredVis = {
+        ...existingVz,
+        ...s.pluginSettings.visualizer,
+        userToken: s.pluginSettings.visualizer.userToken || existingVz.userToken || visualizerConfig.userToken || "",
+      };
+      setVisualizerConfig(restoredVis);
+      saveVisualizerSettings(restoredVis);
+    }
+    if (s.pluginSettings?.dye2) {
+      setDyeConfig(s.pluginSettings.dye2);
+      saveDYESettings(s.pluginSettings.dye2);
+    }
+    scheduleSettingsBundleSync(50);
+  };
 
   const handleExportSettingsBackup = () => {
     const envelope = buildBackupEnvelope({
@@ -1347,29 +1515,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const handlePreparePhoneBackupTransfer = async () => {
+  const handlePreparePhoneBackupTransfer = async (mode: "full" | "settings" = "full") => {
     setIsGeneratingPhoneBackup(true);
+    setPhoneBackupMode(mode);
     try {
-      const envelope = buildBackupEnvelope({
-        type: "full",
-        settings: assembleCurrentSettingsPayload(),
-        profiles: currentCustomProfiles,
-        beans,
-        shots,
-        baristas: baristas.length > 0 ? baristas : loadBaristasFromStorage(),
-        customers: customers.length > 0 ? customers : loadCustomersFromStorage(),
-        anonymizeCustomerPhones,
-        sourceMachine: {
-          model: machineInfo.model,
-          serialNumber: machineInfo.serialNumber,
-          firmwareVersion: machineInfo.firmwareVersion,
-        },
-      });
+      const envelope =
+        mode === "settings"
+          ? buildBackupEnvelope({
+              type: "settings",
+              settings: assembleCurrentSettingsPayload(),
+              sourceMachine: {
+                model: machineInfo.model,
+                serialNumber: machineInfo.serialNumber,
+                firmwareVersion: machineInfo.firmwareVersion,
+              },
+            })
+          : buildBackupEnvelope({
+              type: "full",
+              settings: assembleCurrentSettingsPayload(),
+              profiles: currentCustomProfiles,
+              beans,
+              shots,
+              baristas: baristas.length > 0 ? baristas : loadBaristasFromStorage(),
+              customers: customers.length > 0 ? customers : loadCustomersFromStorage(),
+              anonymizeCustomerPhones,
+              sourceMachine: {
+                model: machineInfo.model,
+                serialNumber: machineInfo.serialNumber,
+                firmwareVersion: machineInfo.firmwareVersion,
+              },
+            });
       const shortId = generateUUID().replace(/-/g, "").slice(0, 12);
       await publishCompanionTransferPackage({
         id: shortId,
         kind: "backup",
-        title: `Backup (${beans.length} beans · ${shots.length} shots)`,
+        title:
+          mode === "settings"
+            ? "Settings-Only Backup"
+            : `Backup (${beans.length} beans · ${shots.length} shots)`,
         createdAt: Date.now(),
         payload: envelope,
       });
@@ -1397,6 +1580,100 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } finally {
       setIsGeneratingPhoneBackup(false);
     }
+  };
+
+  const handleExportDecaidArchive = async () => {
+    setIsExportingDecaidArchive(true);
+    setDecaidArchiveToast(null);
+    try {
+      const res = await downloadDecaidFullArchive(decaid.getBaseUrl());
+      if (res.ok) {
+        const sizeKb = res.bytes ? ` (${(res.bytes / 1024).toFixed(1)} KB)` : "";
+        setDecaidArchiveToast({
+          type: "success",
+          message: `Exported ${res.filename || "decent_export.zip"}${sizeKb} — includes store.json with all PantaRhei settings.`,
+        });
+      } else {
+        setDecaidArchiveToast({
+          type: "error",
+          message: res.error || "Decaid archive export failed.",
+        });
+      }
+    } finally {
+      setIsExportingDecaidArchive(false);
+    }
+  };
+
+  const handleImportDecaidArchiveFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setIsImportingDecaidArchive(true);
+    setDecaidArchiveToast(null);
+    try {
+      const res = await importDecaidFullArchive(decaid.getBaseUrl(), file, decaidArchiveConflict);
+      if (res.ok) {
+        setDecaidArchiveToast({
+          type: res.deferred || res.partial ? "warning" : "success",
+          message: res.message,
+        });
+        if (!res.deferred) {
+          onReloadFromDecaidKv?.();
+          const refreshed = await loadSettingsSnapshotsFromDecaid();
+          setServerSnapshots(refreshed);
+        }
+      } else {
+        setDecaidArchiveToast({
+          type: "error",
+          message: res.message,
+        });
+      }
+    } finally {
+      setIsImportingDecaidArchive(false);
+    }
+  };
+
+  const handleSaveServerSnapshot = async () => {
+    setIsSavingSnapshot(true);
+    setSnapshotToast(null);
+    try {
+      const res = await saveSettingsSnapshotToDecaid({
+        label: snapshotLabelInput,
+        settings: assembleCurrentSettingsPayload(),
+      });
+      setServerSnapshots(res.snapshots);
+      setSnapshotLabelInput("");
+      setSnapshotToast({
+        type: "success",
+        message: res.synced
+          ? `Saved "${res.entry.label}" to Decaid KV.`
+          : `Saved "${res.entry.label}" locally (Decaid offline — will sync later).`,
+      });
+    } catch (err: any) {
+      setSnapshotToast({
+        type: "error",
+        message: err?.message || "Failed to save restore point.",
+      });
+    } finally {
+      setIsSavingSnapshot(false);
+    }
+  };
+
+  const handleRestoreServerSnapshot = (snap: SettingsSnapshotEntry) => {
+    applyRestoredSettingsToApp(snap.settings);
+    setSnapshotToast({
+      type: "success",
+      message: `Restored settings from "${snap.label}".`,
+    });
+  };
+
+  const handleDeleteServerSnapshot = async (snap: SettingsSnapshotEntry) => {
+    const res = await deleteSettingsSnapshotFromDecaid(snap.id);
+    setServerSnapshots(res.snapshots);
+    setSnapshotToast({
+      type: "success",
+      message: `Deleted restore point "${snap.label}".`,
+    });
   };
 
   const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1468,85 +1745,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
 
       if (result.restoredSettings) {
-        const s = result.restoredSettings;
-        if (s.pngCardConfig) {
-          setLocalPngConfig(s.pngCardConfig);
-          savePngCardConfig(s.pngCardConfig);
-          onPngCardConfigChange?.(s.pngCardConfig);
-        }
-        if (s.theme && onThemeChange) onThemeChange(normalizeAppTheme(s.theme));
-        if (s.headerConfig) onHeaderConfigChange(s.headerConfig);
-        if (s.clockPaletteId) onClockPaletteChange(s.clockPaletteId);
-        if (typeof s.fluidEnabled === "boolean") onFluidEnabledChange(s.fluidEnabled);
-        if (s.screensaverConfig) {
-          setScreensaver(s.screensaverConfig);
-          saveScreensaverConfigToStorage(s.screensaverConfig);
-          onScreensaverConfigChange?.(s.screensaverConfig);
-        }
-        if (s.cockpitConfigs && onCockpitConfigsChange) {
-          onCockpitConfigsChange(s.cockpitConfigs);
-        }
-        if (s.equipmentInventory) {
-          setEquipmentInv(s.equipmentInventory);
-          saveEquipmentInventory(s.equipmentInventory);
-          onEquipmentInventoryChange?.(s.equipmentInventory);
-        }
-        if (s.machineMaintenanceConfig) {
-          setMaintCfg(s.machineMaintenanceConfig);
-          saveMaintenanceConfig(s.machineMaintenanceConfig);
-          onMaintenanceConfigChange?.(s.machineMaintenanceConfig);
-        }
-        if (s.activeEquipment) {
-          saveActiveEquipment(s.activeEquipment);
-        }
-        if (s.baristaStartupPolicy) {
-          onBaristaStartupPolicyChange?.(s.baristaStartupPolicy);
-        }
-        if (Array.isArray(s.drinkWorkflows)) {
-          saveDrinkWorkflowsToStorage(s.drinkWorkflows);
-          void decaidStore.set(DRINK_WORKFLOWS_STORE_KEY, s.drinkWorkflows);
-        }
-        if (Array.isArray(s.steamTimerPresets)) {
-          saveSteamTimerPresetsToStorage(s.steamTimerPresets);
-          void decaidStore.set(STEAM_TIMER_PRESETS_STORE_KEY, s.steamTimerPresets);
-        }
-        if (Array.isArray(s.drinkCombos)) {
-          saveDrinkCombosToStorage(s.drinkCombos);
-          void decaidStore.set(DRINK_COMBOS_STORE_KEY, s.drinkCombos);
-        }
-        if (s.soundPrefs) {
-          const normalized = normalizeSoundPreferences(s.soundPrefs);
-          saveSoundPreferences(normalized);
-          onSoundPrefsChange?.(normalized);
-        }
-        if (s.refAlertConfig) {
-          const normalized = normalizeRefAlertConfig(s.refAlertConfig);
-          saveRefAlertConfig(normalized);
-          onUpdateRefAlertConfig?.(normalized);
-        }
-        if (s.pinnedRefRegistry) {
-          const normalized = normalizePinnedRefRegistry(s.pinnedRefRegistry);
-          savePinnedRefRegistry(normalized);
-          onUpdatePinnedRefRegistry?.(normalized);
-        }
-        if (s.barDisplayPrefs && onBarDisplayPrefsChange) {
-          onBarDisplayPrefsChange(s.barDisplayPrefs);
-        }
-        if (s.stopPredictionStore && onStopPredictionStoreChange) {
-          onStopPredictionStoreChange(s.stopPredictionStore);
-        }
-        if (s.pluginSettings?.visualizer) {
-          const restoredVis = {
-            ...s.pluginSettings.visualizer,
-            userToken: s.pluginSettings.visualizer.userToken || visualizerConfig.userToken || "",
-          };
-          setVisualizerConfig(restoredVis);
-          saveVisualizerSettings(restoredVis);
-        }
-        if (s.pluginSettings?.dye2) {
-          setDyeConfig(s.pluginSettings.dye2);
-          saveDYESettings(s.pluginSettings.dye2);
-        }
+        applyRestoredSettingsToApp(result.restoredSettings);
       }
 
       setImportToast({ success: true, message: result.message });
@@ -5571,7 +5770,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <Download className="w-3.5 h-3.5 text-decent-muted group-hover:text-amber-400" />
                   </div>
                   <div className="text-[10px] text-decent-muted leading-relaxed">
-                    Theme styling, screensaver variables, clock palettes, tab limit presets, and machine/scale configurations.
+                    All PantaRhei preferences (theme, screensaver, clock, presets, graph lines, sensitivity, triggers, water unit, tags, grind memory, Simplicity slots, sound, equipment &amp; non-secret plugin prefs). Secrets are always excluded.
                   </div>
                 </button>
 
@@ -5589,6 +5788,191 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </button>
               </div>
+            </div>
+
+            {/* 1b. Decaid Full Archive (.zip) */}
+            <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/80 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center space-x-2">
+                  <Archive className="w-4 h-4 text-emerald-400" />
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Decaid Full Archive (.zip)
+                  </h4>
+                </div>
+                <span className="text-[10px] text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 rounded-full font-mono">
+                  store.json + library
+                </span>
+              </div>
+              <p className="text-[11px] text-decent-muted">
+                Export or restore a native Decaid archive (<span className="font-mono text-slate-300">.zip</span>) containing <span className="font-mono text-slate-300">store.json</span> (all PantaRhei settings in KV) alongside Decaid shots, beans, profiles, steams, grinders, and settings.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleExportDecaidArchive()}
+                  disabled={isExportingDecaidArchive || isImportingDecaidArchive}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isExportingDecaidArchive ? "Exporting Archive…" : "Export Decaid Archive (.zip)"}</span>
+                </button>
+
+                <label className="px-3.5 py-2 rounded-xl bg-decent-dark hover:bg-slate-800 border border-decent-border text-white font-bold text-xs flex items-center space-x-1.5 cursor-pointer">
+                  <Upload className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>{isImportingDecaidArchive ? "Restoring Archive…" : "Restore Decaid Archive (.zip)"}</span>
+                  <input
+                    type="file"
+                    accept=".zip,application/zip"
+                    onChange={(e) => void handleImportDecaidArchiveFile(e)}
+                    disabled={isImportingDecaidArchive || isExportingDecaidArchive}
+                    className="hidden"
+                  />
+                </label>
+
+                <div className="flex items-center rounded-xl bg-decent-dark border border-decent-border p-0.5 text-[10.5px]">
+                  <button
+                    type="button"
+                    onClick={() => setDecaidArchiveConflict("overwrite")}
+                    className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                      decaidArchiveConflict === "overwrite"
+                        ? "bg-emerald-500/25 text-emerald-200"
+                        : "text-decent-muted hover:text-white"
+                    }`}
+                  >
+                    Overwrite Existing
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDecaidArchiveConflict("skip")}
+                    className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                      decaidArchiveConflict === "skip"
+                        ? "bg-sky-500/25 text-sky-200"
+                        : "text-decent-muted hover:text-white"
+                    }`}
+                  >
+                    Skip Existing
+                  </button>
+                </div>
+              </div>
+
+              {decaidArchiveToast && (
+                <div
+                  className={`p-2.5 rounded-xl text-xs flex items-center space-x-2 ${
+                    decaidArchiveToast.type === "success"
+                      ? "bg-emerald-950/40 text-emerald-300 border border-emerald-500/50"
+                      : decaidArchiveToast.type === "warning"
+                      ? "bg-amber-950/40 text-amber-200 border border-amber-500/50"
+                      : "bg-rose-950/40 text-rose-300 border border-rose-500/50"
+                  }`}
+                >
+                  {decaidArchiveToast.type === "success" ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{decaidArchiveToast.message}</span>
+                </div>
+              )}
+            </div>
+
+            {/* 1c. Server-Side Settings Restore Points (Decaid KV) */}
+            <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/80 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center space-x-2">
+                  <RotateCcw className="w-4 h-4 text-purple-400" />
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Server-Side Settings Restore Points (Decaid KV)
+                  </h4>
+                </div>
+                <span className="text-[10px] text-decent-muted font-mono">
+                  {serverSnapshots.length}/5 saved
+                </span>
+              </div>
+              <p className="text-[11px] text-decent-muted">
+                Store up to 5 timestamped settings snapshots inside Decaid KV (<span className="font-mono text-slate-300">settings_snapshots_v1</span>) so you can revert tweaks or recover after clearing WebView storage. Secrets are excluded.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={snapshotLabelInput}
+                  onChange={(e) => setSnapshotLabelInput(e.target.value)}
+                  placeholder="Optional label (e.g. Before dialing light roast)"
+                  className="flex-1 min-w-[200px] px-3 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-white text-xs focus:outline-none focus:border-purple-400"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleSaveServerSnapshot()}
+                  disabled={isSavingSnapshot}
+                  className="px-3.5 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingSnapshot ? "Saving…" : "Save Restore Point"}
+                </button>
+              </div>
+
+              {snapshotToast && (
+                <div
+                  className={`p-2.5 rounded-xl text-xs flex items-center space-x-2 ${
+                    snapshotToast.type === "success"
+                      ? "bg-emerald-950/40 text-emerald-300 border border-emerald-500/50"
+                      : "bg-rose-950/40 text-rose-300 border border-rose-500/50"
+                  }`}
+                >
+                  {snapshotToast.type === "success" ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                  )}
+                  <span>{snapshotToast.message}</span>
+                </div>
+              )}
+
+              {isLoadingSnapshots ? (
+                <div className="text-[11px] text-decent-muted italic">Loading restore points…</div>
+              ) : serverSnapshots.length === 0 ? (
+                <div className="text-[11px] text-decent-muted italic">
+                  No restore points saved yet. Click &ldquo;Save Restore Point&rdquo; to snapshot your current PantaRhei settings.
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {serverSnapshots.map((snap) => (
+                    <div
+                      key={snap.id}
+                      className="p-2.5 rounded-xl bg-decent-dark border border-decent-border/50 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-white truncate flex items-center gap-2">
+                          <span>{snap.label}</span>
+                          <span className="text-[9.5px] font-mono px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300">
+                            v{snap.appVersion}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-decent-muted mt-0.5 font-mono">
+                          {new Date(snap.createdAt).toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleRestoreServerSnapshot(snap)}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-[11px] font-bold cursor-pointer"
+                        >
+                          Restore
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteServerSnapshot(snap)}
+                          className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 cursor-pointer"
+                          title="Delete restore point"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* 2. Transfer to Another Device on Local Network */}
@@ -5652,24 +6036,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {/* 2b. Send Backup to Phone (LAN Link / Mail) */}
             <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/80 space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center space-x-2">
                   <Smartphone className="w-4 h-4 text-amber-400" />
                   <h4 className="text-xs font-bold text-white uppercase tracking-wider">
                     Send Backup to Phone (LAN Link / Mail)
                   </h4>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handlePreparePhoneBackupTransfer()}
-                  disabled={isGeneratingPhoneBackup}
-                  className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer disabled:opacity-50"
-                >
-                  {isGeneratingPhoneBackup ? "Preparing…" : "Generate Phone Backup Link"}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handlePreparePhoneBackupTransfer("settings")}
+                    disabled={isGeneratingPhoneBackup}
+                    className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-400/50 text-amber-200 font-bold text-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {isGeneratingPhoneBackup && phoneBackupMode === "settings" ? "Preparing…" : "Settings-Only QR"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handlePreparePhoneBackupTransfer("full")}
+                    disabled={isGeneratingPhoneBackup}
+                    className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {isGeneratingPhoneBackup && phoneBackupMode === "full" ? "Preparing…" : "Full Backup QR"}
+                  </button>
+                </div>
               </div>
               <p className="text-[11px] text-decent-muted">
-                Stages a full backup on your local Wi-Fi Companion Transfer tab so you can save or email it from your phone.
+                Stages a Settings-Only or Full backup on your local Wi-Fi Companion Transfer tab so you can save or email it from your phone.
               </p>
 
               {phoneBackupQrUrl && phoneBackupShareUrl && (
@@ -5678,6 +6072,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <img src={phoneBackupQrUrl} alt="Phone backup transfer QR" className="w-full h-full" />
                   </div>
                   <div className="flex-1 min-w-0 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/40">
+                        {phoneBackupMode === "settings" ? "Settings-Only" : "Full Backup"}
+                      </span>
+                    </div>
                     <div className="text-[10px] font-mono text-slate-300 truncate bg-decent-dark border border-decent-border rounded-lg px-2.5 py-1.5">
                       {phoneBackupShareUrl}
                     </div>
@@ -5696,8 +6095,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          handleExportFullBackup();
-                          const subject = encodeURIComponent("PantaRhei Full Backup");
+                          if (phoneBackupMode === "settings") {
+                            handleExportSettingsBackup();
+                          } else {
+                            handleExportFullBackup();
+                          }
+                          const subject = encodeURIComponent(
+                            phoneBackupMode === "settings"
+                              ? "PantaRhei Settings-Only Backup"
+                              : "PantaRhei Full Backup"
+                          );
                           const body = encodeURIComponent(
                             `Open Companion Backup Transfer on your local Wi-Fi:\n${phoneBackupShareUrl}`
                           );

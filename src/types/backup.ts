@@ -27,6 +27,9 @@ import type { SoundPreferences } from "../services/soundEngine.ts";
 import type { PinnedReferenceRegistry, ReferenceAlertConfig } from "../utils/referenceEnvelope.ts";
 import type { BarDisplayPrefs } from "../utils/barAudioAndDisplay.ts";
 import type { StopPredictionStore } from "../utils/stopPrediction.ts";
+import type { PersistedSettingsBundle } from "../services/settingsPersistence.ts";
+import type { SimplicityPresetSlots } from "./presets.ts";
+import type { GrindMemoryEntry } from "../services/grindersService.ts";
 
 export type BackupType = "full" | "settings";
 
@@ -65,6 +68,10 @@ export interface PantaRheiSettingsPayload {
   pinnedRefRegistry?: PinnedReferenceRegistry;
   barDisplayPrefs?: BarDisplayPrefs;
   stopPredictionStore?: StopPredictionStore;
+  simplicityMode?: boolean;
+  simplicityPresets?: SimplicityPresetSlots;
+  grindMemory?: GrindMemoryEntry[];
+  settingsBundle?: PersistedSettingsBundle;
 }
 
 export interface PantaRheiBackupEnvelope {
@@ -180,9 +187,27 @@ export function sanitizeBackupSettings(
       }
     }
   }
+  let clonedSettingsBundle = settings.settingsBundle;
+  if (settings.settingsBundle && typeof settings.settingsBundle === "object" && !Array.isArray(settings.settingsBundle)) {
+    const bundleCopy: Record<string, any> = { ...settings.settingsBundle };
+    if (
+      bundleCopy.visualizerPrefs &&
+      typeof bundleCopy.visualizerPrefs === "object" &&
+      !Array.isArray(bundleCopy.visualizerPrefs)
+    ) {
+      const safeViz: Record<string, any> = {};
+      for (const [k, v] of Object.entries(bundleCopy.visualizerPrefs)) {
+        if (/pass|token|secret|apiKey|credential|auth/i.test(k)) continue;
+        safeViz[k] = v;
+      }
+      bundleCopy.visualizerPrefs = safeViz;
+    }
+    clonedSettingsBundle = bundleCopy as PersistedSettingsBundle;
+  }
   return {
     ...settings,
     pluginSettings: clonedPluginSettings,
+    ...(clonedSettingsBundle !== undefined ? { settingsBundle: clonedSettingsBundle } : {}),
   };
 }
 

@@ -45,6 +45,10 @@ import { saveShotHistoryToStorage } from "../types/shot.ts";
 import { scrubBaristasForBackup } from "../types/barista.ts";
 import { anonymizeCustomerForBackup, type CustomerProfile } from "../types/customer.ts";
 import { createTimeoutSignal } from "../utils/timeoutSignal.ts";
+import type { PersistedSettingsBundle } from "./settingsPersistence.ts";
+import type { SimplicityPresetSlots } from "../types/presets.ts";
+import type { GrindMemoryEntry } from "./grindersService.ts";
+import { decaidStore } from "./decaidStore.ts";
 
 export const AUTO_BACKUPS_STORAGE_KEY = "pantarhei_auto_backups_list";
 const MAX_AUTO_BACKUPS = 5;
@@ -95,6 +99,10 @@ export function assembleBackupSettingsPayload(params: {
   pinnedRefRegistry?: PinnedReferenceRegistry;
   barDisplayPrefs?: BarDisplayPrefs;
   stopPredictionStore?: StopPredictionStore;
+  simplicityMode?: boolean;
+  simplicityPresets?: SimplicityPresetSlots;
+  grindMemory?: GrindMemoryEntry[];
+  settingsBundle?: PersistedSettingsBundle;
   visualizerConfig?: Record<string, any>;
   dyeConfig?: Record<string, any>;
 }): PantaRheiSettingsPayload {
@@ -120,6 +128,10 @@ export function assembleBackupSettingsPayload(params: {
     ...(params.pinnedRefRegistry ? { pinnedRefRegistry: params.pinnedRefRegistry } : {}),
     ...(params.barDisplayPrefs ? { barDisplayPrefs: params.barDisplayPrefs } : {}),
     ...(params.stopPredictionStore ? { stopPredictionStore: params.stopPredictionStore } : {}),
+    ...(typeof params.simplicityMode === "boolean" ? { simplicityMode: params.simplicityMode } : {}),
+    ...(params.simplicityPresets ? { simplicityPresets: params.simplicityPresets } : {}),
+    ...(params.grindMemory ? { grindMemory: params.grindMemory } : {}),
+    ...(params.settingsBundle ? { settingsBundle: params.settingsBundle } : {}),
     pluginSettings: {
       ...(params.visualizerConfig
         ? { visualizer: { ...params.visualizerConfig, userToken: "" } }
@@ -520,4 +532,228 @@ export function executeBackupImport(
     ...(importedCustomers ? { importedCustomers } : {}),
     restoredSettings: envelope.settings,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Option 2: Decaid Full Archive (.zip) Export & Import
+// ---------------------------------------------------------------------------
+
+function extractArchiveFilename(contentDisposition: string | null | undefined, fallback: string): string {
+  if (!contentDisposition) return fallback;
+  const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(contentDisposition);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim().replace(/^["']|["']$/g, ""));
+    } catch {}
+  }
+  const match = /filename="?([^";]+)"?/i.exec(contentDisposition);
+  if (match?.[1]?.trim()) return match[1].trim();
+  return fallback;
+}
+
+export async function downloadDecaidFullArchive(
+  baseUrl: string
+): Promise<{ ok: boolean; filename?: string; bytes?: number; error?: string }> {
+  const cleanBase = baseUrl.replace(/\/+$/, "");
+  const fallbackName = `decent_export_${new Date().toISOString().slice(0, 10)}.zip`;
+  try {
+    const res = await fetch(`${cleanBase}/api/v1/data/export`, {
+      method: "GET",
+      signal: createTimeoutSignal(60000),
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const errJson = await res.json();
+        if (errJson?.error) detail = String(errJson.error);
+        else if (errJson?.message) detail = String(errJson.message);
+      } catch {}
+      return { ok: false, error: `Decaid export failed (${detail}).` };
+    }
+
+    const blob = await res.blob();
+    const filename = extractArchiveFilename(
+      res.headers?.get?.("Content-Disposition") || res.headers?.get?.("content-disposition"),
+      fallbackName
+    );
+
+    if (typeof document !== "undefined" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    return { ok: true, filename, bytes: blob.size };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message ? `Could not reach Decaid export endpoint: ${err.message}` : "Could not reach Decaid export endpoint.",
+    };
+  }
+}
+
+export interface DecaidArchiveImportResult {
+  ok: boolean;
+  status: number;
+  deferred?: boolean;
+  importId?: string;
+  partial?: boolean;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+export async function importDecaidFullArchive(
+  baseUrl: string,
+  file: Blob,
+  onConflict: "skip" | "overwrite" = "overwrite"
+): Promise<DecaidArchiveImportResult> {
+  const cleanBase = baseUrl.replace(/\/+$/, "");
+  try {
+    const res = await fetch(`${cleanBase}/api/v1/data/import?onConflict=${onConflict}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/zip" },
+      body: file,
+      signal: createTimeoutSignal(120000),
+    });
+
+    let details: Record<string, unknown> | undefined;
+    try {
+      const parsed = await res.json();
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        details = parsed as Record<string, unknown>;
+      }
+    } catch {}
+
+    if (res.status === 200) {
+      return {
+        ok: true,
+        status: 200,
+        message: "Decaid archive restored successfully. Reloading PantaRhei settings from Decaid KV...",
+        details,
+      };
+    }
+
+    if (res.status === 202) {
+      const importId = typeof details?.importId === "string" ? details.importId : undefined;
+      return {
+        ok: true,
+        status: 202,
+        deferred: true,
+        importId,
+        message: "Decaid queued this archive import while plugin storage finishes initializing.",
+        details,
+      };
+    }
+
+    if (res.status === 207) {
+      return {
+        ok: true,
+        status: 207,
+        partial: true,
+        message: "Decaid archive imported with partial warnings/errors — see details.",
+        details,
+      };
+    }
+
+    const errDetail =
+      typeof details?.error === "string"
+        ? details.error
+        : typeof details?.message === "string"
+        ? details.message
+        : `HTTP ${res.status}`;
+    return {
+      ok: false,
+      status: res.status,
+      message: `Decaid archive import failed (${errDetail}).`,
+      details,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      status: 0,
+      message: err?.message ? `Could not upload archive to Decaid: ${err.message}` : "Could not upload archive to Decaid.",
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Option 3: Server-Side Settings Restore Points in Decaid KV
+// ---------------------------------------------------------------------------
+
+export const SETTINGS_SNAPSHOTS_STORE_KEY = "settings_snapshots_v1";
+export const SETTINGS_SNAPSHOTS_LOCAL_KEY = "pantarhei_settings_snapshots_v1";
+export const MAX_SETTINGS_SNAPSHOTS = 5;
+
+export interface SettingsSnapshotEntry {
+  id: string;
+  label: string;
+  createdAt: string;
+  appVersion: string;
+  settings: PantaRheiSettingsPayload;
+}
+
+export function normalizeSettingsSnapshots(raw: unknown): SettingsSnapshotEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: SettingsSnapshotEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const obj = item as Partial<SettingsSnapshotEntry>;
+    if (typeof obj.id !== "string" || !obj.id.trim()) continue;
+    if (typeof obj.createdAt !== "string" || !obj.createdAt.trim()) continue;
+    if (!obj.settings || typeof obj.settings !== "object" || Array.isArray(obj.settings)) continue;
+    valid.push({
+      id: obj.id,
+      label: typeof obj.label === "string" && obj.label.trim() ? obj.label.trim() : "Settings Snapshot",
+      createdAt: obj.createdAt,
+      appVersion: typeof obj.appVersion === "string" && obj.appVersion.trim() ? obj.appVersion : APP_VERSION,
+      settings: sanitizeBackupSettings(obj.settings as PantaRheiSettingsPayload),
+    });
+  }
+  valid.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  return valid.slice(0, MAX_SETTINGS_SNAPSHOTS);
+}
+
+export async function loadSettingsSnapshotsFromDecaid(): Promise<SettingsSnapshotEntry[]> {
+  const raw = await decaidStore.get<SettingsSnapshotEntry[]>(SETTINGS_SNAPSHOTS_STORE_KEY, {
+    legacyLocalKey: SETTINGS_SNAPSHOTS_LOCAL_KEY,
+    fallback: [],
+  });
+  return normalizeSettingsSnapshots(raw);
+}
+
+export async function saveSettingsSnapshotToDecaid(params: {
+  label?: string;
+  settings: PantaRheiSettingsPayload;
+}): Promise<{ ok: boolean; synced: boolean; entry: SettingsSnapshotEntry; snapshots: SettingsSnapshotEntry[] }> {
+  const existing = await loadSettingsSnapshotsFromDecaid();
+  const now = new Date();
+  const trimmedLabel = params.label?.trim();
+  const entry: SettingsSnapshotEntry = {
+    id: `snap-${now.getTime()}`,
+    label: trimmedLabel || `Snapshot ${now.toLocaleString()}`,
+    createdAt: now.toISOString(),
+    appVersion: APP_VERSION,
+    settings: sanitizeBackupSettings(params.settings),
+  };
+  const next = [entry, ...existing.filter((s) => s.id !== entry.id)].slice(0, MAX_SETTINGS_SNAPSHOTS);
+  const res = await decaidStore.set(SETTINGS_SNAPSHOTS_STORE_KEY, next, {
+    legacyLocalKey: SETTINGS_SNAPSHOTS_LOCAL_KEY,
+  });
+  return { ok: res.ok, synced: res.synced, entry, snapshots: next };
+}
+
+export async function deleteSettingsSnapshotFromDecaid(
+  id: string
+): Promise<{ ok: boolean; synced: boolean; snapshots: SettingsSnapshotEntry[] }> {
+  const existing = await loadSettingsSnapshotsFromDecaid();
+  const next = existing.filter((s) => s.id !== id);
+  const res = await decaidStore.set(SETTINGS_SNAPSHOTS_STORE_KEY, next, {
+    legacyLocalKey: SETTINGS_SNAPSHOTS_LOCAL_KEY,
+  });
+  return { ok: res.ok, synced: res.synced, snapshots: next };
 }
