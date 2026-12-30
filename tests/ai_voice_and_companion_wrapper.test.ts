@@ -279,6 +279,16 @@ test("4. APK Download URL, iPhone Siri Guide, Phone Safety & Android Wrapper Str
   assert.match(ktSrc, /startMicRecording/);
   assert.match(ktSrc, /startSpeechRecognition/);
   assert.match(ktSrc, /captureCameraPhoto/);
+  assert.match(ktSrc, /Intent\.ACTION_DIAL/);
+  assert.match(ktSrc, /scheme == "tel"/);
+  assert.match(ktSrc, /setDownloadListener/);
+  assert.match(ktSrc, /saveTextFile/);
+  assert.match(ktSrc, /downloadUrlToDevice/);
+  assert.match(ktSrc, /isSamePairedHost/);
+  assert.match(ktSrc, /MediaStore\.Downloads/);
+  assert.match(ktSrc, /ClipData\.newRawUri/);
+  assert.match(companionSrc, /saveTextFile/);
+  assert.match(companionSrc, /downloadUrlToDevice/);
 
   const manifestSrc = fs.readFileSync(manifestPath, "utf8");
   assert.match(manifestSrc, /RECORD_AUDIO/);

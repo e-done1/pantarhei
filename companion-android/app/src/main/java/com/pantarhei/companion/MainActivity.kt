@@ -4,6 +4,8 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -13,6 +15,7 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.MediaStore
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
@@ -21,6 +24,7 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -44,6 +48,8 @@ import com.journeyapps.barcodescanner.ScanOptions
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -110,6 +116,143 @@ class MainActivity : AppCompatActivity() {
         return target.scheme.equals(base.scheme, ignoreCase = true) &&
             target.host.equals(base.host, ignoreCase = true) &&
             normalizeEffectivePort(target) == normalizeEffectivePort(base)
+    }
+
+    private fun isSamePairedHost(target: Uri, baseUrl: String?): Boolean {
+        val base = try {
+            if (baseUrl.isNullOrBlank()) null else Uri.parse(baseUrl)
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        val scheme = target.scheme?.lowercase(Locale.US)
+        if (scheme != "http" && scheme != "https") return false
+        return target.scheme.equals(base.scheme, ignoreCase = true) &&
+            target.host.equals(base.host, ignoreCase = true) &&
+            isPrivateOrLocalHost(target.host)
+    }
+
+    private fun sanitizeFilename(raw: String?, fallback: String): String {
+        val cleaned = raw
+            ?.trim()
+            ?.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            ?.trim('_')
+            ?.take(120)
+            .orEmpty()
+        return if (cleaned.isNotEmpty()) cleaned else fallback
+    }
+
+    private fun saveBytesToDownloads(bytes: ByteArray, filename: String, mimeType: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        return try {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, filename)
+                put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            }
+            val resolver = contentResolver
+            val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+            resolver.openOutputStream(itemUri)?.use { out ->
+                out.write(bytes)
+                out.flush()
+            } ?: run {
+                resolver.delete(itemUri, null, null)
+                return false
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun shareBytesWithChooser(
+        bytes: ByteArray,
+        filename: String,
+        mimeType: String,
+        subject: String?,
+        bodyText: String?
+    ) {
+        try {
+            val outFile = File(cacheDir, filename)
+            outFile.writeBytes(bytes)
+            val uri = FileProvider.getUriForFile(
+                this,
+                "${packageName}.fileprovider",
+                outFile
+            )
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                if (!subject.isNullOrBlank()) putExtra(Intent.EXTRA_SUBJECT, subject)
+                if (!bodyText.isNullOrBlank()) putExtra(Intent.EXTRA_TEXT, bodyText)
+                clipData = ClipData.newRawUri(filename, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(sendIntent, "Share $filename"))
+        } catch (_: Exception) {
+            Toast.makeText(this, "Could not share file $filename.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun downloadPairedUrlBytes(
+        url: String,
+        suggestedFilename: String?,
+        mimeType: String?,
+        viaShare: Boolean
+    ) {
+        val targetUri = try {
+            Uri.parse(url.trim())
+        } catch (_: Exception) {
+            null
+        }
+        if (targetUri == null || !isSamePairedHost(targetUri, activePairedUrl)) {
+            runOnUiThread {
+                Toast.makeText(this, "Blocked download from non-paired host.", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        Thread {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(targetUri.toString()).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 15000
+                    readTimeout = 60000
+                    instanceFollowRedirects = false
+                }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    runOnUiThread {
+                        Toast.makeText(this, "Download failed (HTTP $code).", Toast.LENGTH_SHORT).show()
+                    }
+                    return@Thread
+                }
+                val resolvedMime = mimeType?.takeIf { it.isNotBlank() }
+                    ?: conn.contentType?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() }
+                    ?: "application/octet-stream"
+                val disposition = conn.getHeaderField("Content-Disposition")
+                val rawName = suggestedFilename?.takeIf { it.isNotBlank() }
+                    ?: URLUtil.guessFileName(targetUri.toString(), disposition, resolvedMime)
+                val safeName = sanitizeFilename(rawName, "pantarhei_download.bin")
+                val bytes = conn.inputStream.use { it.readBytes() }
+                runOnUiThread {
+                    if (viaShare) {
+                        shareBytesWithChooser(bytes, safeName, resolvedMime, "PantaRhei $safeName", null)
+                    } else if (saveBytesToDownloads(bytes, safeName, resolvedMime)) {
+                        Toast.makeText(this, "Saved to Downloads: $safeName", Toast.LENGTH_LONG).show()
+                    } else {
+                        shareBytesWithChooser(bytes, safeName, resolvedMime, "PantaRhei $safeName", null)
+                    }
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Download failed — check tablet Wi-Fi.", Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                try {
+                    conn?.disconnect()
+                } catch (_: Exception) {}
+            }
+        }.start()
     }
 
     private fun notifyJsAudioCancelled() {
@@ -434,6 +577,14 @@ class MainActivity : AppCompatActivity() {
                             true
                         }
                     }
+                    if (scheme == "tel") {
+                        return try {
+                            startActivity(Intent(Intent.ACTION_DIAL, target))
+                            true
+                        } catch (_: Exception) {
+                            true
+                        }
+                    }
                     return !isSamePairedOrigin(target, activePairedUrl)
                 }
 
@@ -447,6 +598,10 @@ class MainActivity : AppCompatActivity() {
                         showConnectionErrorScreen(url, desc)
                     }
                 }
+            }
+            setDownloadListener { downloadUrl, _, contentDisposition, mimeType, _ ->
+                val guessed = URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType)
+                downloadPairedUrlBytes(downloadUrl, guessed, mimeType, viaShare = false)
             }
             webChromeClient = object : WebChromeClient() {
                 override fun onShowFileChooser(
@@ -654,6 +809,42 @@ class MainActivity : AppCompatActivity() {
             if (!text.isNullOrBlank()) {
                 tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pr_voice_ack")
             }
+        }
+
+        @JavascriptInterface
+        fun saveTextFile(filename: String?, mimeType: String?, content: String?, shareMode: String?) {
+            if (content == null) return
+            val safeName = sanitizeFilename(filename, "pantarhei_export.json")
+            val resolvedMime = mimeType?.takeIf { it.isNotBlank() } ?: "application/json"
+            val bytes = content.toByteArray(Charsets.UTF_8)
+            val mode = shareMode?.trim()?.lowercase(Locale.US) ?: "save"
+            runOnUiThread {
+                if (mode == "email" || mode == "share") {
+                    shareBytesWithChooser(
+                        bytes,
+                        safeName,
+                        resolvedMime,
+                        "PantaRhei $safeName",
+                        "Exported $safeName (${(bytes.size / 1024).coerceAtLeast(1)} KB) from PantaRhei Companion."
+                    )
+                } else if (saveBytesToDownloads(bytes, safeName, resolvedMime)) {
+                    Toast.makeText(this@MainActivity, "Saved to Downloads: $safeName", Toast.LENGTH_LONG).show()
+                } else {
+                    shareBytesWithChooser(
+                        bytes,
+                        safeName,
+                        resolvedMime,
+                        "PantaRhei $safeName",
+                        null
+                    )
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun downloadUrlToDevice(url: String?, suggestedFilename: String?, mimeType: String?) {
+            if (url.isNullOrBlank()) return
+            downloadPairedUrlBytes(url, suggestedFilename, mimeType, viaShare = false)
         }
     }
 

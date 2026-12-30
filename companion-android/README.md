@@ -9,6 +9,8 @@ Lightweight Kotlin + WebView APK that pairs once via the PantaRhei tablet QR cod
 - `captureCameraPhoto(target)` — captures compressed JPEG Base64 for Bag Photo & AI Bag Label Scan
 - `scanPairingQr()` — re-pairs with another DE1 tablet
 - `speakFeedback(text)` — speaks short confirmation summaries
+- `saveTextFile(filename, mimeType, content, shareMode)` — saves JSON backups/exports to `Downloads` (API 29+) or attaches them via Android Share/Email (`FileProvider`)
+- `downloadUrlToDevice(url, suggestedFilename, mimeType)` — downloads paired-host LAN files (such as Full Decaid Archive `.zip`) over HTTP into `Downloads` (or Share chooser fallback)
 
 ## Building Locally
 Run from the repository root (requires Android SDK Platform 35 & JDK 17+ + Gradle):

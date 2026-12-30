@@ -100,6 +100,8 @@ interface PantaRheiAndroidBridge {
   captureCameraPhoto?: (target?: "front" | "back") => void;
   scanPairingQr?: () => void;
   speakFeedback?: (text: string) => void;
+  saveTextFile?: (filename: string, mimeType: string, content: string, shareMode?: "save" | "email" | "share") => void;
+  downloadUrlToDevice?: (url: string, suggestedFilename?: string, mimeType?: string) => void;
 }
 
 declare global {
@@ -1322,6 +1324,15 @@ export const MobileCompanionView: React.FC = () => {
 
   const handleShareOrMailData = async (title: string, filename: string, data: unknown, viaEmail = false) => {
     const jsonStr = JSON.stringify(data, null, 2);
+    if (typeof window !== "undefined" && window.PantaRheiAndroid?.saveTextFile) {
+      window.PantaRheiAndroid.saveTextFile(
+        filename,
+        "application/json",
+        jsonStr,
+        viaEmail ? "email" : "save"
+      );
+      return;
+    }
     if (!viaEmail && typeof navigator !== "undefined" && typeof navigator.share === "function") {
       try {
         const file = new File([jsonStr], filename, { type: "application/json" });
@@ -3062,6 +3073,18 @@ export const MobileCompanionView: React.FC = () => {
                 <a
                   href={`${internalOriginRef.current}/api/v1/data/export`}
                   download="decaid-full-archive.zip"
+                  onClick={(e) => {
+                    if (isAndroidWrapper && window.PantaRheiAndroid?.downloadUrlToDevice) {
+                      e.preventDefault();
+                      const dateTag = new Date().toISOString().slice(0, 10);
+                      window.PantaRheiAndroid.downloadUrlToDevice(
+                        `${internalOriginRef.current}/api/v1/data/export`,
+                        `decaid-full-archive-${dateTag}.zip`,
+                        "application/zip"
+                      );
+                      setStatusMessage("Downloading full Decaid archive (.zip)...");
+                    }
+                  }}
                   className="w-full py-2 px-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 font-bold text-[11px] flex items-center justify-center gap-1.5"
                 >
                   <Archive className="w-3.5 h-3.5" />
