@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Camera, QrCode, X, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { Camera, QrCode, X, AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
 import {
+  decodeQrFromImageBlob,
   parsePantaRheiQrPayload,
   startLiveQrScan,
   type ParsedPantaRheiQr,
@@ -26,6 +27,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   onScanResolved,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const onCloseRef = useRef(onClose);
   const onScanResolvedRef = useRef(onScanResolved);
   const baristasRef = useRef(baristas);
@@ -35,7 +37,9 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   baristasRef.current = baristas;
   customersRef.current = customers;
 
-  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [liveCameraFallback, setLiveCameraFallback] = useState(false);
+  const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
+  const [isDecodingPhoto, setIsDecodingPhoto] = useState(false);
   const [manualToken, setManualToken] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [pendingDualQr, setPendingDualQr] = useState<ParsedPantaRheiQr | null>(null);
@@ -43,15 +47,48 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
   const isPausedForDual = Boolean(pendingDualQr);
 
+  const resolveParsedQr = (
+    parsed: ParsedPantaRheiQr,
+    finish: (p: ParsedPantaRheiQr, role?: "barista" | "customer") => void
+  ): boolean => {
+    if (parsed.kind === "person") {
+      if (mode === "barista" || mode === "customer") {
+        finish(parsed, mode);
+        return true;
+      }
+      const hasBarista = baristasRef.current.some(
+        (b) => b.qrToken === parsed.token || b.personId === parsed.idPart || b.id === parsed.idPart
+      );
+      const hasCustomer = customersRef.current.some(
+        (c) => c.qrToken === parsed.token || c.personId === parsed.idPart || c.id === parsed.idPart
+      );
+      if (hasBarista && hasCustomer) {
+        setPendingDualQr(parsed);
+        setStatusMessage("Shared Person QR recognized — choose how to check in below.");
+        return true;
+      }
+      finish(parsed, hasBarista ? "barista" : "customer");
+      return true;
+    }
+    if (mode !== "any" && parsed.kind !== mode) {
+      setStatusMessage(`Scanned a ${parsed.kind} QR, but expected a ${mode} QR.`);
+      return false;
+    }
+    finish(parsed);
+    return true;
+  };
+
   useEffect(() => {
     if (!isOpen) {
       resolvedOnceRef.current = false;
       setPendingDualQr(null);
+      setLiveCameraFallback(false);
+      setIsDecodingPhoto(false);
       return;
     }
     if (isPausedForDual) return;
     resolvedOnceRef.current = false;
-    setCameraError(null);
+    setLiveCameraFallback(false);
     setStatusMessage(null);
     const videoEl = videoRef.current;
     if (!videoEl) return;
@@ -68,47 +105,19 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       onCloseRef.current();
     };
 
-    const acceptParsed = (parsed: ParsedPantaRheiQr): boolean => {
-      if (parsed.kind === "person") {
-        if (mode === "barista" || mode === "customer") {
-          finalizeResolution(parsed, mode);
-          return true;
-        }
-        const hasBarista = baristasRef.current.some(
-          (b) => b.qrToken === parsed.token || b.personId === parsed.idPart || b.id === parsed.idPart
-        );
-        const hasCustomer = customersRef.current.some(
-          (c) => c.qrToken === parsed.token || c.personId === parsed.idPart || c.id === parsed.idPart
-        );
-        if (hasBarista && hasCustomer) {
-          setPendingDualQr(parsed);
-          setStatusMessage("Shared Person QR recognized — choose how to check in below.");
-          return true;
-        }
-        finalizeResolution(parsed, hasBarista ? "barista" : "customer");
-        return true;
-      }
-      if (mode !== "any" && parsed.kind !== mode) {
-        setStatusMessage(`Scanned a ${parsed.kind} QR, but expected a ${mode} QR.`);
-        return false;
-      }
-      finalizeResolution(parsed);
-      return true;
-    };
-
     void startLiveQrScan({
       videoEl,
-      facingMode: "user",
+      facingMode,
       onDetected: (_raw, parsed) => {
         if (cancelled || resolvedOnceRef.current) return true;
         if (!parsed) {
           setStatusMessage("Unrecognized QR code — hold a PantaRhei Shared, Barista, or Customer QR badge in view.");
           return false;
         }
-        return acceptParsed(parsed);
+        return resolveParsedQr(parsed, finalizeResolution);
       },
-      onError: (msg) => {
-        if (!cancelled) setCameraError(msg);
+      onError: () => {
+        if (!cancelled) setLiveCameraFallback(true);
       },
     }).then((handle) => {
       if (cancelled) {
@@ -122,9 +131,41 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       cancelled = true;
       activeHandle?.stop();
     };
-  }, [isOpen, mode, isPausedForDual]);
+  }, [isOpen, mode, isPausedForDual, facingMode]);
 
   if (!isOpen) return null;
+
+  const finishImmediate = (parsed: ParsedPantaRheiQr, role?: "barista" | "customer") => {
+    onScanResolved(parsed, role);
+    onClose();
+  };
+
+  const handleCameraPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setStatusMessage(null);
+    setIsDecodingPhoto(true);
+    try {
+      const raw = await decodeQrFromImageBlob(file);
+      if (!raw) {
+        setStatusMessage(
+          "No QR code detected — hold the QR card or phone clearly in focus and tap Open Camera again."
+        );
+        return;
+      }
+      const parsed = parsePantaRheiQrPayload(raw);
+      if (!parsed) {
+        setStatusMessage(
+          "Unrecognized QR code — hold a PantaRhei Shared, Barista, or Customer QR badge in view."
+        );
+        return;
+      }
+      resolveParsedQr(parsed, finishImmediate);
+    } finally {
+      setIsDecodingPhoto(false);
+    }
+  };
 
   const handleInjectToken = (raw: string) => {
     const parsed = parsePantaRheiQrPayload(raw);
@@ -132,33 +173,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       setStatusMessage("Invalid token format. Expected pr:p:<id>, pr:u:<id>, or pr:c:<id>.");
       return;
     }
-    if (parsed.kind === "person") {
-      if (mode === "barista" || mode === "customer") {
-        onScanResolved(parsed, mode);
-        onClose();
-        return;
-      }
-      const hasBarista = baristas.some(
-        (b) => b.qrToken === parsed.token || b.personId === parsed.idPart || b.id === parsed.idPart
-      );
-      const hasCustomer = customers.some(
-        (c) => c.qrToken === parsed.token || c.personId === parsed.idPart || c.id === parsed.idPart
-      );
-      if (hasBarista && hasCustomer) {
-        setPendingDualQr(parsed);
-        setStatusMessage("Shared Person QR recognized — choose how to check in below.");
-        return;
-      }
-      onScanResolved(parsed, hasBarista ? "barista" : "customer");
-      onClose();
-      return;
-    }
-    if (mode !== "any" && parsed.kind !== mode) {
-      setStatusMessage(`Token is for a ${parsed.kind}, expected ${mode}.`);
-      return;
-    }
-    onScanResolved(parsed);
-    onClose();
+    resolveParsedQr(parsed, finishImmediate);
   };
 
   return (
@@ -198,23 +213,65 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
         </div>
 
         {/* Camera Viewfinder */}
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          capture={facingMode}
+          onChange={(e) => void handleCameraPhotoChange(e)}
+          className="hidden"
+        />
         <div className="relative rounded-2xl overflow-hidden bg-slate-950 border border-slate-700/80 aspect-[4/3] flex items-center justify-center">
           <video
             ref={videoRef}
             playsInline
             muted
-            className={`w-full h-full object-cover ${cameraError ? "hidden" : "block"}`}
+            className={`w-full h-full object-cover ${liveCameraFallback ? "hidden" : "block"}`}
           />
-          {!cameraError && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <div className="w-48 h-48 rounded-2xl border-2 border-amber-400/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
-            </div>
+          {!liveCameraFallback && (
+            <>
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                <div className="w-48 h-48 rounded-2xl border-2 border-amber-400/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setFacingMode((m) => (m === "user" ? "environment" : "user"))
+                }
+                className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-full bg-slate-950/80 hover:bg-slate-900 border border-slate-600/80 text-[10px] font-semibold text-slate-200 flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3 text-amber-400" />
+                <span>{facingMode === "user" ? "Front" : "Rear"}</span>
+              </button>
+            </>
           )}
-          {cameraError && (
-            <div className="p-6 text-center space-y-2 max-w-sm">
-              <AlertTriangle className="w-8 h-8 text-amber-400 mx-auto" />
-              <div className="text-xs font-bold text-white">Camera Unavailable</div>
-              <p className="text-[11px] text-slate-400">{cameraError}</p>
+          {liveCameraFallback && (
+            <div className="p-6 text-center space-y-3 max-w-sm flex flex-col items-center">
+              <div className="w-14 h-14 rounded-2xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center">
+                <Camera className="w-7 h-7 text-amber-400" />
+              </div>
+              <button
+                type="button"
+                disabled={isDecodingPhoto}
+                onClick={() => cameraInputRef.current?.click()}
+                className="px-6 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 text-sm font-bold flex items-center gap-2 shadow-lg active:scale-95 transition-all cursor-pointer"
+              >
+                <Camera className="w-4 h-4" />
+                <span>{isDecodingPhoto ? "Reading QR..." : "Open Camera"}</span>
+              </button>
+              <p className="text-[11px] text-slate-400">
+                Point the camera at the QR card or phone screen
+              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  setFacingMode((m) => (m === "user" ? "environment" : "user"))
+                }
+                className="px-3 py-1 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3 text-amber-400" />
+                <span>{facingMode === "user" ? "Front Camera" : "Rear Camera"}</span>
+              </button>
             </div>
           )}
         </div>

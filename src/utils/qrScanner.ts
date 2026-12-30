@@ -185,6 +185,112 @@ export function decodeQrFromImageData(
   return result?.data?.trim() || null;
 }
 
+/**
+ * Decodes a QR code from a captured camera photo `Blob` (used as fallback when
+ * embedded WebViews block live `getUserMedia`). Never throws.
+ */
+export async function decodeQrFromImageBlob(blob: Blob): Promise<string | null> {
+  if (!blob || blob.size === 0 || typeof document === "undefined") {
+    return null;
+  }
+
+  let bitmap: ImageBitmap | null = null;
+  let objectUrl: string | null = null;
+  let source: CanvasImageSource | null = null;
+  let width = 0;
+  let height = 0;
+
+  try {
+    if (typeof createImageBitmap === "function") {
+      try {
+        bitmap = await createImageBitmap(blob);
+        source = bitmap;
+        width = bitmap.width;
+        height = bitmap.height;
+      } catch {
+        bitmap = null;
+      }
+    }
+
+    if (!source && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+      objectUrl = URL.createObjectURL(blob);
+      const img = await new Promise<HTMLImageElement | null>((resolve) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => resolve(null);
+        el.src = objectUrl!;
+      });
+      if (img) {
+        source = img;
+        width = img.naturalWidth || img.width;
+        height = img.naturalHeight || img.height;
+      }
+    }
+
+    if (!source || width <= 0 || height <= 0) {
+      return null;
+    }
+
+    // Step A: Prefer native BarcodeDetector when available
+    const BarcodeDet = (globalThis as any).BarcodeDetector;
+    if (typeof BarcodeDet === "function") {
+      try {
+        const detector = new BarcodeDet({ formats: ["qr_code"] });
+        const codes = await detector.detect(source);
+        if (Array.isArray(codes)) {
+          for (const c of codes) {
+            const val = String(c?.rawValue || "").trim();
+            if (val) return val;
+          }
+        }
+      } catch {}
+    }
+
+    // Step B: Multi-pass jsQR fallback (1024px full, 640px full, 640px center 70% crop)
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+
+    const passes: Array<{ maxDim: number; cropRatio: number }> = [
+      { maxDim: 1024, cropRatio: 1 },
+      { maxDim: 640, cropRatio: 1 },
+      { maxDim: 640, cropRatio: 0.7 },
+    ];
+
+    for (const pass of passes) {
+      const sw = Math.max(1, Math.round(width * pass.cropRatio));
+      const sh = Math.max(1, Math.round(height * pass.cropRatio));
+      const sx = Math.floor((width - sw) / 2);
+      const sy = Math.floor((height - sh) / 2);
+      const scale = Math.min(1, pass.maxDim / Math.max(sw, sh));
+      const dw = Math.max(1, Math.round(sw * scale));
+      const dh = Math.max(1, Math.round(sh * scale));
+
+      if (canvas.width !== dw || canvas.height !== dh) {
+        canvas.width = dw;
+        canvas.height = dh;
+      }
+      ctx.drawImage(source, sx, sy, sw, sh, 0, 0, dw, dh);
+      const imgData = ctx.getImageData(0, 0, dw, dh);
+      const decoded = decodeQrFromImageData(imgData.data, dw, dh);
+      if (decoded) return decoded;
+    }
+
+    return null;
+  } catch {
+    return null;
+  } finally {
+    try {
+      bitmap?.close?.();
+    } catch {}
+    if (objectUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {}
+    }
+  }
+}
+
 export interface LiveQrScannerHandle {
   stop: () => void;
 }
