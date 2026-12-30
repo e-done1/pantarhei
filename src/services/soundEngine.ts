@@ -57,6 +57,7 @@ export interface BaristaSoundOverride {
 
 export const SOUND_PREFS_STORAGE_KEY = "pantarhei_sound_prefs_v1";
 export const SOUND_PREFS_STORE_KEY = "sound_prefs_v1";
+export const SOURCE_GAIN_BOOST = 2.0;
 
 export const SOUND_PACKS: readonly SoundPackMeta[] = [
   { id: "studio_glass", name: "Studio Glass", tagline: "Default · crisp modern chimes" },
@@ -84,7 +85,7 @@ const VALID_EVENT_IDS = new Set<SoundEventId>(SOUND_EVENT_META.map((e) => e.id))
 
 export const DEFAULT_SOUND_PREFERENCES: SoundPreferences = {
   enabled: true,
-  volume: 70,
+  volume: 100,
   pack: "studio_glass",
   eventOverrides: {},
 };
@@ -93,7 +94,7 @@ export function isValidSoundPackId(value: unknown): value is SoundPackId {
   return typeof value === "string" && VALID_PACK_IDS.has(value as SoundPackId);
 }
 
-export function clampSoundVolume(value: unknown, fallback = 70): number {
+export function clampSoundVolume(value: unknown, fallback = 100): number {
   const num = Number(value);
   if (!Number.isFinite(num)) return fallback;
   return Math.max(0, Math.min(100, Math.round(num)));
@@ -130,7 +131,7 @@ export function normalizeBaristaSoundOverride(
   const mode = raw.mode === "custom" || raw.mode === "muted" ? raw.mode : "inherit";
   const result: BaristaSoundOverride = { mode };
   if (isValidSoundPackId(raw.pack)) result.pack = raw.pack;
-  if (raw.volume !== undefined) result.volume = clampSoundVolume(raw.volume, 70);
+  if (raw.volume !== undefined) result.volume = clampSoundVolume(raw.volume, 100);
   const overrides = normalizeEventOverrides(raw.eventOverrides);
   if (Object.keys(overrides).length > 0) result.eventOverrides = overrides;
   return result;
@@ -188,8 +189,33 @@ export function saveSoundPreferences(prefs: SoundPreferences): SoundPreferences 
 // Active runtime preferences (automatically kept in sync by App.tsx with active barista override)
 let activeSoundPrefs: SoundPreferences = { ...DEFAULT_SOUND_PREFERENCES, eventOverrides: {} };
 let sharedAudioCtx: AudioContext | null = null;
+let masterOutputNode: AudioNode | null = null;
+let masterOutputCtx: AudioContext | null = null;
 let lastRulerTickAt = 0;
 let lastPrimeWarmupAt = 0;
+
+function getMasterOutputNode(audioCtx: AudioContext): AudioNode {
+  if (masterOutputCtx !== audioCtx || !masterOutputNode) {
+    masterOutputCtx = audioCtx;
+    if (typeof audioCtx.createDynamicsCompressor === "function") {
+      try {
+        const limiter = audioCtx.createDynamicsCompressor();
+        limiter.threshold.setValueAtTime(-3, audioCtx.currentTime);
+        limiter.knee.setValueAtTime(6, audioCtx.currentTime);
+        limiter.ratio.setValueAtTime(12, audioCtx.currentTime);
+        limiter.attack.setValueAtTime(0.002, audioCtx.currentTime);
+        limiter.release.setValueAtTime(0.08, audioCtx.currentTime);
+        limiter.connect(audioCtx.destination);
+        masterOutputNode = limiter;
+      } catch {
+        masterOutputNode = audioCtx.destination;
+      }
+    } else {
+      masterOutputNode = audioCtx.destination;
+    }
+  }
+  return masterOutputNode;
+}
 
 export interface SoundEngineStatus {
   supported: boolean;
@@ -300,8 +326,8 @@ function buildPattern(event: SoundEventId, pack: SoundPackId, isMajor = false): 
           ? 480
           : 680;
       return [
-        { freq: f, endFreq: f * 0.72, delay: 0, dur: 0.036, gain: 0.28 * volMul, type: wave },
-        { freq: f * 2, endFreq: f * 1.45, delay: 0, dur: 0.022, gain: 0.09 * volMul, type: "sine" },
+        { freq: f, endFreq: f * 0.72, delay: 0, dur: 0.042, gain: 0.28 * volMul, type: wave },
+        { freq: f * 2, endFreq: f * 1.45, delay: 0, dur: 0.026, gain: 0.09 * volMul, type: "sine" },
       ];
     }
     case "ruler_tick": {
@@ -317,8 +343,8 @@ function buildPattern(event: SoundEventId, pack: SoundPackId, isMajor = false): 
             ? 390
             : 580;
         return [
-          { freq: f, endFreq: f * 0.75, delay: 0, dur: 0.038, gain: 0.26 * volMul, type: wave },
-          { freq: f * 2, endFreq: f * 1.5, delay: 0, dur: 0.02, gain: 0.08 * volMul, type: "sine" },
+          { freq: f, endFreq: f * 0.75, delay: 0, dur: 0.044, gain: 0.26 * volMul, type: wave },
+          { freq: f * 2, endFreq: f * 1.5, delay: 0, dur: 0.024, gain: 0.08 * volMul, type: "sine" },
         ];
       }
       const f =
@@ -331,7 +357,7 @@ function buildPattern(event: SoundEventId, pack: SoundPackId, isMajor = false): 
           : pack === "minimal_tactile"
           ? 720
           : 920;
-      return [{ freq: f, endFreq: f * 0.85, delay: 0, dur: 0.024, gain: 0.16 * volMul, type: "triangle" }];
+      return [{ freq: f, endFreq: f * 0.85, delay: 0, dur: 0.028, gain: 0.16 * volMul, type: "triangle" }];
     }
     case "barista_load": {
       const base =
@@ -472,7 +498,7 @@ export function playSoundEvent(
 
   const volumeScale = clampSoundVolume(
     opts?.volumeOverride !== undefined ? opts.volumeOverride : effectivePrefs.volume,
-    70
+    100
   ) / 100;
   if (volumeScale <= 0) return;
 
@@ -482,6 +508,7 @@ export function playSoundEvent(
   const scheduleNotes = (audioCtx: AudioContext) => {
     // 8ms lookahead avoids clipped attack transients on Android WebView render quanta
     const now = audioCtx.currentTime + 0.008;
+    const output = getMasterOutputNode(audioCtx);
     const notes = buildPattern(event, pack, Boolean(opts?.isMajor));
     for (const note of notes) {
       const osc = audioCtx.createOscillator();
@@ -492,13 +519,13 @@ export function playSoundEvent(
       if (note.endFreq !== undefined) {
         osc.frequency.exponentialRampToValueAtTime(Math.max(40, note.endFreq), t0 + note.dur);
       }
-      const peak = Math.min(0.65, Math.max(0.001, note.gain * volumeScale));
-      const attack = Math.min(0.005, note.dur * 0.22);
+      const peak = Math.min(0.95, Math.max(0.001, note.gain * volumeScale * SOURCE_GAIN_BOOST));
+      const attack = Math.min(0.003, note.dur * 0.2);
       gain.gain.setValueAtTime(0.0001, t0);
       gain.gain.linearRampToValueAtTime(peak, t0 + attack);
       gain.gain.exponentialRampToValueAtTime(0.0001, t0 + note.dur);
       osc.connect(gain);
-      gain.connect(audioCtx.destination);
+      gain.connect(output);
       if (typeof osc.addEventListener === "function") {
         osc.addEventListener(
           "ended",

@@ -3,6 +3,7 @@ import {
   DEFAULT_SOUND_PREFERENCES,
   SOUND_EVENT_META,
   SOUND_PACKS,
+  SOURCE_GAIN_BOOST,
   getSoundEngineStatus,
   normalizeBaristaSoundOverride,
   normalizeSoundPreferences,
@@ -26,6 +27,8 @@ console.log("=== Testing Tactile Sound Library, Smart Grind Range & Ruler Math =
 // 1. Sound Packs & Events completeness
 assert.equal(SOUND_PACKS.length, 5, "Should expose Default + 4 alternative sound packs");
 assert.equal(SOUND_PACKS[0].id, "studio_glass", "Studio Glass should be default pack");
+assert.equal(SOURCE_GAIN_BOOST, 2.0, "Source gain boost should be 2.0x");
+assert.equal(DEFAULT_SOUND_PREFERENCES.volume, 100, "Default source volume should be 100%");
 assert.ok(SOUND_EVENT_META.length >= 9, "Should expose all 6 primary + 3 utility events");
 for (const ev of ["button_click", "ruler_tick", "barista_load", "drinker_load", "shot_start", "shot_end"]) {
   assert.ok(
@@ -214,15 +217,33 @@ console.log("✅ All tactile sound, smart grind cluster & ruler math tests passe
   const origWindow = (globalThis as any).window;
   let resumeCalls = 0;
   let warmupStarted = false;
+  let compressorConnectedToDest = false;
+  const connectedTargets: unknown[] = [];
+  let mockCompressor: any = null;
   const scheduledGains: Array<{ peak: number; attackAt: number; startAt: number }> = [];
   class MockAudioContext {
     state = "suspended";
     sampleRate = 48000;
     currentTime = 1.0;
-    destination = {};
+    destination = { __dest: true };
     async resume() {
       resumeCalls += 1;
       this.state = "running";
+    }
+    createDynamicsCompressor() {
+      const param = () => ({ setValueAtTime() {} });
+      mockCompressor = {
+        __compressor: true,
+        threshold: param(),
+        knee: param(),
+        ratio: param(),
+        attack: param(),
+        release: param(),
+        connect: (target: any) => {
+          if (target?.__dest) compressorConnectedToDest = true;
+        },
+      };
+      return mockCompressor;
     }
     createBuffer() {
       return {};
@@ -264,7 +285,9 @@ console.log("✅ All tactile sound, smart grind cluster & ruler math tests passe
           },
           exponentialRampToValueAtTime() {},
         },
-        connect() {},
+        connect(target: unknown) {
+          connectedTargets.push(target);
+        },
         disconnect() {},
       };
     }
@@ -282,11 +305,23 @@ console.log("✅ All tactile sound, smart grind cluster & ruler math tests passe
     playSoundEvent("button_click");
     playSoundEvent("ruler_tick", { isMajor: false });
     assert.ok(scheduledGains.length >= 2, "Expected button_click and ruler_tick notes scheduled");
-    assert.ok(scheduledGains[0].peak >= 0.15, `button_click peak too quiet: ${scheduledGains[0].peak}`);
+    assert.ok(scheduledGains[0].peak >= 0.35, `button_click peak at 70% too quiet: ${scheduledGains[0].peak}`);
     assert.ok(scheduledGains[0].startAt > 1.0, "Expected positive lookahead start time");
     const tickNote = scheduledGains[scheduledGains.length - 1];
-    assert.ok(tickNote.peak >= 0.1, `ruler_tick peak too quiet: ${tickNote.peak}`);
-    console.log("✅ Web Audio warm-up, lookahead & tablet-audible gain test passed!");
+    assert.ok(tickNote.peak >= 0.20, `ruler_tick peak at 70% too quiet: ${tickNote.peak}`);
+    assert.equal(compressorConnectedToDest, true, "Master limiter must connect to AudioContext.destination");
+    assert.ok(
+      connectedTargets.some((t) => t === mockCompressor),
+      "Voices must route through master dynamics compressor limiter"
+    );
+
+    const beforeFull = scheduledGains.length;
+    setActiveSoundPreferences({ enabled: true, volume: 100, pack: "studio_glass", eventOverrides: {} });
+    playSoundEvent("button_click");
+    assert.ok(scheduledGains.length > beforeFull, "Expected full-volume button_click note");
+    const fullClick = scheduledGains[beforeFull];
+    assert.ok(fullClick.peak >= 0.50 && fullClick.peak <= 0.95, `Unexpected 100% click peak: ${fullClick.peak}`);
+    console.log("✅ Web Audio warm-up, limiter, lookahead & 2x boosted gain test passed!");
   } finally {
     if (origWindow === undefined) delete (globalThis as any).window;
     else (globalThis as any).window = origWindow;
