@@ -5835,7 +5835,7 @@ export function App() {
           aria-label="Customers (Drinkers)"
           title={
             activeCustomer
-              ? `Serving: ${activeCustomer.fullName}`
+              ? `Serving: ${activeCustomer.fullName} · ${CUSTOMER_DRINK_STYLE_LABELS[activeCustomer.defaultDrinkStyle] || activeCustomer.defaultDrinkStyle}`
               : setupIndicators.customers
               ? "Customers (Drinkers) · Setup recommended"
               : "Customers (Drinkers)"
@@ -6092,37 +6092,6 @@ export function App() {
                   Stop
                 </button>
               )}
-            </div>
-          )}
-
-          {/* Active Guest / Barista Identity Strip */}
-          {activeCustomer && (
-            <div className="mx-3 mt-1 px-3 py-1 rounded-xl bg-emerald-950/50 border border-emerald-500/40 text-emerald-200 text-xs flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center space-x-2 min-w-0">
-                <Users className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span className="truncate">
-                  Serving: <strong className="text-white">{activeCustomer.fullName}</strong> ·{" "}
-                  {CUSTOMER_DRINK_STYLE_LABELS[activeCustomer.defaultDrinkStyle] ||
-                    activeCustomer.defaultDrinkStyle}
-                </span>
-              </div>
-              <div className="flex items-center space-x-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsCustomerDrawerOpen(true)}
-                  className="px-2 py-0.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-semibold text-[11px] cursor-pointer"
-                >
-                  Change
-                </button>
-                <button
-                  type="button"
-                  onClick={() => persistActiveCustomerId(null)}
-                  title="Clear active drinker"
-                  className="p-0.5 rounded text-emerald-300 hover:text-white cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
             </div>
           )}
 
