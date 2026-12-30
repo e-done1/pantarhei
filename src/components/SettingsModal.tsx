@@ -246,6 +246,12 @@ import {
 } from "../types/pngCardConfig.ts";
 import type { DecaidGrinder } from "../services/grindersService.ts";
 import {
+  checkMadballPluginStatus,
+  installMadballPluginFromGitHub,
+  listMadballDevices,
+  type MadballDeviceSummary,
+} from "../services/madballDoser.ts";
+import {
   buildIdentityQrFilename,
   downloadDataUrlPng,
   generateIdentityQrPng,
@@ -350,6 +356,10 @@ interface SettingsModalProps {
   grindMemory?: GrindMemoryEntry[];
   onGrindMemoryChange?: (entries: GrindMemoryEntry[]) => void;
   onReloadFromDecaidKv?: () => void;
+  isMadballEnabled?: boolean;
+  onMadballEnabledChange?: (enabled: boolean) => void;
+  onOpenMadballDoser?: () => void;
+  onMadballPluginStatusChange?: (installed: boolean) => void;
 }
 
 const FONT_OPTIONS = [
@@ -435,6 +445,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   grindMemory,
   onGrindMemoryChange,
   onReloadFromDecaidKv,
+  isMadballEnabled = false,
+  onMadballEnabledChange,
+  onOpenMadballDoser,
+  onMadballPluginStatusChange,
 }) => {
   // Navigation: 2-row tabs (Appearance, Shot Card PNG, Baristas, Customers, Screensaver / Equipment, Pairing, Plugins, AI & Voice, Backup)
   const [activeTab, setActiveTab] = useState<
@@ -901,6 +915,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [isLoadingSnapshots, setIsLoadingSnapshots] = useState(false);
   const [snapshotToast, setSnapshotToast] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
+  // Madball MD1 Single Doser Pairing State
+  const [md1PluginInstalled, setMd1PluginInstalled] = useState<boolean>(false);
+  const [md1Devices, setMd1Devices] = useState<MadballDeviceSummary[]>([]);
+  const [md1Installing, setMd1Installing] = useState<boolean>(false);
+  const [md1StatusMsg, setMd1StatusMsg] = useState<string | null>(null);
+
   // AI & Voice Configuration State (strictly on-tablet)
   const aiConfig = propsAiConfig || DEFAULT_AI_CONFIG;
   const [showGeminiKey, setShowGeminiKey] = useState(false);
@@ -973,6 +993,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (isOpen && activeTab === "pairing") {
       void decaid.fetchScalePowerMode().then((mode) => setScalePowerMode(mode));
+      let cancelled = false;
+      const baseUrl = decaid.getBaseUrl();
+      void (async () => {
+        const status = await checkMadballPluginStatus(baseUrl);
+        if (cancelled) return;
+        setMd1PluginInstalled(status.installed);
+        onMadballPluginStatusChange?.(status.installed);
+        if (status.installed) {
+          const list = await listMadballDevices(baseUrl);
+          if (!cancelled) setMd1Devices(list);
+        } else {
+          setMd1Devices([]);
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
     }
   }, [isOpen, activeTab]);
 
@@ -4062,6 +4099,94 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </span>
                   ))}
                 </div>
+              </div>
+            </div>
+
+            {/* Madball MD1 Single Doser (BLE) */}
+            <div className="p-4 rounded-2xl bg-decent-card border border-decent-border space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center space-x-2">
+                  <Scale className="w-4 h-4 text-cyan-400" />
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Madball MD1 Single Doser (BLE)
+                  </h4>
+                </div>
+                <span
+                  className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
+                    md1Devices.some((d) => d.state === "connected")
+                      ? "bg-emerald-950/60 border-emerald-500/50 text-emerald-300"
+                      : md1PluginInstalled
+                      ? "bg-cyan-950/60 border-cyan-500/50 text-cyan-300"
+                      : "bg-slate-900 border-slate-700 text-slate-400"
+                  }`}
+                >
+                  {md1Devices.some((d) => d.state === "connected")
+                    ? "CONNECTED"
+                    : md1PluginInstalled
+                    ? "PLUGIN READY"
+                    : "NOT INSTALLED"}
+                </span>
+              </div>
+              <p className="text-[11px] text-decent-muted leading-snug">
+                Optional Bluetooth single-dose station. Bean Cellar <span className="font-mono text-cyan-300">MD1</span> buttons and the hardware popover shortcut stay hidden until the plugin is installed or enabled here.
+              </p>
+
+              <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-decent-dark border border-decent-border cursor-pointer">
+                <span className="text-[11px] text-slate-200 font-semibold">
+                  Show MD1 Controls (Bean Cellar &amp; Hardware Bar)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(isMadballEnabled || md1PluginInstalled)}
+                  onChange={(e) => onMadballEnabledChange?.(e.target.checked)}
+                  className="accent-cyan-400 w-4 h-4 cursor-pointer"
+                />
+              </label>
+
+              {md1StatusMsg && (
+                <div className="text-[11px] text-cyan-300 bg-cyan-950/30 border border-cyan-500/30 rounded-lg px-2.5 py-1.5">
+                  {md1StatusMsg}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                {!md1PluginInstalled && (
+                  <button
+                    type="button"
+                    disabled={md1Installing}
+                    onClick={async () => {
+                      setMd1Installing(true);
+                      setMd1StatusMsg("Installing madball-md1.reaplugin…");
+                      const res = await installMadballPluginFromGitHub(decaid.getBaseUrl(), {
+                        mode: "release",
+                        assetName: "madball-md1.reaplugin.zip",
+                      });
+                      setMd1Installing(false);
+                      if (res.ok) {
+                        setMd1PluginInstalled(true);
+                        onMadballPluginStatusChange?.(true);
+                        onMadballEnabledChange?.(true);
+                        setMd1StatusMsg("Plugin installed! Tap Open MD1 Station & Pair to connect over BLE.");
+                      } else {
+                        setMd1StatusMsg(`Install failed: ${res.error || "Unknown error"}`);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {md1Installing ? "Installing…" : "Install MD1 Plugin"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onMadballEnabledChange?.(true);
+                    onClose();
+                    onOpenMadballDoser?.();
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-decent-dark hover:bg-slate-800 border border-cyan-500/50 text-cyan-200 font-bold text-xs cursor-pointer"
+                >
+                  Open MD1 Station &amp; Pair
+                </button>
               </div>
             </div>
           </div>

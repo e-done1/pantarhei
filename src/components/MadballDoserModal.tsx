@@ -77,6 +77,7 @@ interface MadballDoserModalProps {
   onClose: () => void;
   coffeeContext?: MadballCoffeeContext | null;
   onApplyToCoffee?: (result: MadballApplyResult) => void;
+  onPluginInstalled?: () => void;
 }
 
 const DOSE_PRESETS = [15, 18, 19, 20, 22];
@@ -87,6 +88,7 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
   onClose,
   coffeeContext,
   onApplyToCoffee,
+  onPluginInstalled,
 }) => {
   const baseUrl = useMemo(() => decaid.getBaseUrl(), [isOpen]);
 
@@ -406,6 +408,7 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
         return;
       }
       setFeedback({ text: `Installed madball-md1.reaplugin v${res.version || "1.0.0"}!` });
+      onPluginInstalled?.();
       await refreshConnection();
     } finally {
       setIsInstalling(false);
@@ -1455,7 +1458,7 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
                 </label>
 
                 <label className="flex flex-col gap-1 text-[10px] text-slate-400 uppercase font-semibold">
-                  <span>Slow-down (0.1–6.0g)</span>
+                  <span>Slow-feed before target (0.1–6.0g)</span>
                   <input
                     type="number"
                     step="0.1"
@@ -1546,8 +1549,8 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
                     onChange={(e) => setCfgErrDir(Number(e.target.value))}
                     className="px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white"
                   >
-                    <option value={0}>0</option>
-                    <option value={1}>1</option>
+                    <option value={0}>0 — Stop just below target (~1 bean under)</option>
+                    <option value={1}>1 — Stop at / above target (Dose+)</option>
                   </select>
                 </label>
 

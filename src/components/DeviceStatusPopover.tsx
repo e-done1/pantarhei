@@ -37,6 +37,7 @@ interface DeviceStatusPopoverProps {
   onClose: () => void;
   onOpenConnectionSettings: () => void;
   onOpenMadballDoser?: () => void;
+  showMadballDoser?: boolean;
   theme?: AppTheme;
   onToggleTheme?: () => void;
 }
@@ -46,6 +47,7 @@ export const DeviceStatusPopover: React.FC<DeviceStatusPopoverProps> = ({
   onClose,
   onOpenConnectionSettings,
   onOpenMadballDoser,
+  showMadballDoser = false,
   theme = "dark",
   onToggleTheme,
 }) => {
@@ -81,7 +83,7 @@ export const DeviceStatusPopover: React.FC<DeviceStatusPopoverProps> = ({
   const [md1PluginInstalled, setMd1PluginInstalled] = useState<boolean | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !showMadballDoser) return;
     let cancelled = false;
     const baseUrl = decaid.getBaseUrl();
     void (async () => {
@@ -98,7 +100,7 @@ export const DeviceStatusPopover: React.FC<DeviceStatusPopoverProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen]);
+  }, [isOpen, showMadballDoser]);
 
   useEffect(() => {
     const sync = () => {
@@ -425,7 +427,7 @@ export const DeviceStatusPopover: React.FC<DeviceStatusPopoverProps> = ({
         </div>
 
         {/* Madball MD1 Single Doser Card */}
-        {onOpenMadballDoser && (
+        {showMadballDoser && onOpenMadballDoser && (
           <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2">
             <div className="flex items-center justify-between">
               <div className="flex items-center space-x-1.5 min-w-0">

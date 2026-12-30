@@ -427,7 +427,29 @@ async function runTests() {
   assert.equal(deducted.singleDosePortions, undefined);
   assert.equal(deducted.remainingGrams, 231.9);
 
-  console.log("PASS: madball_md1_plugin_and_dosing.test.ts (manifest, codecs, fake GATT, HTTP/skin, multi-device isolation, dose tracker, 3 modes)");
+  // Availability gating: hidden by default until plugin installed, user enabled, or device present
+  const { isMadballAvailable } = await import("../src/services/madballDoser.ts");
+  assert.equal(isMadballAvailable({ enabledPref: false, pluginInstalled: false, deviceCount: 0 }), false);
+  assert.equal(isMadballAvailable({ enabledPref: true, pluginInstalled: false, deviceCount: 0 }), true);
+  assert.equal(isMadballAvailable({ enabledPref: false, pluginInstalled: true, deviceCount: 0 }), true);
+  assert.equal(isMadballAvailable({ enabledPref: false, pluginInstalled: false, deviceCount: 1 }), true);
+
+  const beanDrawerSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/BeanDrawer.tsx"), "utf8");
+  assert.ok(beanDrawerSrc.includes("showMadballDoser = false"), "BeanDrawer must default showMadballDoser to false");
+  assert.equal(
+    (beanDrawerSrc.match(/showMadballDoser &&/g) || []).length >= 2,
+    true,
+    "BeanDrawer must gate both MD1 buttons behind showMadballDoser"
+  );
+
+  const modalSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/MadballDoserModal.tsx"), "utf8");
+  assert.ok(modalSrc.includes("Stop just below target"), "EDR 0 label missing");
+  assert.ok(modalSrc.includes("Stop at / above target"), "EDR 1 label missing");
+
+  const settingsSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/SettingsModal.tsx"), "utf8");
+  assert.ok(settingsSrc.includes("Madball MD1 Single Doser (BLE)"), "Settings Pairing MD1 card missing");
+
+  console.log("PASS: madball_md1_plugin_and_dosing.test.ts (manifest, codecs, fake GATT, HTTP/skin, multi-device isolation, dose tracker, 3 modes, gating & EDR labels)");
 }
 
 runTests().catch((err) => {

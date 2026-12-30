@@ -134,6 +134,12 @@ import {
 import { MaintenanceAssistantModal } from "./components/MaintenanceAssistantModal.tsx";
 import { DeviceStatusPopover } from "./components/DeviceStatusPopover.tsx";
 import { MadballDoserModal, type MadballApplyResult } from "./components/MadballDoserModal.tsx";
+import {
+  checkMadballPluginStatus,
+  isMadballAvailable,
+  loadMadballEnabledPref,
+  saveMadballEnabledPref,
+} from "./services/madballDoser.ts";
 import { ScreensaverOverlay } from "./components/ScreensaverOverlay.tsx";
 import { dispatchCanvasRepaint } from "./hooks/useCanvasRepaintSignal.ts";
 import { resolveNoticeAutoDismissMs } from "./utils/uiNotice.ts";
@@ -834,6 +840,24 @@ export function App() {
   const [manualScreensaverCount, setManualScreensaverCount] = useState(0);
   const [isDevicePopoverOpen, setIsDevicePopoverOpen] = useState(false);
   const [isMadballDoserOpen, setIsMadballDoserOpen] = useState(false);
+  const [madballEnabledPref, setMadballEnabledPref] = useState<boolean>(() => loadMadballEnabledPref());
+  const [madballPluginInstalled, setMadballPluginInstalled] = useState<boolean>(false);
+  const showMadballDoser = isMadballAvailable({
+    enabledPref: madballEnabledPref,
+    pluginInstalled: madballPluginInstalled,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    const baseUrl = decaid.getBaseUrl();
+    if (!baseUrl) return;
+    void checkMadballPluginStatus(baseUrl).then((status) => {
+      if (!cancelled) setMadballPluginInstalled(status.installed);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isMadballDoserOpen]);
 
   // Machine & Scale Connection Status (reactive from Decaid Gateway)
   const [machineStatus, setMachineStatus] = useState<MachineConnectionStatus>(() => decaid.getMachineStatus());
@@ -6396,6 +6420,7 @@ export function App() {
                   shots={shots}
                   activeBeanId={activeBean?.id}
                   onAddNewBag={handleAddNewBag}
+                  showMadballDoser={showMadballDoser}
                   onSelectBean={(selected) => {
                     setActiveBean(selected);
                     try {
@@ -7079,6 +7104,18 @@ export function App() {
           void decaidStore.set(GRIND_MEMORY_STORE_KEY, next);
         }}
         onReloadFromDecaidKv={handleReloadFromDecaidKv}
+        isMadballEnabled={madballEnabledPref}
+        onMadballEnabledChange={(v) => {
+          setMadballEnabledPref(v);
+          saveMadballEnabledPref(v);
+        }}
+        onMadballPluginStatusChange={setMadballPluginInstalled}
+        onOpenMadballDoser={() => {
+          setMadballEnabledPref(true);
+          saveMadballEnabledPref(true);
+          setIsSettingsOpen(false);
+          setIsMadballDoserOpen(true);
+        }}
       />
 
       {/* Pre-Shot Stop-at-Weight Scale Warning Modal */}
@@ -7382,6 +7419,7 @@ export function App() {
         onClose={() => setIsDevicePopoverOpen(false)}
         onOpenConnectionSettings={() => handleOpenSettingsWithTab("pairing")}
         onOpenMadballDoser={() => setIsMadballDoserOpen(true)}
+        showMadballDoser={showMadballDoser}
         theme={theme}
         onToggleTheme={handleToggleTheme}
       />
@@ -7390,6 +7428,11 @@ export function App() {
       <MadballDoserModal
         isOpen={isMadballDoserOpen}
         onClose={() => setIsMadballDoserOpen(false)}
+        onPluginInstalled={() => {
+          setMadballPluginInstalled(true);
+          setMadballEnabledPref(true);
+          saveMadballEnabledPref(true);
+        }}
         coffeeContext={
           activeBean
             ? {

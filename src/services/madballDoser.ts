@@ -9,6 +9,31 @@ import { createTimeoutSignal } from "../utils/timeoutSignal.ts";
 
 export const MADBALL_PLUGIN_ID = "madball-md1.reaplugin";
 export const MADBALL_DRIVER_ID = "madball-md1";
+export const MADBALL_ENABLED_STORAGE_KEY = "pantarhei_madball_enabled_v1";
+
+export function loadMadballEnabledPref(): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(MADBALL_ENABLED_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function saveMadballEnabledPref(enabled: boolean): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(MADBALL_ENABLED_STORAGE_KEY, enabled ? "true" : "false");
+    }
+  } catch {}
+}
+
+export function isMadballAvailable(opts: {
+  enabledPref: boolean;
+  pluginInstalled: boolean;
+  deviceCount?: number;
+}): boolean {
+  return Boolean(opts.enabledPref || opts.pluginInstalled || (opts.deviceCount ?? 0) > 0);
+}
 export const MADBALL_REPO = "e-done1/pantarhei";
 export const MADBALL_PLUGIN_BRANCH = "madball-md1-plugin";
 

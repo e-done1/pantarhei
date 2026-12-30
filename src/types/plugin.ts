@@ -56,6 +56,17 @@ export const KNOWN_DECAID_PLUGINS: DecaidPluginManifest[] = [
     homepageUrl: "https://github.com/decentespresso/decaid",
   },
   {
+    id: "madball-md1.reaplugin",
+    name: "Madball MD1 Single Doser",
+    author: "PantaRhei Community",
+    version: "1.0.0",
+    description: "Bluetooth LE single-dose station with 1-tube, target-count, and full-bag auto dosing plus KWN/ADC calibration.",
+    category: "hardware",
+    enabled: false,
+    hasSettings: true,
+    homepageUrl: "https://github.com/e-done1/pantarhei",
+  },
+  {
     id: "auto_tare",
     name: "Gravimetric Auto-Tare Engine",
     author: "PantaRhei Core",
