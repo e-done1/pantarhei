@@ -103,6 +103,34 @@ test("1. Unified Shared Person QR (pr:p:<id>) resolves Barista, Drinker, and Bot
   const resolvedLegacyB = resolveIdentityFromQr(parsedLegacyB, [legacyBarista], [customer]);
   assert.equal(resolvedLegacyB?.effectiveRole, "barista");
   assert.equal(resolvedLegacyB?.barista?.id, "b-legacy");
+
+  // Immutable printed QR cards: old pr:u:/pr:c: card MUST still resolve after linking to pr:p:
+  const singleBarista = createBaristaAccount({ name: "Printed B", id: "barista-1234567890-abcdef" });
+  const printedBaristaQr = singleBarista.qrToken; // pr:u:...
+  const singleCustomer = createCustomerProfile({ fullName: "Printed C", id: "customer-9876543210-zyxwvu" });
+  const printedCustomerQr = singleCustomer.qrToken; // pr:c:...
+
+  const sharedAfterLink = createSharedPersonQrToken(singleBarista.id);
+  const linkedBarista = { ...singleBarista, personId: singleBarista.id, qrToken: sharedAfterLink };
+  const linkedCustomer = { ...singleCustomer, personId: singleBarista.id, qrToken: sharedAfterLink };
+
+  const matchOldBaristaCard = resolveIdentityFromQr(
+    parsePantaRheiQrPayload(printedBaristaQr),
+    [linkedBarista],
+    [linkedCustomer],
+    "barista"
+  );
+  assert.equal(matchOldBaristaCard?.effectiveRole, "barista");
+  assert.equal(matchOldBaristaCard?.barista?.id, linkedBarista.id);
+
+  const matchOldCustomerCard = resolveIdentityFromQr(
+    parsePantaRheiQrPayload(printedCustomerQr),
+    [linkedBarista],
+    [linkedCustomer],
+    "customer"
+  );
+  assert.equal(matchOldCustomerCard?.effectiveRole, "customer");
+  assert.equal(matchOldCustomerCard?.customer?.id, linkedCustomer.id);
 });
 
 test("2. Multi-Step Drink Workflows, 1-Tap Next Step Runner, Steam Timers & Preset Linkage", () => {

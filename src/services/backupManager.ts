@@ -103,9 +103,17 @@ export function assembleBackupSettingsPayload(params: {
   simplicityPresets?: SimplicityPresetSlots;
   grindMemory?: GrindMemoryEntry[];
   settingsBundle?: PersistedSettingsBundle;
+  baristas?: BaristaAccount[];
+  customers?: CustomerProfile[];
+  anonymizeCustomerPhones?: boolean;
   visualizerConfig?: Record<string, any>;
   dyeConfig?: Record<string, any>;
 }): PantaRheiSettingsPayload {
+  const safeCustomers = params.customers
+    ? params.anonymizeCustomerPhones
+      ? params.customers.map(anonymizeCustomerForBackup)
+      : params.customers
+    : undefined;
   return sanitizeBackupSettings({
     theme: params.theme,
     pngCardConfig: params.pngCardConfig,
@@ -132,6 +140,8 @@ export function assembleBackupSettingsPayload(params: {
     ...(params.simplicityPresets ? { simplicityPresets: params.simplicityPresets } : {}),
     ...(params.grindMemory ? { grindMemory: params.grindMemory } : {}),
     ...(params.settingsBundle ? { settingsBundle: params.settingsBundle } : {}),
+    ...(params.baristas ? { baristas: scrubBaristasForBackup(params.baristas) } : {}),
+    ...(safeCustomers ? { customers: safeCustomers } : {}),
     pluginSettings: {
       ...(params.visualizerConfig
         ? { visualizer: { ...params.visualizerConfig, userToken: "" } }
@@ -321,6 +331,130 @@ export function getAutoBackups(): AutoBackupEntry[] {
   return [];
 }
 
+const toBackupEpochMs = (ts: unknown): number => {
+  if (typeof ts === "number" && Number.isFinite(ts)) return ts;
+  if (typeof ts === "string" && ts.trim()) {
+    const parsed = Date.parse(ts);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+};
+
+export function mergeBaristasList(
+  cur: BaristaAccount[] = [],
+  inc: BaristaAccount[] = [],
+  strategy: ImportStrategy = "merge_deduplicate"
+): BaristaAccount[] {
+  if (strategy === "replace_all") {
+    const curById = new Map(cur.map((b) => [b.id, b]));
+    return inc.map((b) => {
+      const prev = curById.get(b.id);
+      return {
+        ...b,
+        ...(!b.pinHash && prev?.pinHash ? { pinHash: prev.pinHash } : {}),
+      };
+    });
+  }
+  const map = new Map<string, BaristaAccount>();
+  for (const item of cur) if (item?.id) map.set(item.id, item);
+  for (const item of inc) {
+    if (!item?.id) continue;
+    const existing = map.get(item.id);
+    if (!existing) {
+      map.set(item.id, item);
+    } else {
+      const preferInc = toBackupEpochMs(item.updatedAt) >= toBackupEpochMs(existing.updatedAt);
+      const primary = preferInc ? item : existing;
+      const secondary = preferInc ? existing : item;
+      map.set(item.id, {
+        ...primary,
+        ...(!primary.pinHash && secondary.pinHash ? { pinHash: secondary.pinHash } : {}),
+        ...(!primary.personId && secondary.personId ? { personId: secondary.personId } : {}),
+        ...(!primary.qrToken && secondary.qrToken ? { qrToken: secondary.qrToken } : {}),
+        avatar: primary.avatar || secondary.avatar,
+      });
+    }
+  }
+  return Array.from(map.values());
+}
+
+export function mergeCustomersList(
+  cur: CustomerProfile[] = [],
+  inc: CustomerProfile[] = [],
+  strategy: ImportStrategy = "merge_deduplicate"
+): CustomerProfile[] {
+  if (strategy === "replace_all") {
+    const curById = new Map(cur.map((c) => [c.id, c]));
+    return inc.map((c) => {
+      const prev = curById.get(c.id);
+      if (!prev) return c;
+      return {
+        ...c,
+        phone: c.phone || prev.phone,
+        phoneDigits: c.phoneDigits || prev.phoneDigits,
+      };
+    });
+  }
+  const map = new Map<string, CustomerProfile>();
+  for (const item of cur) if (item?.id) map.set(item.id, item);
+  for (const item of inc) {
+    if (!item?.id) continue;
+    const existing = map.get(item.id);
+    if (!existing) {
+      map.set(item.id, item);
+    } else {
+      const preferInc = toBackupEpochMs(item.updatedAt) >= toBackupEpochMs(existing.updatedAt);
+      const primary = preferInc ? item : existing;
+      const secondary = preferInc ? existing : item;
+      const firstCandidates = [existing.firstDrinkAt, item.firstDrinkAt].filter(
+        (v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0
+      );
+      const lastCandidates = [existing.lastServedAt, item.lastServedAt].filter(
+        (v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0
+      );
+      const orderA = existing.lastOrderSummary;
+      const orderB = item.lastOrderSummary;
+      const latestOrder =
+        orderA && orderB
+          ? (orderB.timestamp || 0) >= (orderA.timestamp || 0)
+            ? orderB
+            : orderA
+          : orderB || orderA;
+
+      map.set(item.id, {
+        ...primary,
+        phone: primary.phone || secondary.phone,
+        phoneDigits: primary.phoneDigits || secondary.phoneDigits,
+        ...(!primary.personId && secondary.personId ? { personId: secondary.personId } : {}),
+        ...(!primary.qrToken && secondary.qrToken ? { qrToken: secondary.qrToken } : {}),
+        totalDrinksServed: Math.max(
+          existing.totalDrinksServed || 0,
+          item.totalDrinksServed || 0
+        ),
+        ...(firstCandidates.length > 0 ? { firstDrinkAt: Math.min(...firstCandidates) } : {}),
+        ...(lastCandidates.length > 0 ? { lastServedAt: Math.max(...lastCandidates) } : {}),
+        ...(latestOrder ? { lastOrderSummary: latestOrder } : {}),
+        favoriteShotIds: Array.from(
+          new Set([...(existing.favoriteShotIds || []), ...(item.favoriteShotIds || [])])
+        ),
+        preferredBeanIds: Array.from(
+          new Set([...(existing.preferredBeanIds || []), ...(item.preferredBeanIds || [])])
+        ),
+        preferredProfileIds: Array.from(
+          new Set([...(existing.preferredProfileIds || []), ...(item.preferredProfileIds || [])])
+        ),
+        preferredTerroirTags: Array.from(
+          new Set([...(existing.preferredTerroirTags || []), ...(item.preferredTerroirTags || [])])
+        ),
+        companionDeviceIds: Array.from(
+          new Set([...(existing.companionDeviceIds || []), ...(item.companionDeviceIds || [])])
+        ),
+      });
+    }
+  }
+  return Array.from(map.values());
+}
+
 /**
  * Executes the backup restore/import with specified strategy
  */
@@ -346,14 +480,24 @@ export function executeBackupImport(
   }
 
   if (envelope.type === "settings" || !envelope.data) {
+    const mergedBaristas = Array.isArray(envelope.settings?.baristas)
+      ? mergeBaristasList(current.baristas, envelope.settings.baristas, "merge_deduplicate")
+      : current.baristas
+      ? [...current.baristas]
+      : undefined;
+    const mergedCustomers = Array.isArray(envelope.settings?.customers)
+      ? mergeCustomersList(current.customers, envelope.settings.customers, "merge_deduplicate")
+      : current.customers
+      ? [...current.customers]
+      : undefined;
     return {
       success: true,
       message: "Settings restored cleanly without modifying existing profiles, beans, or shots.",
       importedProfiles: [...current.profiles],
       importedBeans: [...current.beans],
       importedShots: [...current.shots],
-      ...(current.baristas ? { importedBaristas: [...current.baristas] } : {}),
-      ...(current.customers ? { importedCustomers: [...current.customers] } : {}),
+      ...(mergedBaristas ? { importedBaristas: mergedBaristas } : {}),
+      ...(mergedCustomers ? { importedCustomers: mergedCustomers } : {}),
       restoredSettings: envelope.settings,
     };
   }
@@ -375,131 +519,11 @@ export function executeBackupImport(
       })
     : [...current.shots];
 
-  const toEpochMs = (ts: unknown): number => {
-    if (typeof ts === "number" && Number.isFinite(ts)) return ts;
-    if (typeof ts === "string" && ts.trim()) {
-      const parsed = Date.parse(ts);
-      return Number.isFinite(parsed) ? parsed : 0;
-    }
-    return 0;
-  };
-
-  const mergeBaristas = (
-    cur: BaristaAccount[] = [],
-    inc: BaristaAccount[] = []
-  ): BaristaAccount[] => {
-    if (strategy === "replace_all") {
-      const curById = new Map(cur.map((b) => [b.id, b]));
-      return inc.map((b) => {
-        const prev = curById.get(b.id);
-        return {
-          ...b,
-          ...(!b.pinHash && prev?.pinHash ? { pinHash: prev.pinHash } : {}),
-        };
-      });
-    }
-    const map = new Map<string, BaristaAccount>();
-    for (const item of cur) if (item?.id) map.set(item.id, item);
-    for (const item of inc) {
-      if (!item?.id) continue;
-      const existing = map.get(item.id);
-      if (!existing) {
-        map.set(item.id, item);
-      } else {
-        const preferInc = toEpochMs(item.updatedAt) >= toEpochMs(existing.updatedAt);
-        const primary = preferInc ? item : existing;
-        const secondary = preferInc ? existing : item;
-        map.set(item.id, {
-          ...primary,
-          ...(!primary.pinHash && secondary.pinHash ? { pinHash: secondary.pinHash } : {}),
-          ...(!primary.personId && secondary.personId ? { personId: secondary.personId } : {}),
-          avatar: primary.avatar || secondary.avatar,
-        });
-      }
-    }
-    return Array.from(map.values());
-  };
-
-  const mergeCustomers = (
-    cur: CustomerProfile[] = [],
-    inc: CustomerProfile[] = []
-  ): CustomerProfile[] => {
-    if (strategy === "replace_all") {
-      const curById = new Map(cur.map((c) => [c.id, c]));
-      return inc.map((c) => {
-        const prev = curById.get(c.id);
-        if (!prev) return c;
-        return {
-          ...c,
-          phone: c.phone || prev.phone,
-          phoneDigits: c.phoneDigits || prev.phoneDigits,
-        };
-      });
-    }
-    const map = new Map<string, CustomerProfile>();
-    for (const item of cur) if (item?.id) map.set(item.id, item);
-    for (const item of inc) {
-      if (!item?.id) continue;
-      const existing = map.get(item.id);
-      if (!existing) {
-        map.set(item.id, item);
-      } else {
-        const preferInc = toEpochMs(item.updatedAt) >= toEpochMs(existing.updatedAt);
-        const primary = preferInc ? item : existing;
-        const secondary = preferInc ? existing : item;
-        const firstCandidates = [existing.firstDrinkAt, item.firstDrinkAt].filter(
-          (v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0
-        );
-        const lastCandidates = [existing.lastServedAt, item.lastServedAt].filter(
-          (v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0
-        );
-        const orderA = existing.lastOrderSummary;
-        const orderB = item.lastOrderSummary;
-        const latestOrder =
-          orderA && orderB
-            ? (orderB.timestamp || 0) >= (orderA.timestamp || 0)
-              ? orderB
-              : orderA
-            : orderB || orderA;
-
-        map.set(item.id, {
-          ...primary,
-          phone: primary.phone || secondary.phone,
-          phoneDigits: primary.phoneDigits || secondary.phoneDigits,
-          ...(!primary.personId && secondary.personId ? { personId: secondary.personId } : {}),
-          totalDrinksServed: Math.max(
-            existing.totalDrinksServed || 0,
-            item.totalDrinksServed || 0
-          ),
-          ...(firstCandidates.length > 0 ? { firstDrinkAt: Math.min(...firstCandidates) } : {}),
-          ...(lastCandidates.length > 0 ? { lastServedAt: Math.max(...lastCandidates) } : {}),
-          ...(latestOrder ? { lastOrderSummary: latestOrder } : {}),
-          favoriteShotIds: Array.from(
-            new Set([...(existing.favoriteShotIds || []), ...(item.favoriteShotIds || [])])
-          ),
-          preferredBeanIds: Array.from(
-            new Set([...(existing.preferredBeanIds || []), ...(item.preferredBeanIds || [])])
-          ),
-          preferredProfileIds: Array.from(
-            new Set([...(existing.preferredProfileIds || []), ...(item.preferredProfileIds || [])])
-          ),
-          preferredTerroirTags: Array.from(
-            new Set([...(existing.preferredTerroirTags || []), ...(item.preferredTerroirTags || [])])
-          ),
-          companionDeviceIds: Array.from(
-            new Set([...(existing.companionDeviceIds || []), ...(item.companionDeviceIds || [])])
-          ),
-        });
-      }
-    }
-    return Array.from(map.values());
-  };
-
   const importedBaristas = Array.isArray(envelope.data.baristas)
-    ? mergeBaristas(current.baristas, envelope.data.baristas)
+    ? mergeBaristasList(current.baristas, envelope.data.baristas, strategy)
     : current.baristas;
   const importedCustomers = Array.isArray(envelope.data.customers)
-    ? mergeCustomers(current.customers, envelope.data.customers)
+    ? mergeCustomersList(current.customers, envelope.data.customers, strategy)
     : current.customers;
 
   // Persist updated shot history to storage and fail cleanly on quota errors

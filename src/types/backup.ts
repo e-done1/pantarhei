@@ -19,7 +19,7 @@ import type { ShotRecord } from "./shot.ts";
 import type { EquipmentInventory, ActiveEquipmentSelection } from "./equipment.ts";
 import type { MachineMaintenanceConfig } from "./maintenance.ts";
 import type { AppTheme } from "../utils/themePalette.ts";
-import type { BaristaAccount, BaristaStartupPolicy } from "./barista.ts";
+import { scrubBaristasForBackup, type BaristaAccount, type BaristaStartupPolicy } from "./barista.ts";
 import type { CustomerProfile } from "./customer.ts";
 import type { PngCardConfig } from "./pngCardConfig.ts";
 import type { DrinkCombo, DrinkWorkflow, SteamTimerPreset } from "./drinkWorkflow.ts";
@@ -72,6 +72,8 @@ export interface PantaRheiSettingsPayload {
   simplicityPresets?: SimplicityPresetSlots;
   grindMemory?: GrindMemoryEntry[];
   settingsBundle?: PersistedSettingsBundle;
+  baristas?: BaristaAccount[];
+  customers?: CustomerProfile[];
 }
 
 export interface PantaRheiBackupEnvelope {
@@ -204,10 +206,14 @@ export function sanitizeBackupSettings(
     }
     clonedSettingsBundle = bundleCopy as PersistedSettingsBundle;
   }
+  const scrubbedBaristas = Array.isArray(settings.baristas)
+    ? scrubBaristasForBackup(settings.baristas)
+    : undefined;
   return {
     ...settings,
     pluginSettings: clonedPluginSettings,
     ...(clonedSettingsBundle !== undefined ? { settingsBundle: clonedSettingsBundle } : {}),
+    ...(scrubbedBaristas !== undefined ? { baristas: scrubbedBaristas } : {}),
   };
 }
 

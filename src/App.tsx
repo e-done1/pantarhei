@@ -70,6 +70,8 @@ import {
   assembleBackupSettingsPayload,
   buildBackupEnvelope,
   executeBackupImport,
+  mergeBaristasList,
+  mergeCustomersList,
   saveAutoBackup,
 } from "./services/backupManager.ts";
 import type { PantaRheiBackupEnvelope } from "./types/backup.ts";
@@ -149,6 +151,9 @@ import { BaristaEditorModal, type BaristaEditorSavePayload } from "./components/
 import { CustomerDrawerModal, type CustomerFormPayload } from "./components/CustomerDrawerModal.tsx";
 import { QrScannerModal } from "./components/QrScannerModal.tsx";
 import {
+  BARISTAS_STORAGE_KEY,
+  ACTIVE_BARISTA_STORAGE_KEY,
+  BARISTA_STARTUP_STORAGE_KEY,
   BARISTAS_STORE_KEY,
   ACTIVE_BARISTA_STORE_KEY,
   BARISTA_STARTUP_STORE_KEY,
@@ -169,6 +174,8 @@ import {
   type BaristaStartupPolicy,
 } from "./types/barista.ts";
 import {
+  CUSTOMERS_STORAGE_KEY,
+  ACTIVE_CUSTOMER_STORAGE_KEY,
   CUSTOMERS_STORE_KEY,
   ACTIVE_CUSTOMER_STORE_KEY,
   CUSTOMER_DRINK_STYLE_LABELS,
@@ -1038,33 +1045,43 @@ export function App() {
     const normalized = ensureSingleAdminBarista(next);
     setBaristas(normalized);
     saveBaristasToStorage(normalized);
-    void decaidStore.set(BARISTAS_STORE_KEY, normalized);
+    void decaidStore.set(BARISTAS_STORE_KEY, normalized, {
+      legacyLocalKey: BARISTAS_STORAGE_KEY,
+    });
     return normalized;
   }, []);
 
   const persistActiveBaristaId = useCallback((id: string | null) => {
     setActiveBaristaId(id);
     saveActiveBaristaIdToStorage(id);
-    void decaidStore.set(ACTIVE_BARISTA_STORE_KEY, id);
+    void decaidStore.set(ACTIVE_BARISTA_STORE_KEY, id, {
+      legacyLocalKey: ACTIVE_BARISTA_STORAGE_KEY,
+    });
   }, []);
 
   const handleBaristaStartupPolicyChange = useCallback((policy: BaristaStartupPolicy) => {
     setBaristaStartupPolicy(policy);
     saveBaristaStartupPolicy(policy);
-    void decaidStore.set(BARISTA_STARTUP_STORE_KEY, policy);
+    void decaidStore.set(BARISTA_STARTUP_STORE_KEY, policy, {
+      legacyLocalKey: BARISTA_STARTUP_STORAGE_KEY,
+    });
   }, []);
 
   const persistCustomers = useCallback((next: CustomerProfile[]) => {
     setCustomers(next);
     saveCustomersToStorage(next);
-    void decaidStore.set(CUSTOMERS_STORE_KEY, next);
+    void decaidStore.set(CUSTOMERS_STORE_KEY, next, {
+      legacyLocalKey: CUSTOMERS_STORAGE_KEY,
+    });
     return next;
   }, []);
 
   const persistActiveCustomerId = useCallback((id: string | null) => {
     setActiveCustomerId(id);
     saveActiveCustomerIdToStorage(id);
-    void decaidStore.set(ACTIVE_CUSTOMER_STORE_KEY, id);
+    void decaidStore.set(ACTIVE_CUSTOMER_STORE_KEY, id, {
+      legacyLocalKey: ACTIVE_CUSTOMER_STORAGE_KEY,
+    });
     if (id) playSoundEvent("drinker_load");
   }, []);
 
@@ -3999,19 +4016,37 @@ export function App() {
         void decaidStore.set("simplicity_presets", simplicityPresets);
       }
 
-      if (Array.isArray(remote[BARISTAS_STORE_KEY])) {
-        const remoteBaristas = ensureSingleAdminBarista(remote[BARISTAS_STORE_KEY] as BaristaAccount[]);
-        setBaristas(remoteBaristas);
-        saveBaristasToStorage(remoteBaristas);
-      } else if (baristas.length > 0) {
-        void decaidStore.set(BARISTAS_STORE_KEY, baristas);
+      {
+        const localBaristas = loadBaristasFromStorage();
+        const remoteBaristasRaw = Array.isArray(remote[BARISTAS_STORE_KEY])
+          ? (remote[BARISTAS_STORE_KEY] as BaristaAccount[])
+          : [];
+        if (remoteBaristasRaw.length > 0) {
+          const mergedBaristas = ensureSingleAdminBarista(
+            mergeBaristasList(localBaristas, remoteBaristasRaw, "merge_deduplicate")
+          );
+          setBaristas(mergedBaristas);
+          saveBaristasToStorage(mergedBaristas);
+          decaidStore.setLocal(BARISTAS_STORE_KEY, mergedBaristas, BARISTAS_STORAGE_KEY);
+          if (mergedBaristas.length > remoteBaristasRaw.length) {
+            void decaidStore.set(BARISTAS_STORE_KEY, mergedBaristas, {
+              legacyLocalKey: BARISTAS_STORAGE_KEY,
+            });
+          }
+        } else if (localBaristas.length > 0) {
+          void decaidStore.set(BARISTAS_STORE_KEY, localBaristas, {
+            legacyLocalKey: BARISTAS_STORAGE_KEY,
+          });
+        }
       }
 
       if (typeof remote[ACTIVE_BARISTA_STORE_KEY] === "string" && remote[ACTIVE_BARISTA_STORE_KEY]) {
         setActiveBaristaId(remote[ACTIVE_BARISTA_STORE_KEY]);
         saveActiveBaristaIdToStorage(remote[ACTIVE_BARISTA_STORE_KEY]);
       } else if (activeBaristaId) {
-        void decaidStore.set(ACTIVE_BARISTA_STORE_KEY, activeBaristaId);
+        void decaidStore.set(ACTIVE_BARISTA_STORE_KEY, activeBaristaId, {
+          legacyLocalKey: ACTIVE_BARISTA_STORAGE_KEY,
+        });
       }
 
       if (remote[SOUND_PREFS_STORE_KEY] && typeof remote[SOUND_PREFS_STORE_KEY] === "object") {
@@ -4033,19 +4068,45 @@ export function App() {
         const pol = remote[BARISTA_STARTUP_STORE_KEY] as BaristaStartupPolicy;
         setBaristaStartupPolicy(pol);
         saveBaristaStartupPolicy(pol);
+      } else {
+        void decaidStore.set(BARISTA_STARTUP_STORE_KEY, baristaStartupPolicy, {
+          legacyLocalKey: BARISTA_STARTUP_STORAGE_KEY,
+        });
       }
 
-      if (Array.isArray(remote[CUSTOMERS_STORE_KEY])) {
-        const remoteCust = remote[CUSTOMERS_STORE_KEY] as CustomerProfile[];
-        setCustomers(remoteCust);
-        saveCustomersToStorage(remoteCust);
-      } else if (customers.length > 0) {
-        void decaidStore.set(CUSTOMERS_STORE_KEY, customers);
+      {
+        const localCustomers = loadCustomersFromStorage();
+        const remoteCustomersRaw = Array.isArray(remote[CUSTOMERS_STORE_KEY])
+          ? (remote[CUSTOMERS_STORE_KEY] as CustomerProfile[])
+          : [];
+        if (remoteCustomersRaw.length > 0) {
+          const mergedCustomers = mergeCustomersList(
+            localCustomers,
+            remoteCustomersRaw,
+            "merge_deduplicate"
+          );
+          setCustomers(mergedCustomers);
+          saveCustomersToStorage(mergedCustomers);
+          decaidStore.setLocal(CUSTOMERS_STORE_KEY, mergedCustomers, CUSTOMERS_STORAGE_KEY);
+          if (mergedCustomers.length > remoteCustomersRaw.length) {
+            void decaidStore.set(CUSTOMERS_STORE_KEY, mergedCustomers, {
+              legacyLocalKey: CUSTOMERS_STORAGE_KEY,
+            });
+          }
+        } else if (localCustomers.length > 0) {
+          void decaidStore.set(CUSTOMERS_STORE_KEY, localCustomers, {
+            legacyLocalKey: CUSTOMERS_STORAGE_KEY,
+          });
+        }
       }
 
       if (typeof remote[ACTIVE_CUSTOMER_STORE_KEY] === "string" && remote[ACTIVE_CUSTOMER_STORE_KEY]) {
         setActiveCustomerId(remote[ACTIVE_CUSTOMER_STORE_KEY]);
         saveActiveCustomerIdToStorage(remote[ACTIVE_CUSTOMER_STORE_KEY]);
+      } else if (activeCustomerId) {
+        void decaidStore.set(ACTIVE_CUSTOMER_STORE_KEY, activeCustomerId, {
+          legacyLocalKey: ACTIVE_CUSTOMER_STORAGE_KEY,
+        });
       }
 
       if (Array.isArray(remote[DRINK_WORKFLOWS_STORE_KEY]) && remote[DRINK_WORKFLOWS_STORE_KEY].length > 0) {
@@ -4769,6 +4830,13 @@ export function App() {
           saveShotHistoryToStorage(res.importedShots);
           if (res.importedBaristas) persistBaristas(res.importedBaristas);
           if (res.importedCustomers) persistCustomers(res.importedCustomers);
+        } else {
+          if (res.importedBaristas && Array.isArray(res.restoredSettings?.baristas)) {
+            persistBaristas(res.importedBaristas);
+          }
+          if (res.importedCustomers && Array.isArray(res.restoredSettings?.customers)) {
+            persistCustomers(res.importedCustomers);
+          }
         }
         if (res.restoredSettings) {
           const s = res.restoredSettings;

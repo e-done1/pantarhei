@@ -6,8 +6,15 @@
  */
 
 import jsQR from "jsqr";
-import type { BaristaAccount } from "../types/barista.ts";
-import type { CustomerProfile } from "../types/customer.ts";
+import {
+  createBaristaQrToken,
+  createSharedPersonQrToken,
+  type BaristaAccount,
+} from "../types/barista.ts";
+import {
+  createCustomerQrToken,
+  type CustomerProfile,
+} from "../types/customer.ts";
 
 export type PantaRheiQrKind = "barista" | "customer" | "person";
 
@@ -38,8 +45,15 @@ export function resolveIdentityFromQr(
       baristas.find(
         (b) =>
           b.qrToken === parsed.token ||
-          (parsed.kind === "person" && (b.personId === parsed.idPart || b.id === parsed.idPart)) ||
-          (parsed.kind === "barista" && b.id === parsed.idPart)
+          (parsed.kind === "person" &&
+            (b.personId === parsed.idPart ||
+              b.id === parsed.idPart ||
+              createSharedPersonQrToken(b.personId || b.id) === parsed.token)) ||
+          (parsed.kind === "barista" &&
+            (b.id === parsed.idPart ||
+              b.personId === parsed.idPart ||
+              createBaristaQrToken(b.id) === parsed.token ||
+              (Boolean(b.personId) && createBaristaQrToken(b.personId) === parsed.token)))
       ) || null
     );
   };
@@ -49,8 +63,15 @@ export function resolveIdentityFromQr(
       customers.find(
         (c) =>
           c.qrToken === parsed.token ||
-          (parsed.kind === "person" && (c.personId === parsed.idPart || c.id === parsed.idPart)) ||
-          (parsed.kind === "customer" && c.id === parsed.idPart)
+          (parsed.kind === "person" &&
+            (c.personId === parsed.idPart ||
+              c.id === parsed.idPart ||
+              createSharedPersonQrToken(c.personId || c.id) === parsed.token)) ||
+          (parsed.kind === "customer" &&
+            (c.id === parsed.idPart ||
+              c.personId === parsed.idPart ||
+              createCustomerQrToken(c.id) === parsed.token ||
+              (Boolean(c.personId) && createCustomerQrToken(c.personId) === parsed.token)))
       ) || null
     );
   };

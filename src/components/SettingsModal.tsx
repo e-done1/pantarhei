@@ -72,6 +72,8 @@ import {
   saveAutoBackup,
   getAutoBackups,
   executeBackupImport,
+  mergeBaristasList,
+  mergeCustomersList,
   loadSettingsSnapshotsFromDecaid,
   saveSettingsSnapshotToDecaid,
   deleteSettingsSnapshotFromDecaid,
@@ -1337,6 +1339,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       simplicityPresets,
       grindMemory,
       settingsBundle: collectLocalSettingsBundle(),
+      baristas: baristas.length > 0 ? baristas : loadBaristasFromStorage(),
+      customers: customers.length > 0 ? customers : loadCustomersFromStorage(),
+      anonymizeCustomerPhones,
       visualizerConfig,
       dyeConfig,
     });
@@ -1445,6 +1450,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       };
       setVisualizerConfig(restoredVis);
       saveVisualizerSettings(restoredVis);
+    }
+    if (Array.isArray(s.baristas) && s.baristas.length > 0) {
+      const mergedBaristas = ensureSingleAdminBarista(
+        mergeBaristasList(
+          baristas.length > 0 ? baristas : loadBaristasFromStorage(),
+          s.baristas,
+          "merge_deduplicate"
+        )
+      );
+      saveBaristasToStorage(mergedBaristas);
+      onBaristasChange?.(mergedBaristas);
+    }
+    if (Array.isArray(s.customers) && s.customers.length > 0) {
+      const mergedCustomers = mergeCustomersList(
+        customers.length > 0 ? customers : loadCustomersFromStorage(),
+        s.customers,
+        "merge_deduplicate"
+      );
+      saveCustomersToStorage(mergedCustomers);
+      onCustomersChange?.(mergedCustomers);
     }
     if (s.pluginSettings?.dye2) {
       setDyeConfig(s.pluginSettings.dye2);
@@ -5770,7 +5795,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <Download className="w-3.5 h-3.5 text-decent-muted group-hover:text-amber-400" />
                   </div>
                   <div className="text-[10px] text-decent-muted leading-relaxed">
-                    All PantaRhei preferences (theme, screensaver, clock, presets, graph lines, sensitivity, triggers, water unit, tags, grind memory, Simplicity slots, sound, equipment &amp; non-secret plugin prefs). Secrets are always excluded.
+                    All PantaRhei preferences (theme, screensaver, clock, presets, graph lines, sensitivity, triggers, water unit, tags, grind memory, Simplicity slots, sound, equipment, Baristas &amp; Drinkers with immutable QR IDs &amp; non-secret plugin prefs). Secrets &amp; PIN hashes are always excluded.
                   </div>
                 </button>
 

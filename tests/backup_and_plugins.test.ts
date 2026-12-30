@@ -20,6 +20,8 @@ import {
   saveAutoBackup,
   getAutoBackups,
   executeBackupImport,
+  mergeBaristasList,
+  mergeCustomersList,
   downloadDecaidFullArchive,
   importDecaidFullArchive,
   loadSettingsSnapshotsFromDecaid,
@@ -876,4 +878,72 @@ test("Decaid Full Archive (.zip): export parses Content-Disposition and import h
   } finally {
     globalThis.fetch = prevFetch;
   }
+});
+
+test("Settings-Only JSON & Merge Helpers: persist Baristas and Drinkers with immutable QR IDs while scrubbing PINs", async () => {
+  const { createBaristaAccount } = await import("../src/types/barista.ts");
+  const { createCustomerProfile } = await import("../src/types/customer.ts");
+
+  const localBarista = {
+    ...createBaristaAccount({ name: "Idan Local", id: "b-idan-1", personId: "p-idan", qrToken: "pr:p:p-idan" }),
+    pinHash: "local-secret-pin-hash",
+    updatedAt: "2026-12-29T10:00:00.000Z",
+  };
+  const offlineBarista = createBaristaAccount({ name: "Offline Barista", id: "b-offline-2" });
+  const localCustomer = createCustomerProfile({
+    fullName: "Maya Drinker",
+    id: "c-maya-1",
+    personId: "p-maya",
+    qrToken: "pr:p:p-maya",
+    phone: "+972-50-5551234",
+  });
+  const offlineCustomer = createCustomerProfile({ fullName: "Offline Drinker", id: "c-offline-2" });
+
+  // Build Settings-Only envelope carrying identities
+  const assembled = assembleBackupSettingsPayload({
+    headerConfig: SAMPLE_SETTINGS.headerConfig,
+    clockPaletteId: SAMPLE_SETTINGS.clockPaletteId,
+    fluidEnabled: SAMPLE_SETTINGS.fluidEnabled,
+    screensaverConfig: SAMPLE_SETTINGS.screensaverConfig,
+    cockpitConfigs: SAMPLE_SETTINGS.cockpitConfigs,
+    scaleConfig: SAMPLE_SETTINGS.scaleConfig,
+    deviceConfig: SAMPLE_SETTINGS.deviceConfig,
+    baristas: [localBarista],
+    customers: [localCustomer],
+  });
+  const env = buildBackupEnvelope({ type: "settings", settings: assembled });
+
+  // PIN hash must be scrubbed, immutable QR IDs must be preserved
+  assert.equal(env.settings.baristas?.[0]?.pinHash, undefined);
+  assert.equal(env.settings.baristas?.[0]?.id, "b-idan-1");
+  assert.equal(env.settings.baristas?.[0]?.personId, "p-idan");
+  assert.equal(env.settings.baristas?.[0]?.qrToken, "pr:p:p-idan");
+  assert.equal(env.settings.customers?.[0]?.id, "c-maya-1");
+  assert.equal(env.settings.customers?.[0]?.personId, "p-maya");
+  assert.equal(env.settings.customers?.[0]?.qrToken, "pr:p:p-maya");
+
+  // Restoring Settings-Only merges non-destructively with offline accounts & preserves local PIN hash
+  const restored = executeBackupImport(
+    env,
+    {
+      profiles: SAMPLE_PROFILES,
+      beans: SAMPLE_BEANS,
+      shots: SAMPLE_SHOTS,
+      baristas: [localBarista, offlineBarista],
+      customers: [localCustomer, offlineCustomer],
+    },
+    "replace_all"
+  );
+  assert.equal(restored.success, true);
+  assert.equal(restored.importedBaristas?.length, 2);
+  assert.equal(restored.importedCustomers?.length, 2);
+  const idanRestored = restored.importedBaristas?.find((b) => b.id === "b-idan-1");
+  assert.equal(idanRestored?.pinHash, "local-secret-pin-hash");
+  assert.equal(idanRestored?.qrToken, "pr:p:p-idan");
+
+  // Direct merge helper check
+  const mergedB = mergeBaristasList([offlineBarista], [{ ...localBarista, pinHash: undefined }], "merge_deduplicate");
+  assert.equal(mergedB.length, 2);
+  const mergedC = mergeCustomersList([offlineCustomer], [localCustomer], "merge_deduplicate");
+  assert.equal(mergedC.length, 2);
 });
