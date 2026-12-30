@@ -479,10 +479,11 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
           setCardDataUrl(dataUrl);
         }
 
-        // 3. Generate scannable QR Code PNG DataURL pointing directly to Decaid Gateway URL
+        // 3. Generate high-contrast scannable QR Code PNG DataURL pointing directly to Decaid Gateway URL
         const qrUrl = await QRCode.toDataURL(directPngUrl, {
-          margin: 1,
-          width: 150,
+          margin: 2,
+          width: 320,
+          errorCorrectionLevel: "M",
           color: {
             dark: "#000000",
             light: "#ffffff",
@@ -567,90 +568,117 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 select-none">
-      <div className="w-[820px] max-h-[94vh] overflow-y-auto rounded-3xl bg-decent-surface border border-decent-border shadow-2xl p-5 flex flex-col justify-between">
-        {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-decent-border/60 pb-3">
-          <div>
-            <span className="text-xs uppercase font-semibold text-emerald-400 tracking-wider">
-              Extraction Complete
-            </span>
-            <h2 className="text-xl font-bold text-white mt-0.5">
-              {bean?.name || "Espresso Extraction"} {bean?.roaster && <span className="text-decent-muted font-normal">· {bean.roaster}</span>}
-            </h2>
-            {(baristaName || customerName || customers.length > 0) && (
-              <div className="flex items-center flex-wrap gap-2 mt-1.5">
-                {baristaName && (
-                  <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-amber-300">
-                    Barista: {baristaName}
-                  </span>
-                )}
-                {(customerName || (customers.length > 0 && onCustomerChange)) && (
-                  <div className="flex items-center space-x-1.5 text-[10px]">
-                    <span className="text-decent-muted">Served to:</span>
-                    {onCustomerChange && customers.length > 0 ? (
-                      <select
-                        value={customerId || ""}
-                        onChange={(e) => onCustomerChange(e.target.value || null)}
-                        className="bg-decent-dark border border-cyan-500/40 rounded-full px-2 py-0.5 text-[10px] font-semibold text-cyan-300 focus:outline-none cursor-pointer"
-                      >
-                        <option value="">Self / Walk-in</option>
-                        {customers.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.fullName}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-semibold">
-                        {customerName}
+      <div className="w-[860px] max-w-[95vw] max-h-[94vh] overflow-y-auto rounded-3xl bg-decent-surface border border-decent-border shadow-2xl p-5 flex flex-col justify-between">
+        {/* Top Section: Header + Core Metrics (Left) & Large Scannable QR (Top-Right) */}
+        <div className="flex flex-col sm:flex-row items-stretch justify-between gap-3.5 border-b border-decent-border/60 pb-3">
+          <div className="flex-1 min-w-0 flex flex-col justify-between gap-2.5">
+            {/* Modal Header */}
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <span className="text-xs uppercase font-semibold text-emerald-400 tracking-wider">
+                  Extraction Complete
+                </span>
+                <h2 className="text-xl font-bold text-white mt-0.5 truncate">
+                  {bean?.name || "Espresso Extraction"} {bean?.roaster && <span className="text-decent-muted font-normal">· {bean.roaster}</span>}
+                </h2>
+                {(baristaName || customerName || customers.length > 0) && (
+                  <div className="flex items-center flex-wrap gap-2 mt-1.5">
+                    {baristaName && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-amber-300">
+                        Barista: {baristaName}
                       </span>
+                    )}
+                    {(customerName || (customers.length > 0 && onCustomerChange)) && (
+                      <div className="flex items-center space-x-1.5 text-[10px]">
+                        <span className="text-decent-muted">Served to:</span>
+                        {onCustomerChange && customers.length > 0 ? (
+                          <select
+                            value={customerId || ""}
+                            onChange={(e) => onCustomerChange(e.target.value || null)}
+                            className="bg-decent-dark border border-cyan-500/40 rounded-full px-2 py-0.5 text-[10px] font-semibold text-cyan-300 focus:outline-none cursor-pointer"
+                          >
+                            <option value="">Self / Walk-in</option>
+                            {customers.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.fullName}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-semibold">
+                            {customerName}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
               </div>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={handleClose}
-            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-xs flex items-center space-x-1.5 transition-all shadow-md active:scale-95 cursor-pointer"
-          >
-            <span>Done / Next Shot</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
-        </div>
+              <button
+                type="button"
+                onClick={handleClose}
+                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-xs flex items-center space-x-1.5 transition-all shadow-md active:scale-95 cursor-pointer shrink-0"
+              >
+                <span>Done / Next Shot</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
 
-        {/* Core Metrics Grid */}
-        <div className="grid grid-cols-4 gap-2.5 my-2.5">
-          <div className="p-2.5 rounded-2xl bg-decent-dark border border-decent-border/60 flex flex-col items-center">
-            <span className="text-[10px] text-decent-muted uppercase">Extraction Time</span>
-            <span className="text-xl font-bold font-mono text-white mt-0.5">
-              {extractionTime.toFixed(1)}<span className="text-xs font-normal text-decent-muted">s</span>
-            </span>
+            {/* Core Metrics Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="p-2.5 rounded-2xl bg-decent-dark border border-decent-border/60 flex flex-col items-center">
+                <span className="text-[10px] text-decent-muted uppercase">Extraction Time</span>
+                <span className="text-xl font-bold font-mono text-white mt-0.5">
+                  {extractionTime.toFixed(1)}<span className="text-xs font-normal text-decent-muted">s</span>
+                </span>
+              </div>
+
+              <div className="p-2.5 rounded-2xl bg-decent-dark border border-decent-border/60 flex flex-col items-center">
+                <span className="text-[10px] text-decent-muted uppercase">Final Yield</span>
+                <span className="text-xl font-bold font-mono text-amber-400 mt-0.5">
+                  {finalYield.toFixed(1)}<span className="text-xs font-normal text-decent-muted">g</span>
+                </span>
+                <span className="text-[10px] text-decent-muted font-mono">
+                  1:{(finalYield / (dose || 18)).toFixed(1)} ratio
+                </span>
+              </div>
+
+              <div className="p-2.5 rounded-2xl bg-decent-dark border border-decent-border/60 flex flex-col items-center">
+                <span className="text-[10px] text-decent-muted uppercase">Peak Pressure</span>
+                <span className="text-xl font-bold font-mono text-emerald-400 mt-0.5">
+                  {peakPressure.toFixed(1)}<span className="text-xs font-normal text-decent-muted">bar</span>
+                </span>
+              </div>
+
+              <div className="p-2.5 rounded-2xl bg-decent-dark border border-decent-border/60 flex flex-col items-center">
+                <span className="text-[10px] text-decent-muted uppercase">Avg Flow</span>
+                <span className="text-xl font-bold font-mono text-sky-400 mt-0.5">
+                  {avgFlow.toFixed(1)}<span className="text-xs font-normal text-decent-muted">ml/s</span>
+                </span>
+              </div>
+            </div>
           </div>
 
-          <div className="p-2.5 rounded-2xl bg-decent-dark border border-decent-border/60 flex flex-col items-center">
-            <span className="text-[10px] text-decent-muted uppercase">Final Yield</span>
-            <span className="text-xl font-bold font-mono text-amber-400 mt-0.5">
-              {finalYield.toFixed(1)}<span className="text-xs font-normal text-decent-muted">g</span>
-            </span>
-            <span className="text-[10px] text-decent-muted font-mono">
-              1:{(finalYield / (dose || 18)).toFixed(1)} ratio
-            </span>
-          </div>
-
-          <div className="p-2.5 rounded-2xl bg-decent-dark border border-decent-border/60 flex flex-col items-center">
-            <span className="text-[10px] text-decent-muted uppercase">Peak Pressure</span>
-            <span className="text-xl font-bold font-mono text-emerald-400 mt-0.5">
-              {peakPressure.toFixed(1)}<span className="text-xs font-normal text-decent-muted">bar</span>
-            </span>
-          </div>
-
-          <div className="p-2.5 rounded-2xl bg-decent-dark border border-decent-border/60 flex flex-col items-center">
-            <span className="text-[10px] text-decent-muted uppercase">Avg Flow</span>
-            <span className="text-xl font-bold font-mono text-sky-400 mt-0.5">
-              {avgFlow.toFixed(1)}<span className="text-xs font-normal text-decent-muted">ml/s</span>
-            </span>
+          {/* Large Top-Right Scannable QR Code */}
+          <div className="shrink-0 sm:w-[196px] rounded-2xl bg-decent-dark/90 border border-decent-border/70 p-2.5 flex flex-col items-center justify-center gap-1.5">
+            <div className="w-40 h-40 bg-white p-2 rounded-xl shadow-lg flex items-center justify-center shrink-0">
+              {qrDataUrl ? (
+                <img
+                  src={qrDataUrl}
+                  alt="Scan to download shot card"
+                  style={{ imageRendering: "pixelated" }}
+                  className="w-full h-full block"
+                />
+              ) : (
+                <div className="text-[10px] text-gray-500 font-mono text-center">
+                  {isGenerating ? "Generating..." : "QR Ready"}
+                </div>
+              )}
+            </div>
+            <div className="flex items-center space-x-1 text-[10.5px] font-bold text-white">
+              <Smartphone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>Scan for Shot PNG</span>
+            </div>
           </div>
         </div>
 
@@ -937,55 +965,37 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
           );
         })()}
 
-        <div className="p-3.5 rounded-2xl bg-decent-dark/90 border border-decent-border/70 flex items-center justify-between mt-1">
-          <div className="flex items-center space-x-3.5">
-            {/* Scannable QR Code Image */}
-            <div className="w-24 h-24 bg-white p-1 rounded-xl shadow-md flex items-center justify-center shrink-0">
-              {qrDataUrl ? (
-                <img src={qrDataUrl} alt="Scan to download shot card" className="w-full h-full block" />
-              ) : (
-                <div className="text-[10px] text-gray-500 font-mono text-center">
-                  {isGenerating ? "Generating..." : "QR Ready"}
-                </div>
-              )}
+        <div className="p-2.5 px-3.5 rounded-2xl bg-decent-dark/90 border border-decent-border/70 flex flex-wrap items-center justify-between gap-2 mt-1">
+          <div className="flex flex-col min-w-0 flex-1">
+            <div className="flex items-center space-x-2">
+              <input
+                type="text"
+                readOnly
+                value={downloadUrl || "/latest_shot.png"}
+                onFocus={(e) => e.currentTarget.select()}
+                aria-label="Shot card download link"
+                className="font-mono text-[10px] text-sky-400 bg-transparent border border-decent-border/50 rounded px-2 py-1 flex-1 min-w-[180px] max-w-[420px] select-text cursor-text focus:outline-none focus:border-sky-400"
+              />
+              <button
+                type="button"
+                onClick={() => void handleCopyLink()}
+                className="px-2 py-1 rounded bg-decent-card border border-decent-border text-decent-muted hover:text-white text-[10px] flex items-center space-x-1 cursor-pointer shrink-0"
+                title="Copy direct PNG link"
+              >
+                {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                <span>{copied ? "Copied" : "Copy"}</span>
+              </button>
             </div>
-
-            {/* Mobile Scan Instructions & Direct Link */}
-            <div className="flex flex-col justify-between">
-              <div className="flex items-center space-x-1.5 text-xs font-bold text-white">
-                <Smartphone className="w-4 h-4 text-emerald-400" />
-                <span>Scan with Phone Camera to Download</span>
-              </div>
-              <p className="text-[11px] text-decent-muted mt-0.5 max-w-[340px] leading-tight">
-                Point your phone camera at this QR code on local Wi-Fi to immediately download the 1200×675 shot card PNG directly to your device.
-              </p>
-              <div className="flex items-center space-x-2 mt-2">
-                <input
-                  type="text"
-                  readOnly
-                  value={downloadUrl || "/latest_shot.png"}
-                  onFocus={(e) => e.currentTarget.select()}
-                  aria-label="Shot card download link"
-                  className="font-mono text-[10px] text-sky-400 bg-transparent border border-decent-border/50 rounded px-1.5 py-0.5 w-[240px] select-text cursor-text focus:outline-none focus:border-sky-400"
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleCopyLink()}
-                  className="p-1 rounded bg-decent-card border border-decent-border text-decent-muted hover:text-white text-[10px] flex items-center space-x-1 cursor-pointer shrink-0"
-                  title="Copy direct PNG link"
-                >
-                  {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                  <span>{copied ? "Copied" : "Copy"}</span>
-                </button>
-              </div>
-              {copyError && (
-                <div className="text-[10px] text-amber-300 mt-1">{copyError}</div>
-              )}
-            </div>
+            {copyError && (
+              <div className="text-[10px] text-amber-300 mt-1">{copyError}</div>
+            )}
           </div>
 
           {/* Desktop / Tablet Direct Download Button */}
-          <div className="flex flex-col items-end space-y-1.5 pl-3 border-l border-decent-border/60">
+          <div className="flex items-center space-x-2.5 shrink-0">
+            <span className="text-[9.5px] text-decent-muted font-mono hidden sm:inline">
+              latest_shot.png (1200×675)
+            </span>
             <button
               type="button"
               onClick={handleDownloadDirectly}
@@ -994,7 +1004,6 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
               <Download className="w-4 h-4 text-sky-400" />
               <span>Download PNG</span>
             </button>
-            <span className="text-[9px] text-decent-muted font-mono">latest_shot.png (1200x675)</span>
           </div>
         </div>
       </div>

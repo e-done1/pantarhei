@@ -58,6 +58,110 @@ export interface ShotCardOptions {
   cafeTagline?: string;
 }
 
+function clipCanvasText(
+  ctx: CanvasRenderingContext2D,
+  raw: string,
+  maxW: number
+): string {
+  if (maxW <= 12) return "";
+  if (ctx.measureText(raw).width <= maxW) return raw;
+  let out = raw;
+  while (out.length > 1 && ctx.measureText(`${out}…`).width > maxW) {
+    out = out.slice(0, -1);
+  }
+  return `${out}…`;
+}
+
+function drawCrispCircularAvatar(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  cx: number,
+  cy: number,
+  radius: number,
+  ringColor: string
+): void {
+  const nw = img.naturalWidth || img.width || 0;
+  const nh = img.naturalHeight || img.height || 0;
+  const diameter = radius * 2;
+  const srcSize = nw > 0 && nh > 0 ? Math.min(nw, nh) : 0;
+  const sx = srcSize > 0 ? (nw - srcSize) / 2 : 0;
+  const sy = srcSize > 0 ? (nh - srcSize) / 2 : 0;
+
+  let drawSource: CanvasImageSource = img;
+  let drawSx = sx;
+  let drawSy = sy;
+  let drawSw = srcSize || nw || diameter;
+  let drawSh = srcSize || nh || diameter;
+
+  // Stepped 2x downsampling when source is >2x larger than rendered diameter
+  if (
+    srcSize > diameter * 2 &&
+    typeof document !== "undefined" &&
+    typeof document.createElement === "function"
+  ) {
+    try {
+      let curSize = Math.floor(srcSize / 2);
+      let tempCanvas = document.createElement("canvas");
+      tempCanvas.width = curSize;
+      tempCanvas.height = curSize;
+      let tCtx = tempCanvas.getContext("2d");
+      if (tCtx) {
+        tCtx.imageSmoothingEnabled = true;
+        try {
+          tCtx.imageSmoothingQuality = "high";
+        } catch {}
+        tCtx.drawImage(img, sx, sy, srcSize, srcSize, 0, 0, curSize, curSize);
+
+        while (curSize > diameter * 2) {
+          const nextSize = Math.max(diameter, Math.floor(curSize / 2));
+          const nextCanvas = document.createElement("canvas");
+          nextCanvas.width = nextSize;
+          nextCanvas.height = nextSize;
+          const nCtx = nextCanvas.getContext("2d");
+          if (!nCtx) break;
+          nCtx.imageSmoothingEnabled = true;
+          try {
+            nCtx.imageSmoothingQuality = "high";
+          } catch {}
+          nCtx.drawImage(tempCanvas, 0, 0, curSize, curSize, 0, 0, nextSize, nextSize);
+          tempCanvas = nextCanvas;
+          curSize = nextSize;
+        }
+        drawSource = tempCanvas;
+        drawSx = 0;
+        drawSy = 0;
+        drawSw = curSize;
+        drawSh = curSize;
+      }
+    } catch {
+      // Fallback to direct drawImage in minimal/mock canvas environments
+    }
+  }
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  try {
+    ctx.imageSmoothingQuality = "high";
+  } catch {}
+  if (typeof ctx.arc === "function" && typeof ctx.clip === "function") {
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.clip();
+  }
+  ctx.drawImage(drawSource, drawSx, drawSy, drawSw, drawSh, cx - radius, cy - radius, diameter, diameter);
+  ctx.restore();
+
+  if (typeof ctx.arc === "function") {
+    ctx.save();
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
 export async function generateShotCardBlob(
   options: ShotCardOptions
 ): Promise<{ dataUrl: string; blob: Blob }> {
@@ -172,52 +276,45 @@ export async function generateShotCardBlob(
 
   let chipX = Math.max(520, Math.round(titleEndX + 18));
   const chipsRightLimit = width - 256;
-  const clipChipText = (raw: string, maxW: number): string => {
-    if (maxW <= 12) return "";
-    if (ctx.measureText(raw).width <= maxW) return raw;
-    let out = raw;
-    while (out.length > 1 && ctx.measureText(`${out}…`).width > maxW) {
-      out = out.slice(0, -1);
+  const clipChipText = (raw: string, maxW: number): string => clipCanvasText(ctx, raw, maxW);
+
+  // Pre-load barista avatar for large 92x92 medallion inside the Coffee Inventory Box
+  let loadedAvatarImg: HTMLImageElement | null = null;
+  if (
+    resolvedPngCfg.showBaristaAvatar &&
+    options.baristaAvatarDataUrl &&
+    typeof Image !== "undefined"
+  ) {
+    try {
+      const avatarSrc = options.baristaAvatarDataUrl;
+      loadedAvatarImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        if (/^https?:\/\//i.test(avatarSrc)) {
+          el.crossOrigin = "anonymous";
+        }
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = avatarSrc;
+      });
+    } catch {
+      loadedAvatarImg = null;
     }
-    return `${out}…`;
-  };
-  if (safeBaristaName && chipX + 48 < chipsRightLimit) {
+  }
+  const hasLargeBaristaMedallion = Boolean(loadedAvatarImg);
+
+  // Fallback header Barista chip when no large medallion image is rendered
+  if (safeBaristaName && !hasLargeBaristaMedallion && chipX + 48 < chipsRightLimit) {
     ctx.font = "bold 11px ui-monospace, monospace";
-    const hasAvatar =
-      resolvedPngCfg.showBaristaAvatar &&
-      Boolean(options.baristaAvatarDataUrl) &&
-      typeof Image !== "undefined";
-    const chromeW = hasAvatar ? 46 : 20;
-    const label = clipChipText(`Barista: ${safeBaristaName}`, chipsRightLimit - chipX - chromeW);
+    const label = clipChipText(`Barista: ${safeBaristaName}`, chipsRightLimit - chipX - 20);
     if (label) {
       const textW = ctx.measureText(label).width;
-      const chipW = textW + chromeW;
+      const chipW = textW + 20;
       ctx.fillStyle = pal.tagBg;
       ctx.fillRect(chipX, 51, chipW, 32);
       ctx.strokeStyle = pal.tagBorder;
       ctx.strokeRect(chipX, 51, chipW, 32);
-
-      if (hasAvatar && options.baristaAvatarDataUrl) {
-        try {
-          const avatarImg = await new Promise<HTMLImageElement>((resolve, reject) => {
-            const el = new Image();
-            el.onload = () => resolve(el);
-            el.onerror = reject;
-            el.src = options.baristaAvatarDataUrl!;
-          });
-          ctx.save();
-          if (typeof ctx.arc === "function" && typeof ctx.clip === "function") {
-            ctx.beginPath();
-            ctx.arc(chipX + 16, 67, 13, 0, Math.PI * 2);
-            ctx.clip();
-          }
-          ctx.drawImage(avatarImg, chipX + 3, 54, 26, 26);
-          ctx.restore();
-        } catch {}
-      }
-
       ctx.fillStyle = pal.tagText;
-      ctx.fillText(label, chipX + (hasAvatar ? 36 : 10), 71);
+      ctx.fillText(label, chipX + 10, 71);
       chipX += chipW + 10;
     }
   }
@@ -251,11 +348,13 @@ export async function generateShotCardBlob(
   ctx.fillText(dateStr, width - 44, 74);
   ctx.textAlign = "left";
 
-  // 3. Coffee Information Box
+  // 3. Coffee Information Box (with dedicated 92x92 Barista Medallion on right when avatar loaded)
   ctx.fillStyle = pal.boxBg;
   ctx.fillRect(40, 96, 420, 150);
   ctx.strokeStyle = pal.boxBorder;
   ctx.strokeRect(40, 96, 420, 150);
+
+  const coffeeMaxTextW = hasLargeBaristaMedallion ? 282 : 390;
 
   ctx.fillStyle = pal.accentTitle;
   ctx.font = "bold 11px ui-monospace, monospace";
@@ -264,11 +363,7 @@ export async function generateShotCardBlob(
   ctx.fillStyle = pal.textPrimary;
   ctx.font = "bold 24px system-ui, sans-serif";
   const coffeeTitle = options.bean?.name || "Espresso Shot";
-  ctx.fillText(
-    coffeeTitle.length > 30 ? `${coffeeTitle.slice(0, 29)}…` : coffeeTitle,
-    56,
-    152
-  );
+  ctx.fillText(clipCanvasText(ctx, coffeeTitle, coffeeMaxTextW), 56, 152);
 
   const originLine = [
     options.bean?.roaster,
@@ -280,11 +375,7 @@ export async function generateShotCardBlob(
   if (originLine) {
     ctx.fillStyle = pal.textSecondary;
     ctx.font = "15px system-ui, sans-serif";
-    ctx.fillText(
-      originLine.length > 44 ? `${originLine.slice(0, 43)}…` : originLine,
-      56,
-      178
-    );
+    ctx.fillText(clipCanvasText(ctx, originLine, coffeeMaxTextW), 56, 178);
   }
 
   const varietals = options.bean?.varietal
@@ -306,11 +397,7 @@ export async function generateShotCardBlob(
   if (terroirLine) {
     ctx.fillStyle = pal.textMuted;
     ctx.font = "13px ui-monospace, monospace";
-    ctx.fillText(
-      terroirLine.length > 44 ? `${terroirLine.slice(0, 43)}…` : terroirLine,
-      56,
-      204
-    );
+    ctx.fillText(clipCanvasText(ctx, terroirLine, coffeeMaxTextW), 56, 204);
   }
 
   const profileGrinderLine = [
@@ -322,11 +409,23 @@ export async function generateShotCardBlob(
   if (profileGrinderLine) {
     ctx.fillStyle = pal.accentInfo;
     ctx.font = "12px ui-monospace, monospace";
-    const clipped =
-      profileGrinderLine.length > 46
-        ? `${profileGrinderLine.slice(0, 45)}…`
-        : profileGrinderLine;
-    ctx.fillText(clipped, 56, 232);
+    ctx.fillText(clipCanvasText(ctx, profileGrinderLine, coffeeMaxTextW), 56, 232);
+  }
+
+  if (hasLargeBaristaMedallion && loadedAvatarImg) {
+    drawCrispCircularAvatar(ctx, loadedAvatarImg, 400, 150, 46, pal.accentTitle);
+    if (safeBaristaName) {
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.fillStyle = pal.textMuted;
+      ctx.font = "bold 9px ui-monospace, monospace";
+      ctx.fillText("BARISTA", 400, 214);
+      ctx.fillStyle = pal.tagText;
+      ctx.font = "bold 12px system-ui, sans-serif";
+      ctx.fillText(clipCanvasText(ctx, safeBaristaName, 104), 400, 232);
+      ctx.restore();
+      ctx.textAlign = "left";
+    }
   }
 
   // 4. Metrics Cards Grid (Right of Coffee Box)

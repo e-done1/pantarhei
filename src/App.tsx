@@ -2749,6 +2749,22 @@ export function App() {
     currentPoint.phase === "extraction";
   isMachineActiveRef.current = isMachineActive;
   const wasExtractingRef = useRef(false);
+  const wasMachineActiveRef = useRef(false);
+
+  // Immediately close Post-Shot Summary & open identity/system overlays when a new shot/operation starts (e.g. GHC press)
+  useEffect(() => {
+    if (!wasMachineActiveRef.current && isMachineActive) {
+      setShowSummaryModal(false);
+      setSummaryShot(null);
+      setCustomerSummaryModal((prev) => ({ ...prev, isOpen: false }));
+      setIsBaristaSwitcherOpen(false);
+      setIsCustomerDrawerOpen(false);
+      setIsSystemDrawerOpen(false);
+      setQrScannerState((prev) => ({ ...prev, isOpen: false }));
+      setIsDevicePopoverOpen(false);
+    }
+    wasMachineActiveRef.current = isMachineActive;
+  }, [isMachineActive]);
 
   // Keep fresh snapshot of UI state so shot-completion effect never reads stale closures
   const latestShotContextRef = useRef({
@@ -2818,6 +2834,8 @@ export function App() {
   useEffect(() => {
     if (!wasExtractingRef.current && isExtracting) {
       // Shot just started (via software Go button OR physical Group Head Controller on DE1!)
+      setShowSummaryModal(false);
+      setSummaryShot(null);
       shotSessionIdRef.current += 1;
       setTelemetryHistory([...telemetryHistoryRef.current]);
       hadLiveScaleRef.current = decaid.getScaleStatus() === "connected";
@@ -6796,7 +6814,7 @@ export function App() {
       )}
 
       {/* Post-Shot Summary Modal */}
-      {showSummaryModal && (() => {
+      {showSummaryModal && !isExtracting && (() => {
         const modalShot = summaryShot ?? shots[0];
         const modalBean =
           (modalShot && beans.find((b) => b.id === modalShot.beanId || b.name === modalShot.beanName)) ||
