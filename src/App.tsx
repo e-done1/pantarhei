@@ -139,6 +139,8 @@ import {
   SETTINGS_DIRTY_EVENT,
   applySettingsBundleToLocal,
   collectLocalSettingsBundle,
+  isValidPersistedCoffeeConfig,
+  resolveBootCoffeeConfig,
 } from "./services/settingsPersistence.ts";
 import { EquipmentSelectionModal } from "./components/EquipmentSelectionModal.tsx";
 import { BaristaAvatarBadge, resolveBaristaAvatarDataUrl } from "./components/BaristaAvatarBadge.tsx";
@@ -481,6 +483,18 @@ export function App() {
   );
   const [activeDrinkRun, setActiveDrinkRun] = useState<ActiveDrinkRun | null>(null);
   const [recentSteams, setRecentSteams] = useState<DecaidSteamRecord[]>([]);
+  const readSavedLocalCoffeeConfig = (): CoffeeTabConfig | null => {
+    try {
+      const saved = localStorage.getItem("pantarhei_coffee_config");
+      if (!saved) return null;
+      const parsed = JSON.parse(saved);
+      return isValidPersistedCoffeeConfig(parsed) ? (parsed as CoffeeTabConfig) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const hasPersistedCoffeeConfigRef = useRef<boolean>(readSavedLocalCoffeeConfig() !== null);
   const [coffeeConfig, setCoffeeConfig] = useState<CoffeeTabConfig>(() => {
     const def: CoffeeTabConfig = {
       dose: 18.0,
@@ -488,10 +502,8 @@ export function App() {
       profileId: "default-espresso",
       ratioText: "1:2.0",
     };
-    try {
-      const saved = localStorage.getItem("pantarhei_coffee_config");
-      if (saved) return JSON.parse(saved);
-    } catch {}
+    const saved = readSavedLocalCoffeeConfig();
+    if (saved) return saved;
     const initialShots = loadShotHistoryFromStorage();
     if (initialShots.length > 0) {
       const s = initialShots[0];
@@ -511,23 +523,40 @@ export function App() {
 
   const targetYieldDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const handleCoffeeConfigChange = (newConfig: CoffeeTabConfig) => {
-    const prevYield = coffeeConfig.targetYield;
-    setCoffeeConfig(newConfig);
-    try {
-      localStorage.setItem("pantarhei_coffee_config", JSON.stringify(newConfig));
-    } catch {}
-    if (newConfig.targetYield && newConfig.targetYield !== prevYield) {
-      if (targetYieldDebounceRef.current) {
-        clearTimeout(targetYieldDebounceRef.current);
+  const persistCoffeeConfig = useCallback(
+    (nextCfg: CoffeeTabConfig, opts?: { syncWorkflow?: boolean }) => {
+      hasPersistedCoffeeConfigRef.current = true;
+      setCoffeeConfig(nextCfg);
+      try {
+        localStorage.setItem("pantarhei_coffee_config", JSON.stringify(nextCfg));
+      } catch {}
+      void decaidStore.set("coffee_config", nextCfg, {
+        legacyLocalKey: "pantarhei_coffee_config",
+      });
+      if (opts?.syncWorkflow) {
+        if (targetYieldDebounceRef.current) {
+          clearTimeout(targetYieldDebounceRef.current);
+        }
+        targetYieldDebounceRef.current = setTimeout(() => {
+          void decaid.setWorkflowDoseAndYield({
+            targetDoseWeight: nextCfg.dose,
+            targetYield: nextCfg.targetYield,
+          });
+        }, 250);
       }
-      targetYieldDebounceRef.current = setTimeout(() => {
-        decaid.setTargetYield(newConfig.targetYield);
-      }, 300);
-    }
-    void decaidStore.set("coffee_config", newConfig, {
-      legacyLocalKey: "pantarhei_coffee_config",
-    });
+    },
+    []
+  );
+
+  const handleCoffeeConfigChange = (newConfig: CoffeeTabConfig) => {
+    const prevDose = coffeeConfig.dose;
+    const prevYield = coffeeConfig.targetYield;
+    const shouldSyncWorkflow =
+      (Number.isFinite(newConfig.dose) && newConfig.dose > 0 && newConfig.dose !== prevDose) ||
+      (Number.isFinite(newConfig.targetYield) &&
+        newConfig.targetYield > 0 &&
+        newConfig.targetYield !== prevYield);
+    persistCoffeeConfig(newConfig, { syncWorkflow: shouldSyncWorkflow });
   };
 
   const [steamConfig, setSteamConfig] = useState<SteamTabConfig>(loadSteamConfigFromStorage);
@@ -1319,10 +1348,7 @@ export function App() {
           ratioText: `1:${nextRatio}`,
           profileId: prof?.id || prof?.title || coffeeConfig.profileId,
         };
-        setCoffeeConfig(nextCoffeeCfg);
-        try {
-          localStorage.setItem("pantarhei_coffee_config", JSON.stringify(nextCoffeeCfg));
-        } catch {}
+        persistCoffeeConfig(nextCoffeeCfg, { syncWorkflow: true });
       } else if (stage.type === "steam") {
         setActiveTab("steam");
         const nextSteam: SteamTabConfig = {
@@ -1575,10 +1601,7 @@ export function App() {
         ratioText: `1:${ratio}`,
         profileId: matchedProfile?.id || matchedProfile?.title || preset.profileId,
       };
-      setCoffeeConfig(nextCfg);
-      try {
-        localStorage.setItem("pantarhei_coffee_config", JSON.stringify(nextCfg));
-      } catch {}
+      persistCoffeeConfig(nextCfg, { syncWorkflow: true });
 
       if (matchedProfile) {
         setActiveProfileTitle(matchedProfile.title);
@@ -1883,22 +1906,46 @@ export function App() {
       if (wf.context || wf.profile?.target_weight != null) {
         const rawDose = Number(wf.context?.targetDoseWeight);
         const rawYield = Number(wf.context?.targetYield ?? wf.profile?.target_weight);
+        const persistedCoffee = await decaidStore.get<CoffeeTabConfig>("coffee_config", {
+          legacyLocalKey: "pantarhei_coffee_config",
+        });
+        const hasPersisted = isValidPersistedCoffeeConfig(persistedCoffee);
+        if (hasPersisted) {
+          hasPersistedCoffeeConfigRef.current = true;
+        }
         setCoffeeConfig((prev) => {
-          const nextDose = Number.isFinite(rawDose) && rawDose > 0 ? rawDose : prev.dose;
-          const nextYield = Number.isFinite(rawYield) && rawYield > 0 ? rawYield : prev.targetYield;
-          const ratio = nextDose > 0 ? (nextYield / nextDose).toFixed(1) : "2.0";
-          const nextCfg = {
+          const resolved = resolveBootCoffeeConfig({
+            persisted: hasPersisted ? persistedCoffee : null,
+            incomingDose: rawDose,
+            incomingYield: rawYield,
+            incomingProfileId: resolvedProfileId,
+            fallback: prev,
+          });
+          const nextCfg: CoffeeTabConfig = {
             ...prev,
-            dose: nextDose,
-            targetYield: nextYield,
-            ratioText: `1:${ratio}`,
-            profileId: resolvedProfileId || prev.profileId,
+            dose: resolved.dose,
+            targetYield: resolved.targetYield,
+            ratioText: resolved.ratioText,
+            profileId: resolved.profileId,
           };
           try {
             localStorage.setItem("pantarhei_coffee_config", JSON.stringify(nextCfg));
           } catch {}
           return nextCfg;
         });
+
+        // Reconcile Decaid workflow if it holds stale dose/targetYield compared to persisted coffee_config
+        if (hasPersisted) {
+          const driftDose = !Number.isFinite(rawDose) || Math.abs(rawDose - persistedCoffee.dose) > 0.01;
+          const driftYield =
+            !Number.isFinite(rawYield) || Math.abs(rawYield - persistedCoffee.targetYield) > 0.01;
+          if (driftDose || driftYield) {
+            void decaid.setWorkflowDoseAndYield({
+              targetDoseWeight: persistedCoffee.dose,
+              targetYield: persistedCoffee.targetYield,
+            });
+          }
+        }
 
         const ctxBeanId = wf.context?.extras?.dye?.beanId ?? wf.context?.beanId;
         const ctxCoffeeName = wf.context?.coffeeName;
@@ -2133,10 +2180,7 @@ export function App() {
           ratioText: `1:${nextRatio}`,
           profileId: targetProf?.id || targetProf?.title || coffeeConfig.profileId,
         };
-        setCoffeeConfig(nextCoffeeCfg);
-        try {
-          localStorage.setItem("pantarhei_coffee_config", JSON.stringify(nextCoffeeCfg));
-        } catch {}
+        persistCoffeeConfig(nextCoffeeCfg, { syncWorkflow: true });
       }
       setUlNotice(`Switched barista to ${updatedInc.name}`);
       playSoundEvent("barista_load");
@@ -3514,6 +3558,7 @@ export function App() {
     activeProfileTitle?: string;
     activeDose?: number;
     activeTargetYield?: number;
+    isAutoSync?: boolean;
   }) => {
     let mergedShotsList: ShotRecord[] = shotsRef.current;
     if (data.shots && data.shots.length > 0) {
@@ -3657,23 +3702,33 @@ export function App() {
       }
 
       // 5. Active dose & target yield for Cockpit
-      const dose = data.activeDose || latest.actualDose || latest.targetDose || 18.0;
-      const targetYield = data.activeTargetYield || latest.actualYield || latest.targetYield || 36.0;
-      const ratio = dose > 0 ? Math.round((targetYield / dose) * 10) / 10 : 2.0;
+      // Never clobber persisted user dose/targetYield during background startup auto-sync!
+      const savedLocal = readSavedLocalCoffeeConfig();
+      if (!(data.isAutoSync && (hasPersistedCoffeeConfigRef.current || savedLocal !== null))) {
+        const dose = data.activeDose || latest.actualDose || latest.targetDose || 18.0;
+        const targetYield = data.activeTargetYield || latest.actualYield || latest.targetYield || 36.0;
+        const ratio = dose > 0 ? Math.round((targetYield / dose) * 10) / 10 : 2.0;
 
-      setCoffeeConfig((prev) => {
-        const updated = {
-          ...prev,
-          dose,
-          targetYield,
-          ratioText: `1:${ratio}`,
-          profileId: latest.profileId || latest.profileTitle || prev.profileId,
-        };
-        try {
-          localStorage.setItem("pantarhei_coffee_config", JSON.stringify(updated));
-        } catch {}
-        return updated;
-      });
+        setCoffeeConfig((prev) => {
+          const updated = {
+            ...prev,
+            dose,
+            targetYield,
+            ratioText: `1:${ratio}`,
+            profileId: latest.profileId || latest.profileTitle || prev.profileId,
+          };
+          try {
+            localStorage.setItem("pantarhei_coffee_config", JSON.stringify(updated));
+          } catch {}
+          if (!data.isAutoSync) {
+            hasPersistedCoffeeConfigRef.current = true;
+            void decaidStore.set("coffee_config", updated, {
+              legacyLocalKey: "pantarhei_coffee_config",
+            });
+          }
+          return updated;
+        });
+      }
     }
   };
 
@@ -3850,6 +3905,7 @@ export function App() {
             activeProfileTitle: data.activeProfileTitle,
             activeDose: data.activeDose,
             activeTargetYield: data.activeTargetYield,
+            isAutoSync: true,
           });
         }
       } catch (err) {
@@ -4034,10 +4090,17 @@ export function App() {
         saveGrindMemory(remoteMem);
       }
 
-      if (remote.coffee_config && typeof remote.coffee_config === "object") {
+      if (remote.coffee_config && isValidPersistedCoffeeConfig(remote.coffee_config)) {
         const nextCoffee = { ...coffeeConfig, ...(remote.coffee_config as Partial<CoffeeTabConfig>) };
+        hasPersistedCoffeeConfigRef.current = true;
         setCoffeeConfig(nextCoffee);
         decaidStore.setLocal("coffee_config", nextCoffee, "pantarhei_coffee_config");
+        if (decaid.isLiveConnected()) {
+          void decaid.setWorkflowDoseAndYield({
+            targetDoseWeight: nextCoffee.dose,
+            targetYield: nextCoffee.targetYield,
+          });
+        }
       } else {
         void decaidStore.set("coffee_config", coffeeConfig, { legacyLocalKey: "pantarhei_coffee_config" });
       }
@@ -6186,12 +6249,15 @@ export function App() {
                           customerName: activeCustomer?.fullName,
                           drinkStyle: activeCustomer?.defaultDrinkStyle,
                         });
-                        setCoffeeConfig((prev) => ({
-                          ...prev,
-                          profileId: matchedProf.id || matchedProf.title,
-                          targetYield: Number(matchedProf.target_weight) || prev.targetYield,
-                          dose: Number(matchedProf.target_dose) || prev.dose,
-                        }));
+                        persistCoffeeConfig(
+                          {
+                            ...coffeeConfig,
+                            profileId: matchedProf.id || matchedProf.title,
+                            targetYield: Number(matchedProf.target_weight) || coffeeConfig.targetYield,
+                            dose: Number(matchedProf.target_dose) || coffeeConfig.dose,
+                          },
+                          { syncWorkflow: true }
+                        );
                       }
                     } else if (activeProfile) {
                       // Update Decaid workflow context with new bean metadata
@@ -6309,12 +6375,15 @@ export function App() {
                       customerName: activeCustomer?.fullName,
                       drinkStyle: activeCustomer?.defaultDrinkStyle,
                     });
-                    setCoffeeConfig((prev) => ({
-                      ...prev,
-                      profileId: p.id || p.title,
-                      targetYield: targetYield || prev.targetYield,
-                      dose: targetDose || prev.dose,
-                    }));
+                    persistCoffeeConfig(
+                      {
+                        ...coffeeConfig,
+                        profileId: p.id || p.title,
+                        targetYield: targetYield || coffeeConfig.targetYield,
+                        dose: targetDose || coffeeConfig.dose,
+                      },
+                      { syncWorkflow: true }
+                    );
                     try {
                       localStorage.setItem("pantarhei_active_profile_title", p.title);
                     } catch {}
@@ -6423,13 +6492,16 @@ export function App() {
                       setActiveProfileTitle(matchedProf.title);
                       setActiveProfile(matchedProf);
                       setRecentProfileUsage(recordRecentProfileUsage(matchedProf.title));
-                      setCoffeeConfig((prev) => ({
-                        ...prev,
-                        dose: nextDose,
-                        targetYield: nextYield,
-                        ratioText: nextRatio,
-                        profileId: matchedProf.id || matchedProf.title,
-                      }));
+                      persistCoffeeConfig(
+                        {
+                          ...coffeeConfig,
+                          dose: nextDose,
+                          targetYield: nextYield,
+                          ratioText: nextRatio,
+                          profileId: matchedProf.id || matchedProf.title,
+                        },
+                        { syncWorkflow: true }
+                      );
                       decaid.selectProfile(matchedProf, {
                         dose: nextDose,
                         targetYield: nextYield,
@@ -6448,12 +6520,15 @@ export function App() {
                         drinkStyle: activeCustomer?.defaultDrinkStyle,
                       });
                     } else {
-                      setCoffeeConfig((prev) => ({
-                        ...prev,
-                        dose: nextDose,
-                        targetYield: nextYield,
-                        ratioText: nextRatio,
-                      }));
+                      persistCoffeeConfig(
+                        {
+                          ...coffeeConfig,
+                          dose: nextDose,
+                          targetYield: nextYield,
+                          ratioText: nextRatio,
+                        },
+                        { syncWorkflow: true }
+                      );
                       setUlNotice(
                         `Profile "${selectedShot.profileTitle}" was not found in the library — kept current profile with recipe ${nextDose.toFixed(1)}g → ${nextYield.toFixed(1)}g.`
                       );
@@ -7032,11 +7107,14 @@ export function App() {
               drinkStyle: activeCustomer?.defaultDrinkStyle,
             });
           }
-          setCoffeeConfig((prev) => ({
-            ...prev,
-            dose: selectedShot.actualDose,
-            targetYield: selectedShot.targetYield,
-          }));
+          persistCoffeeConfig(
+            {
+              ...coffeeConfig,
+              dose: selectedShot.actualDose,
+              targetYield: selectedShot.targetYield,
+            },
+            { syncWorkflow: true }
+          );
           setIsCustomerDrawerOpen(false);
         }}
       />

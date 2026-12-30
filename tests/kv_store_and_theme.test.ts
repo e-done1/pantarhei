@@ -390,3 +390,69 @@ test("settingsPersistence: round-trips all PantaRhei settings across origin/port
     else (globalThis as any).window = origWindow;
   }
 });
+
+test("dose & targetYield persistence: preserves KV values across skin update and syncs both to Decaid workflow", async () => {
+  const { resolveBootCoffeeConfig, isValidPersistedCoffeeConfig } = await import(
+    "../src/services/settingsPersistence.ts"
+  );
+  const { decaid } = await import("../src/services/decaidConnection.ts");
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+
+  // 1. Persisted KV values always win over stale workflow or shot defaults
+  assert.equal(isValidPersistedCoffeeConfig({ dose: 18.6, targetYield: 35.2 }), true);
+  assert.equal(isValidPersistedCoffeeConfig({ dose: 0, targetYield: 35.2 }), false);
+  const preserved = resolveBootCoffeeConfig({
+    persisted: { dose: 18.6, targetYield: 35.2, ratioText: "1:1.9", profileId: "peony" },
+    incomingDose: 18.0,
+    incomingYield: 34.9,
+    incomingProfileId: "other",
+    fallback: { dose: 18.0, targetYield: 36.0, ratioText: "1:2.0", profileId: "default" },
+  });
+  assert.equal(preserved.dose, 18.6);
+  assert.equal(preserved.targetYield, 35.2);
+  assert.equal(preserved.preservedPersisted, true);
+
+  // 2. Fresh install with no persisted config uses incoming workflow values
+  const fresh = resolveBootCoffeeConfig({
+    persisted: null,
+    incomingDose: 19.0,
+    incomingYield: 42.0,
+    incomingProfileId: "sey",
+    fallback: { dose: 18.0, targetYield: 36.0, ratioText: "1:2.0", profileId: "default" },
+  });
+  assert.equal(fresh.dose, 19.0);
+  assert.equal(fresh.targetYield, 42.0);
+  assert.equal(fresh.profileId, "sey");
+  assert.equal(fresh.preservedPersisted, false);
+
+  // 3. setWorkflowDoseAndYield sends both fields via PUT /api/v1/workflow
+  const origFetch = globalThis.fetch;
+  let capturedBody: any = null;
+  let capturedUrl = "";
+  let capturedMethod = "";
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      capturedUrl = String(input);
+      capturedMethod = String(init?.method || "GET");
+      capturedBody = JSON.parse(String(init?.body || "{}"));
+      return { ok: true, status: 200, json: async () => ({}) } as any;
+    }) as typeof fetch;
+
+    const ok = await decaid.setWorkflowDoseAndYield({ targetDoseWeight: 18.6, targetYield: 35.2 });
+    assert.equal(ok, true);
+    assert.ok(capturedUrl.endsWith("/api/v1/workflow"));
+    assert.equal(capturedMethod, "PUT");
+    assert.deepEqual(capturedBody, {
+      context: { targetDoseWeight: 18.6, targetYield: 35.2 },
+    });
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 4. Static contract check in App.tsx
+  const appSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../src/App.tsx"), "utf8");
+  assert.ok(appSrc.includes("setWorkflowDoseAndYield"), "App must sync both dose and targetYield to workflow");
+  assert.ok(appSrc.includes("isAutoSync: true"), "runAutoSync must mark auto-sync so coffeeConfig is not clobbered");
+  assert.ok(appSrc.includes("resolveBootCoffeeConfig"), "Workflow boot sync must preserve persisted coffee_config");
+});

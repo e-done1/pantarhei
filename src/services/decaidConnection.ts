@@ -2657,26 +2657,42 @@ export class DecaidClient {
    * Updates context.targetYield in PUT /api/v1/workflow (the single source of truth for stop-at-weight).
    */
   public async setTargetYield(targetYield: number): Promise<boolean> {
-    const val = Number(targetYield);
-    if (isNaN(val) || val <= 0) return false;
+    return this.setWorkflowDoseAndYield({ targetYield });
+  }
+
+  /**
+   * Synchronizes both targetDoseWeight and targetYield (stop-at-weight) to Decaid Gateway's
+   * active workflow context (`PUT /api/v1/workflow`) so skin updates and Decaid stay aligned.
+   */
+  public async setWorkflowDoseAndYield(params: {
+    targetDoseWeight?: number;
+    targetYield?: number;
+  }): Promise<boolean> {
+    const dose = Number(params.targetDoseWeight);
+    const yieldVal = Number(params.targetYield);
+    const validDose = Number.isFinite(dose) && dose > 0;
+    const validYield = Number.isFinite(yieldVal) && yieldVal > 0;
+    if (!validDose && !validYield) return false;
+
+    const context: Record<string, number> = {};
+    if (validDose) context.targetDoseWeight = dose;
+    if (validYield) context.targetYield = yieldVal;
 
     try {
       const res = await fetch(`${this.baseUrl}/api/v1/workflow`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          context: {
-            targetYield: val,
-          },
-        }),
+        body: JSON.stringify({ context }),
         signal: createTimeoutSignal(4000),
       });
       if (res.ok) {
-        console.log(`[DecaidClient] Synchronized stop-at-weight targetYield: ${val}g to Decaid Gateway`);
+        console.log(
+          `[DecaidClient] Synchronized workflow context (${JSON.stringify(context)}) to Decaid Gateway`
+        );
         return true;
       }
     } catch (e) {
-      console.warn("[DecaidClient] Failed to synchronize targetYield to Decaid:", e);
+      console.warn("[DecaidClient] Failed to synchronize dose/targetYield to Decaid:", e);
     }
     return false;
   }

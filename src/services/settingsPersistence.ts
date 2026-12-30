@@ -381,3 +381,64 @@ export function scheduleSettingsBundleSync(delayMs = 350): void {
     } catch {}
   }, delayMs);
 }
+
+export interface PersistedCoffeeConfigShape {
+  dose: number;
+  targetYield: number;
+  profileId?: string;
+  ratioText?: string;
+}
+
+export function isValidPersistedCoffeeConfig(raw: unknown): raw is PersistedCoffeeConfigShape {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const obj = raw as Record<string, unknown>;
+  const dose = Number(obj.dose);
+  const targetYield = Number(obj.targetYield);
+  return Number.isFinite(dose) && dose > 0 && Number.isFinite(targetYield) && targetYield > 0;
+}
+
+export function resolveBootCoffeeConfig(params: {
+  persisted?: PersistedCoffeeConfigShape | null;
+  incomingDose?: number;
+  incomingYield?: number;
+  incomingProfileId?: string;
+  fallback: {
+    dose: number;
+    targetYield: number;
+    profileId: string;
+    ratioText: string;
+  };
+}): {
+  dose: number;
+  targetYield: number;
+  profileId: string;
+  ratioText: string;
+  preservedPersisted: boolean;
+} {
+  if (isValidPersistedCoffeeConfig(params.persisted)) {
+    const dose = Number(params.persisted.dose);
+    const targetYield = Number(params.persisted.targetYield);
+    const ratio = dose > 0 ? (targetYield / dose).toFixed(1) : "2.0";
+    return {
+      dose,
+      targetYield,
+      ratioText: params.persisted.ratioText || `1:${ratio}`,
+      profileId: params.persisted.profileId || params.incomingProfileId || params.fallback.profileId,
+      preservedPersisted: true,
+    };
+  }
+
+  const rawDose = Number(params.incomingDose);
+  const rawYield = Number(params.incomingYield);
+  const dose = Number.isFinite(rawDose) && rawDose > 0 ? rawDose : params.fallback.dose;
+  const targetYield =
+    Number.isFinite(rawYield) && rawYield > 0 ? rawYield : params.fallback.targetYield;
+  const ratio = dose > 0 ? (targetYield / dose).toFixed(1) : "2.0";
+  return {
+    dose,
+    targetYield,
+    ratioText: `1:${ratio}`,
+    profileId: params.incomingProfileId || params.fallback.profileId,
+    preservedPersisted: false,
+  };
+}
