@@ -80,8 +80,11 @@ html[data-theme="light"] {
 }
 
 @layer base {
+  html,
   body {
     background-color: rgb(var(--pr-dark));
+  }
+  body {
     color: rgb(var(--pr-text));
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;

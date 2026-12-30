@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import {
   DEFAULT_SOUND_PREFERENCES,
   SOUND_EVENT_META,
@@ -326,4 +328,15 @@ console.log("✅ All tactile sound, smart grind cluster & ruler math tests passe
     if (origWindow === undefined) delete (globalThis as any).window;
     else (globalThis as any).window = origWindow;
   }
+}
+
+// 6. TactileRulerSlider uses a single HiDPI 2D canvas with clearRect & repaint signal
+{
+  const root = path.resolve(import.meta.dirname, "..");
+  const rulerSrc = fs.readFileSync(path.join(root, "src/components/TactileRulerSlider.tsx"), "utf8");
+  assert.ok(rulerSrc.includes("<canvas ref={canvasRef}"), "TactileRulerSlider must render ticks on <canvas>");
+  assert.ok(rulerSrc.includes("ctx.clearRect("), "TactileRulerSlider must clearRect full canvas every frame");
+  assert.ok(rulerSrc.includes("useCanvasRepaintSignal"), "TactileRulerSlider must wire useCanvasRepaintSignal");
+  assert.ok(!rulerSrc.includes("rounded-t-[1px]"), "TactileRulerSlider must not render DOM tick divs");
+  console.log("✅ TactileRulerSlider HiDPI canvas contract passed!");
 }

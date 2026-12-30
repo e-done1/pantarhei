@@ -2,6 +2,28 @@ import { useEffect, useState, type RefObject } from "react";
 
 export const CANVAS_REPAINT_EVENT = "pantarhei:canvas-repaint";
 
+let lastDispatchAt = 0;
+
+function nudgeWebViewCompositor(): void {
+  if (typeof document === "undefined" || !document.documentElement) return;
+  try {
+    const root = document.documentElement;
+    root.style.transform = "translateZ(0)";
+    // Force layout flush so Android WebView Hybrid Composition re-attaches the layer tree
+    void root.offsetHeight;
+    const clear = () => {
+      try {
+        root.style.transform = "";
+      } catch {}
+    };
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(clear);
+    } else {
+      clear();
+    }
+  } catch {}
+}
+
 /**
  * Triggers all mounted graph `<canvas>` surfaces to repaint immediately,
  * on the next animation frame, and once more after 150ms (catching Android
@@ -10,6 +32,12 @@ export const CANVAS_REPAINT_EVENT = "pantarhei:canvas-repaint";
  */
 export function dispatchCanvasRepaint(reason = "manual"): void {
   if (typeof window === "undefined") return;
+
+  const now = Date.now();
+  if (now - lastDispatchAt < 40) return;
+  lastDispatchAt = now;
+
+  nudgeWebViewCompositor();
 
   const fire = () => {
     try {

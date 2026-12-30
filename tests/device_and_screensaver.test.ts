@@ -801,6 +801,7 @@ test("Canvas Repaint Recovery: dispatches wake signal and is wired into all 6 gr
       },
     };
     dispatchCanvasRepaint("screensaver-wake");
+    dispatchCanvasRepaint("screensaver-wake"); // duplicate within 40ms should be debounced
     assert.equal(dispatched.length, 1);
     assert.equal(dispatched[0].type, CANVAS_REPAINT_EVENT);
     assert.equal(dispatched[0].reason, "screensaver-wake");
@@ -816,7 +817,7 @@ test("Canvas Repaint Recovery: dispatches wake signal and is wired into all 6 gr
     else (globalThis as any).CustomEvent = origCustomEvent;
   }
 
-  // Static contract: all 6 graph canvas components wire useCanvasRepaintSignal
+  // Static contract: all 6 graph canvas components + TactileRulerSlider wire useCanvasRepaintSignal
   const root = path.resolve(import.meta.dirname, "..");
   const graphComponents = [
     "src/components/CenterStatusPane.tsx",
@@ -825,6 +826,7 @@ test("Canvas Repaint Recovery: dispatches wake signal and is wired into all 6 gr
     "src/components/MultiShotComparePanel.tsx",
     "src/components/DualShotComparePanel.tsx",
     "src/components/PostShotSummaryModal.tsx",
+    "src/components/TactileRulerSlider.tsx",
   ];
   for (const rel of graphComponents) {
     const src = fs.readFileSync(path.join(root, rel), "utf8");
@@ -838,9 +840,20 @@ test("Canvas Repaint Recovery: dispatches wake signal and is wired into all 6 gr
     ss.includes('dispatchCanvasRepaint("screensaver-wake")'),
     "ScreensaverOverlay must dispatch repaint on wake"
   );
+  assert.ok(!ss.includes("backdrop-blur-md"), "ScreensaverOverlay clock card should avoid heavy backdrop-blur-md");
   const app = fs.readFileSync(path.join(root, "src/App.tsx"), "utf8");
   assert.ok(
     app.includes('dispatchCanvasRepaint("screensaver-wake")'),
     "App.handleScreensaverWake must dispatch repaint on wake"
   );
+  assert.ok(
+    app.includes("decaid.setWakeLock(!screensaverConfig.nativeAndroidScreensaver)"),
+    "App must keep WakeLock held during in-app screensaver so Android does not blank WebView"
+  );
+  assert.ok(
+    app.includes("!isScreensaverActive && (") && app.includes("<FluidBackground"),
+    "App must unmount FluidBackground while screensaver is active"
+  );
+  const mainTsx = fs.readFileSync(path.join(root, "src/main.tsx"), "utf8");
+  assert.ok(mainTsx.includes("AppErrorBoundary"), "main.tsx must wrap app with AppErrorBoundary");
 });

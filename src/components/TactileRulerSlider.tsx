@@ -8,6 +8,7 @@ import {
   type RulerSpeedMultiplier,
 } from "../utils/rulerMath.ts";
 import { playSoundEvent } from "../services/soundEngine.ts";
+import { useCanvasRepaintSignal } from "../hooks/useCanvasRepaintSignal.ts";
 import type { AppTheme } from "../utils/themePalette.ts";
 
 export interface TactileRulerPreset {
@@ -113,6 +114,8 @@ export const TactileRulerSlider: React.FC<TactileRulerSliderProps> = ({
 
   const panelRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const repaintTick = useCanvasRepaintSignal(canvasRef);
   const visualValRef = useRef<number>(value);
   const lastTickRef = useRef<number>(value);
   const animRef = useRef<number | null>(null);
@@ -435,9 +438,97 @@ export const TactileRulerSlider: React.FC<TactileRulerSliderProps> = ({
     ? "bg-[#0a0f1a]/96 text-slate-100"
     : "bg-slate-950/98 text-slate-100";
   const trackBg = isLight ? "bg-slate-100 border-slate-300" : "bg-[#060a12] border-slate-700";
-  const fadeBg = isLight
-    ? "linear-gradient(90deg, #f1f5f9 0%, transparent 16%, transparent 84%, #f1f5f9 100%)"
-    : "linear-gradient(90deg, #060a12 0%, transparent 16%, transparent 84%, #060a12 100%)";
+
+  // Draw the entire moving tape ruler on a single HiDPI 2D canvas with full clearRect()
+  // so Android WebView never leaves ghost horizontal streaks near tick tips while sliding.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const h = isWide ? 56 : 48;
+    const w = Math.max(40, Math.round(trackWidth));
+    const dpr = Math.min(2, (typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1);
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    // Solid track backdrop
+    const bgHex = isLight ? "#f1f5f9" : "#060a12";
+    ctx.fillStyle = bgHex;
+    ctx.fillRect(0, 0, w, h);
+
+    // Pixel-snapped ticks + labels
+    const labelBottomY = h - (isWide ? 26 : 23);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+
+    for (let i = 0; i < ticks.length; i++) {
+      const t = ticks[i];
+      const rawX = w / 2 + t.offsetPx;
+      if (rawX < -24 || rawX > w + 24) continue;
+      const isCenter = Math.abs(t.offsetPx) < 4;
+      const x = Math.round(rawX * dpr) / dpr;
+      const hPx = t.kind === "whole" ? (isWide ? 22 : 19) : t.kind === "half" ? 13 : 7;
+      const wPx = t.kind === "whole" ? 2 : 1;
+      const tickColor =
+        t.kind === "whole"
+          ? isLight
+            ? "rgba(15,23,42,0.85)"
+            : "rgba(248,250,252,0.88)"
+          : t.kind === "half"
+          ? accent.hex
+          : isLight
+          ? "rgba(100,116,139,0.45)"
+          : "rgba(148,163,184,0.38)";
+
+      ctx.fillStyle = tickColor;
+      ctx.fillRect(Math.round((x - wPx / 2) * dpr) / dpr, h - hPx, wPx, hPx);
+
+      if (t.label) {
+        ctx.font = `${isCenter ? "800 11px" : "600 10px"} "JetBrains Mono", ui-monospace, monospace`;
+        ctx.fillStyle = isCenter
+          ? accent.hex
+          : t.kind === "whole"
+          ? isLight
+            ? "#0f172a"
+            : "#e2e8f0"
+          : isLight
+          ? "#475569"
+          : "#94a3b8";
+        ctx.fillText(t.label, x, labelBottomY);
+      }
+    }
+
+    // Soft left/right edge fades using exact track bg hex
+    const fadeGrad = ctx.createLinearGradient(0, 0, w, 0);
+    const transparentBg = isLight ? "rgba(241,245,249,0)" : "rgba(6,10,18,0)";
+    fadeGrad.addColorStop(0, bgHex);
+    fadeGrad.addColorStop(0.16, transparentBg);
+    fadeGrad.addColorStop(0.84, transparentBg);
+    fadeGrad.addColorStop(1, bgHex);
+    ctx.fillStyle = fadeGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Fixed center pointer needle + bottom caret
+    const centerX = Math.round((w / 2) * dpr) / dpr;
+    ctx.fillStyle = accent.hex;
+    ctx.fillRect(Math.round((centerX - 1) * dpr) / dpr, 0, 2, h);
+
+    ctx.beginPath();
+    ctx.moveTo(centerX, h - 8);
+    ctx.lineTo(centerX - 6, h);
+    ctx.lineTo(centerX + 6, h);
+    ctx.closePath();
+    ctx.fill();
+  }, [ticks, trackWidth, isWide, isLight, accent.hex, repaintTick]);
 
   const content = (
     <div
@@ -607,68 +698,7 @@ export const TactileRulerSlider: React.FC<TactileRulerSliderProps> = ({
         onPointerCancel={handleTrackPointerUp}
         className={`relative ${isWide ? "h-14" : "h-12"} rounded-lg border overflow-hidden touch-none cursor-ew-resize active:cursor-grabbing ${trackBg}`}
       >
-        {ticks.map((t, idx) => {
-          const isCenter = Math.abs(t.offsetPx) < 4;
-          const hPx = t.kind === "whole" ? (isWide ? 22 : 19) : t.kind === "half" ? 13 : 7;
-          const wPx = t.kind === "whole" ? 2 : 1;
-          const tickColor =
-            t.kind === "whole"
-              ? isLight
-                ? "rgba(15,23,42,0.85)"
-                : "rgba(248,250,252,0.88)"
-              : t.kind === "half"
-              ? accent.hex
-              : isLight
-              ? "rgba(100,116,139,0.45)"
-              : "rgba(148,163,184,0.38)";
-          return (
-            <div
-              key={`${t.value}-${idx}`}
-              style={{
-                left: `calc(50% + ${t.offsetPx}px)`,
-                width: `${wPx}px`,
-                height: `${hPx}px`,
-                backgroundColor: tickColor,
-              }}
-              className="absolute bottom-0 -translate-x-1/2 pointer-events-none rounded-t-[1px]"
-            >
-              {t.label && (
-                <div
-                  style={{
-                    bottom: `${isWide ? 25 : 22}px`,
-                    color: isCenter
-                      ? accent.hex
-                      : t.kind === "whole"
-                      ? isLight
-                        ? "#0f172a"
-                        : "#e2e8f0"
-                      : isLight
-                      ? "#475569"
-                      : "#94a3b8",
-                  }}
-                  className={`absolute left-1/2 -translate-x-1/2 font-mono whitespace-nowrap tabular-nums ${
-                    isCenter ? "text-[11px] font-extrabold" : "text-[10px] font-semibold"
-                  }`}
-                >
-                  {t.label}
-                </div>
-              )}
-            </div>
-          );
-        })}
-
-        {/* Edge fades */}
-        <div style={{ background: fadeBg }} className="absolute inset-0 pointer-events-none" />
-
-        {/* Fixed Center Pointer Needle */}
-        <div
-          style={{ backgroundColor: accent.hex }}
-          className="absolute left-1/2 top-0 bottom-0 w-0.5 -translate-x-1/2 pointer-events-none shadow-sm"
-        />
-        <div
-          style={{ borderBottomColor: accent.hex }}
-          className="absolute left-1/2 bottom-0 -translate-x-1/2 w-0 h-0 border-l-[6px] border-l-transparent border-r-[6px] border-r-transparent border-b-[8px] pointer-events-none"
-        />
+        <canvas ref={canvasRef} className="block w-full h-full pointer-events-none" />
       </div>
 
       {/* Quick-Jump Presets / Ratio Pills */}

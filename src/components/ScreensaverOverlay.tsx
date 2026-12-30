@@ -11,6 +11,7 @@ interface ScreensaverOverlayProps {
   isMachineActive: boolean; // True if espresso, steam, or rinse is running
   isMachineSleeping?: boolean;
   manualTriggerCount?: number;
+  onActiveChange?: (active: boolean) => void;
   onScreensaverActivate?: () => void;
   onScreensaverWake?: () => void;
 }
@@ -20,6 +21,7 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
   isMachineActive,
   isMachineSleeping = false,
   manualTriggerCount = 0,
+  onActiveChange,
   onScreensaverActivate,
   onScreensaverWake,
 }) => {
@@ -55,11 +57,12 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
   // Force all mounted 2D graph canvases to repaint whenever the screensaver dismisses
   // (Android WebView can evict GPU-backed canvas bitmaps while occluded/dimmed).
   useEffect(() => {
+    onActiveChange?.(isActive);
     if (wasActiveRef.current && !isActive) {
       dispatchCanvasRepaint("screensaver-wake");
     }
     wasActiveRef.current = isActive;
-  }, [isActive]);
+  }, [isActive, onActiveChange]);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [holdProgress, setHoldProgress] = useState(0);
   const holdIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -272,13 +275,13 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
       onClick={!config.holdToWake ? dismissAndWake : undefined}
       className="fixed inset-0 z-50 overflow-hidden bg-black select-none cursor-pointer animate-in fade-in duration-700"
     >
-      {/* Background Slideshow Image with Dimming */}
+      {/* Background Slideshow Image with Dimming (avoid full-screen blur FBO on budget tablet GPUs) */}
       <div
-        className="absolute inset-0 bg-cover bg-center transition-all duration-1000 ease-in-out"
+        className="absolute inset-0 bg-center bg-no-repeat transition-opacity duration-1000 ease-in-out"
         style={{
           backgroundImage: `url('${currentImg}')`,
+          backgroundSize: config.imageFit === "contain_blur" ? "contain" : "cover",
           opacity: Math.max(0.1, Math.min(1.0, config.dimmingLevel)),
-          filter: config.imageFit === "contain_blur" ? "blur(2px) scale(1.05)" : "none",
         }}
       />
 
@@ -287,7 +290,7 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
 
       {/* Floating Anti-Burn-In Digital Clock */}
       <div
-        className="absolute transition-all duration-1000 ease-in-out p-6 rounded-3xl backdrop-blur-md bg-black/40 border border-white/10 shadow-2xl flex flex-col"
+        className="absolute transition-all duration-1000 ease-in-out p-6 rounded-3xl bg-black/75 border border-white/10 shadow-2xl flex flex-col"
         style={{
           ...currentClockStyle,
           fontFamily: config.fontFamily || "monospace",

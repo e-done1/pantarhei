@@ -45,8 +45,11 @@ export const FluidBackground: React.FC<FluidBackgroundProps> = ({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    let animationFrameId: number;
+    let animationFrameId = 0;
     let step = 0;
+    let disposed = false;
+
+    const getDpr = () => Math.min(2, (typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1);
 
     // Simulation entities
     const drops: WaterDrop[] = [];
@@ -55,12 +58,13 @@ export const FluidBackground: React.FC<FluidBackgroundProps> = ({
 
     const resize = () => {
       // Confined to the middle and right panes (responsive to left pane width)
+      const dpr = getDpr();
       const leftOffset = window.innerWidth >= 1280 ? 370 : window.innerWidth >= 1024 ? 330 : 280;
       const w = Math.max(200, window.innerWidth - leftOffset);
       const h = window.innerHeight;
-      canvas.width = w * window.devicePixelRatio;
-      canvas.height = h * window.devicePixelRatio;
-      ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
 
     window.addEventListener("resize", resize);
@@ -68,7 +72,8 @@ export const FluidBackground: React.FC<FluidBackgroundProps> = ({
 
     // Spawn initial water droplets
     const spawnDrop = () => {
-      const w = canvas.width / window.devicePixelRatio;
+      const dpr = getDpr();
+      const w = canvas.width / dpr;
       const h = window.innerHeight;
       drops.push({
         x: Math.random() * (w - 40) + 20,
@@ -110,14 +115,16 @@ export const FluidBackground: React.FC<FluidBackgroundProps> = ({
     let dropCooldown = 0;
 
     const render = () => {
-      if (isExtractionActive) {
-        return; // Pause during active extraction for 60fps graph guarantee
+      if (disposed || isExtractionActive || document.hidden) {
+        animationFrameId = 0;
+        return; // Pause during active extraction or when hidden to preserve GPU/battery
       }
 
       step += 0.015;
       dropCooldown++;
 
-      const w = canvas.width / window.devicePixelRatio;
+      const dpr = getDpr();
+      const w = canvas.width / dpr;
       const h = window.innerHeight;
 
       ctx.clearRect(0, 0, w, h);
@@ -254,15 +261,30 @@ export const FluidBackground: React.FC<FluidBackgroundProps> = ({
       animationFrameId = requestAnimationFrame(render);
     };
 
-    if (!isExtractionActive) {
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (animationFrameId) {
+          cancelAnimationFrame(animationFrameId);
+          animationFrameId = 0;
+        }
+      } else if (!isExtractionActive && !animationFrameId && !disposed) {
+        animationFrameId = requestAnimationFrame(render);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    if (!isExtractionActive && !document.hidden) {
       render();
     }
 
     return () => {
+      disposed = true;
       window.removeEventListener("resize", resize);
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerdown", handlePointerMove);
-      cancelAnimationFrame(animationFrameId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (animationFrameId) cancelAnimationFrame(animationFrameId);
     };
   }, [isExtractionActive, intensity, theme]);
 

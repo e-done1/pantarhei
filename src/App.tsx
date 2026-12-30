@@ -1786,15 +1786,20 @@ export function App() {
   }, []);
 
   // Screensaver State Transitions: Sleep on activation (triggers scale displayOff in Decaid), Heat on wake
+  const [isScreensaverActive, setIsScreensaverActive] = useState(false);
   const handleScreensaverActivate = useCallback(() => {
+    setIsScreensaverActive(true);
     // Never sleep or dim while a DE1 firmware flash is active over BLE
     if (decaid.isFirmwareUpdating()) return;
     decaid.setScreensaverIdle();
-    decaid.setWakeLock(false);
+    // Keep WakeLock held for the in-app dimmed slideshow so Android does not background
+    // Decaid and load about:blank; only release WakeLock when delegating to native Android screensaver.
+    decaid.setWakeLock(!screensaverConfig.nativeAndroidScreensaver);
     decaid.setDisplayBrightness(Math.round((screensaverConfig.dimmingLevel ?? 0.3) * 100));
-  }, [screensaverConfig.dimmingLevel]);
+  }, [screensaverConfig.dimmingLevel, screensaverConfig.nativeAndroidScreensaver]);
 
   const handleScreensaverWake = useCallback(() => {
+    setIsScreensaverActive(false);
     primeSoundEngine();
     dispatchCanvasRepaint("screensaver-wake");
     // Never send wake/heating BLE writes while a DE1 firmware flash is active
@@ -5733,7 +5738,9 @@ export function App() {
   return (
     <div className="relative w-screen h-screen overflow-hidden flex flex-col bg-decent-dark text-decent-text">
       {/* 1. Ambient Blue Fluid Canvas Background (Confined to Middle & Right Panes) */}
-      {fluidEnabled && !isExtracting && <FluidBackground isExtractionActive={isExtracting} theme={theme} />}
+      {fluidEnabled && !isExtracting && !isScreensaverActive && (
+        <FluidBackground isExtractionActive={isExtracting} theme={theme} />
+      )}
 
       {/* Floating UL Compliance, Command Error, or Safety Notice (visible across both cockpit & live extraction) */}
       {ulNotice && (
@@ -7050,6 +7057,7 @@ export function App() {
         isMachineActive={isMachineActive || isFirmwareFlashing || machineActivity.kind === "fwUpgrade"}
         isMachineSleeping={machineActivity.kind === "sleeping" && !isFirmwareFlashing}
         manualTriggerCount={manualScreensaverCount}
+        onActiveChange={setIsScreensaverActive}
         onScreensaverActivate={handleScreensaverActivate}
         onScreensaverWake={handleScreensaverWake}
       />
