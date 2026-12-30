@@ -36,11 +36,11 @@ Supported `commandId` values:
 - `resume` — `RES`
 - `tare` — `TAR` (**executes only while MD1 screen is on**)
 - `clear` — `CLR`
-- `setConfig` (`brightness`, `targetMode`, `targetWeight1`, `targetWeight2`, `buzzer`, `autoMode`, `manualOffset`, `servoReverse`, `calibrationWeight`, `slowDownWeight`, `errorDirection`, `fnKeyFunction`, `autoOffSeconds`, `deviceName`) — single `CMD+VAL` or `CFGS,...` batch
+- `setConfig` (`brightness`, `targetMode`, `targetWeight1`, `targetWeight2`, `buzzer`, `autoMode`, `manualOffset`, `servoReverse`, `calibrationWeight`, `slowDownWeight`, `errorDirection`, `fnKeyFunction`, `autoOffSeconds`, `deviceName`) — single `CMD+VAL` or `CFGS,...` batch (`errorDirection` maps to the `EDR` clear command: `EDR1` starts executing the clear command, `EDR0` stops it; the MD1 decides internally when clearing finishes)
 - `autoCalibrate` — `ADC` (**executes only while MD1 screen is on**)
 - `refreshConfig` — reads the `CFGS` snapshot
 
-> Note: Setting `BRT`, `TGM`, `TG1`, `TG2`, `BUZ`, `ADJ`, `SER`, `SLW`, `EDR`, `FNK`, or `OFF` triggers the MD1 buzzer.
+> Note: Setting `BRT`, `TGM`, `TG1`, `TG2`, `BUZ`, `ADJ`, `SER`, `SLW`, `FNK`, or `OFF` triggers the MD1 buzzer. `EDR` (`EDR1` / `EDR0`) is a start/stop clear command, not a persistent weight or bias setting.
 
 ## Embedded Plugin HTTP Endpoints
 
