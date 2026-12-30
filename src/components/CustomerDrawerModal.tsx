@@ -54,6 +54,7 @@ export interface CustomerFormPayload {
 
 interface CustomerDrawerModalProps {
   isOpen: boolean;
+  initialMode?: "browse" | "new";
   customers: CustomerProfile[];
   activeCustomerId: string | null;
   beans: PantaBean[];
@@ -72,6 +73,7 @@ interface CustomerDrawerModalProps {
 
 export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
   isOpen,
+  initialMode = "browse",
   customers,
   activeCustomerId,
   beans,
@@ -126,10 +128,14 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    if (initialMode === "new") {
+      openNewForm();
+      return;
+    }
     setSelectedId(activeCustomerId || customers[0]?.id || null);
     setIsEditing(false);
     setFormError(null);
-  }, [isOpen]);
+  }, [isOpen, initialMode]);
 
   useEffect(() => {
     if (!isOpen) return;

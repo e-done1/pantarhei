@@ -900,6 +900,7 @@ export function App() {
     barista: BaristaAccount | null;
   }>({ isOpen: false, barista: null });
   const [isCustomerDrawerOpen, setIsCustomerDrawerOpen] = useState(false);
+  const [customerDrawerInitialMode, setCustomerDrawerInitialMode] = useState<"browse" | "new">("browse");
   const [customerSummaryModal, setCustomerSummaryModal] = useState<{
     isOpen: boolean;
     customerId: string | null;
@@ -2450,7 +2451,7 @@ export function App() {
         return;
       }
 
-      const match = matchClosestInStockBean(customer, beans);
+      const match = matchClosestInStockBean(customer, beans, shots);
       const nextBean = match.exactBean || match.recommendedBean || activeBean;
       if (nextBean) {
         setActiveBean(nextBean);
@@ -2459,7 +2460,8 @@ export function App() {
         } catch {}
       }
 
-      const favProfId = customer.preferredProfileIds?.[0];
+      const favProfId =
+        customer.preferredProfileIds?.[0] || customer.lastOrderSummary?.profileTitle;
       const nextProf =
         (favProfId
           ? allAvailableProfiles.find(
@@ -2535,6 +2537,7 @@ export function App() {
       activeEquipment,
       steamConfig,
       activeBarista,
+      shots,
       handleStartDrinkWorkflow,
     ]
   );
@@ -5886,6 +5889,7 @@ export function App() {
             if (activeCustomer) {
               openCustomerSummary(activeCustomer.id, "profile");
             } else {
+              setCustomerDrawerInitialMode("browse");
               setIsCustomerDrawerOpen(true);
             }
           }}
@@ -7234,13 +7238,17 @@ export function App() {
           <>
             <CustomerDrawerModal
               isOpen={isCustomerDrawerOpen}
+              initialMode={customerDrawerInitialMode}
               customers={customers}
               activeCustomerId={activeCustomerId}
               beans={beans}
               profiles={allAvailableProfiles}
               shots={shots}
               workflows={drinkWorkflows}
-              onClose={() => setIsCustomerDrawerOpen(false)}
+              onClose={() => {
+                setIsCustomerDrawerOpen(false);
+                setCustomerDrawerInitialMode("browse");
+              }}
               onSaveCustomer={handleSaveCustomer}
               onDeleteCustomer={handleDeleteCustomer}
               onServeCustomer={handleServeCustomer}
@@ -7253,14 +7261,29 @@ export function App() {
             <CustomerSummaryModal
               isOpen={customerSummaryModal.isOpen}
               customer={summaryTargetCustomer}
+              customers={customers}
               contextMode={customerSummaryModal.mode}
               beans={beans}
               profiles={allAvailableProfiles}
               shots={shots}
               onClose={() => setCustomerSummaryModal((prev) => ({ ...prev, isOpen: false }))}
+              onSelectCustomer={(cust) => {
+                handleServeCustomer(cust, false);
+                setCustomerSummaryModal({ isOpen: true, customerId: cust.id, mode: "profile" });
+              }}
               onLoadUsual={(cust) => handleServeCustomer(cust, true)}
+              onOpenScanQr={() => {
+                setCustomerSummaryModal((prev) => ({ ...prev, isOpen: false }));
+                setQrScannerState({ isOpen: true, mode: "customer" });
+              }}
+              onOpenAddCustomer={() => {
+                setCustomerSummaryModal((prev) => ({ ...prev, isOpen: false }));
+                setCustomerDrawerInitialMode("new");
+                setIsCustomerDrawerOpen(true);
+              }}
               onOpenDirectory={() => {
                 setCustomerSummaryModal((prev) => ({ ...prev, isOpen: false }));
+                setCustomerDrawerInitialMode("browse");
                 setIsCustomerDrawerOpen(true);
               }}
               onSignOutCustomer={() => {

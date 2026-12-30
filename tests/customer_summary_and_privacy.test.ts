@@ -166,3 +166,57 @@ test("static privacy audit ensures phone numbers are never rendered in drinker s
   assert.equal(/\.phone\b|phoneDigits/.test(modalSrc), false);
   assert.equal(/c\.phone|selectedCustomer\.phone/.test(drawerSrc), false);
 });
+
+test("buildCustomerSummaryData matches in-stock bean from drink history when no explicit favorites are set", () => {
+  const customer = {
+    ...createCustomerProfile({
+      fullName: "Idan Gafni",
+      defaultDrinkStyle: "espresso",
+      milkPreference: "none",
+    }),
+    totalDrinksServed: 1,
+    lastServedAt: NOW,
+    lastOrderSummary: {
+      beanName: "El Diviso",
+      roaster: "Peony",
+      profileTitle: "Peony/FlowHUNB1.8",
+      drinkStyle: "espresso",
+      timestamp: NOW,
+    },
+  };
+
+  const inStockBean = {
+    id: "bean-el-diviso",
+    name: "El Diviso",
+    roaster: "Peony",
+    remainingGrams: 140,
+    totalGrams: 250,
+    archived: false,
+  } as unknown as PantaBean;
+
+  const summary = buildCustomerSummaryData(customer, [inStockBean], [], [], NOW);
+  assert.equal(summary.stockMatch.exactBean, undefined);
+  assert.equal(summary.stockMatch.recommendedBean?.name, "El Diviso");
+  assert.equal(summary.stockMatch.matchSource, "history");
+  assert.equal(summary.hasUsualRecipe, true);
+
+  // Empty/archived bean must NOT match
+  const emptyBean = { ...inStockBean, remainingGrams: 0 } as unknown as PantaBean;
+  const archivedBean = { ...inStockBean, archived: true } as unknown as PantaBean;
+  const noMatchSummary = buildCustomerSummaryData(customer, [emptyBean, archivedBean], [], [], NOW);
+  assert.equal(noMatchSummary.stockMatch.recommendedBean, undefined);
+  assert.equal(noMatchSummary.stockMatch.matchSource, undefined);
+});
+
+test("CustomerSummaryModal exposes full guest switching methods without exposing phone numbers", () => {
+  const modalSrc = fs.readFileSync(
+    path.join(process.cwd(), "src/components/CustomerSummaryModal.tsx"),
+    "utf8"
+  );
+  assert.equal(modalSrc.includes("onOpenScanQr"), true);
+  assert.equal(modalSrc.includes("showCompanionQr"), true);
+  assert.equal(modalSrc.includes("onOpenDirectory"), true);
+  assert.equal(modalSrc.includes("onOpenAddCustomer"), true);
+  assert.equal(modalSrc.includes("onSelectCustomer"), true);
+  assert.equal(/\.phone\b|phoneDigits/.test(modalSrc), false);
+});

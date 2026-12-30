@@ -250,63 +250,116 @@ export function recordCustomerDrink(
   };
 }
 
+export type CustomerBeanMatchSource = "favorite" | "terroir" | "history";
+
 /**
  * Finds the best available in-stock bean in the Bean Cellar for a customer:
  * 1. First matching `preferredBeanIds` entry that is unarchived with remainingGrams > 0.
  * 2. Fallback: highest scoring in-stock bean matching `preferredTerroirTags`.
+ * 3. Fallback: most recently enjoyed in-stock bean from `lastOrderSummary` or attributed `shots`.
  */
 export function matchClosestInStockBean(
   customer: CustomerProfile,
-  beans: PantaBean[]
+  beans: PantaBean[],
+  shots?: Array<{
+    beanId?: string;
+    beanName?: string;
+    roaster?: string;
+    extras?: Record<string, unknown>;
+  }>
 ): {
   exactBean?: PantaBean;
   recommendedBean?: PantaBean;
   matchedTags: string[];
+  matchSource?: CustomerBeanMatchSource;
 } {
   const inStock = beans.filter((b) => !b.archived && (b.remainingGrams ?? 0) > 0);
 
   for (const favId of customer.preferredBeanIds || []) {
     const exact = inStock.find((b) => b.id === favId);
     if (exact) {
-      return { exactBean: exact, recommendedBean: exact, matchedTags: [] };
+      return { exactBean: exact, recommendedBean: exact, matchedTags: [], matchSource: "favorite" };
     }
   }
 
   const tags = (customer.preferredTerroirTags || [])
     .map((t) => t.trim().toLowerCase())
     .filter(Boolean);
-  if (tags.length === 0 || inStock.length === 0) {
-    return { matchedTags: [] };
-  }
+  if (tags.length > 0 && inStock.length > 0) {
+    let bestBean: PantaBean | undefined;
+    let bestMatched: string[] = [];
 
-  let bestBean: PantaBean | undefined;
-  let bestMatched: string[] = [];
+    for (const bean of inStock) {
+      const haystack = [
+        bean.name,
+        bean.roaster,
+        bean.countryOfOrigin,
+        bean.region,
+        bean.process,
+        bean.roastProfile,
+        ...(Array.isArray(bean.varietal) ? bean.varietal : bean.varietal ? [bean.varietal] : []),
+        ...(bean.tastingNotes || []),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
 
-  for (const bean of inStock) {
-    const haystack = [
-      bean.name,
-      bean.roaster,
-      bean.countryOfOrigin,
-      bean.region,
-      bean.process,
-      bean.roastProfile,
-      ...(Array.isArray(bean.varietal) ? bean.varietal : bean.varietal ? [bean.varietal] : []),
-      ...(bean.tastingNotes || []),
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase();
+      const hits = tags.filter((tag) => haystack.includes(tag));
+      if (hits.length > bestMatched.length) {
+        bestMatched = hits;
+        bestBean = bean;
+      }
+    }
 
-    const hits = tags.filter((tag) => haystack.includes(tag));
-    if (hits.length > bestMatched.length) {
-      bestMatched = hits;
-      bestBean = bean;
+    if (bestBean) {
+      return { recommendedBean: bestBean, matchedTags: bestMatched, matchSource: "terroir" };
     }
   }
 
-  return bestBean
-    ? { recommendedBean: bestBean, matchedTags: bestMatched }
-    : { matchedTags: [] };
+  if (inStock.length > 0) {
+    const findInStockBean = (beanId?: string, beanName?: string, roaster?: string): PantaBean | undefined => {
+      if (beanId) {
+        const byId = inStock.find((b) => b.id === beanId);
+        if (byId) return byId;
+      }
+      const normName = String(beanName || "").trim().toLowerCase();
+      if (!normName) return undefined;
+      const normRoaster = String(roaster || "").trim().toLowerCase();
+      if (normRoaster) {
+        const byNameAndRoaster = inStock.find(
+          (b) =>
+            String(b.name || "").trim().toLowerCase() === normName &&
+            String(b.roaster || "").trim().toLowerCase() === normRoaster
+        );
+        if (byNameAndRoaster) return byNameAndRoaster;
+      }
+      return inStock.find((b) => String(b.name || "").trim().toLowerCase() === normName);
+    };
+
+    if (customer.lastOrderSummary?.beanName) {
+      const fromLast = findInStockBean(
+        undefined,
+        customer.lastOrderSummary.beanName,
+        customer.lastOrderSummary.roaster
+      );
+      if (fromLast) {
+        return { recommendedBean: fromLast, matchedTags: [], matchSource: "history" };
+      }
+    }
+
+    if (Array.isArray(shots)) {
+      for (const shot of shots) {
+        const shotCustomerId = (shot.extras as { customerId?: string } | undefined)?.customerId;
+        if (shotCustomerId !== customer.id) continue;
+        const fromShot = findInStockBean(shot.beanId, shot.beanName, shot.roaster);
+        if (fromShot) {
+          return { recommendedBean: fromShot, matchedTags: [], matchSource: "history" };
+        }
+      }
+    }
+  }
+
+  return { matchedTags: [] };
 }
 
 export function anonymizeCustomerForBackup(customer: CustomerProfile): CustomerProfile {

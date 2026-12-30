@@ -120,7 +120,6 @@ export function buildCustomerSummaryData(
 ): CustomerSummaryData {
   const totalDrinksServed = Math.max(0, customer.totalDrinksServed || 0);
   const cadence = computeCustomerDrinkCadence(customer, nowMs);
-  const stockMatch = matchClosestInStockBean(customer, beans);
 
   const rawPrefProfile = customer.preferredProfileIds?.[0]?.trim();
   const matchedProfile = rawPrefProfile
@@ -139,6 +138,8 @@ export function buildCustomerSummaryData(
   const recentShots = shots
     .filter((s) => (s.extras as { customerId?: string } | undefined)?.customerId === customer.id)
     .slice(0, 8);
+
+  const stockMatch = matchClosestInStockBean(customer, beans, recentShots);
 
   const lastOrderFallback =
     recentShots.length === 0 && customer.lastOrderSummary

@@ -109,6 +109,17 @@ export const CustomerSummaryPanel: React.FC<CustomerSummaryPanelProps> = ({
                 Favorite in stock: {summary.stockMatch.exactBean.remainingGrams.toFixed(0)}g
               </div>
             </>
+          ) : summary.stockMatch.recommendedBean &&
+            summary.stockMatch.matchSource === "history" ? (
+            <>
+              <div className="font-bold text-white truncate">
+                {summary.stockMatch.recommendedBean.name}
+              </div>
+              <div className="text-[11px] text-emerald-300">
+                Last enjoyed · in stock:{" "}
+                {summary.stockMatch.recommendedBean.remainingGrams.toFixed(0)}g
+              </div>
+            </>
           ) : summary.stockMatch.recommendedBean ? (
             <>
               <div className="font-bold text-white truncate">
@@ -120,7 +131,7 @@ export const CustomerSummaryPanel: React.FC<CustomerSummaryPanelProps> = ({
             </>
           ) : (
             <div className="text-[11px] text-decent-muted">
-              No favorite bean matched in stock
+              No favorite or recent bean in stock
             </div>
           )}
         </div>
