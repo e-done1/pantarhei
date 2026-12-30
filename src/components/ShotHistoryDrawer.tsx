@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import { useCanvasRepaintSignal } from "../hooks/useCanvasRepaintSignal.ts";
 import type { ShotRecord, ShotFilterOptions } from "../types/shot.ts";
 import { searchShotHistory } from "../types/shot.ts";
 import {
@@ -106,6 +107,7 @@ const ShotMiniCurve: React.FC<{
   theme?: AppTheme;
 }> = ({ telemetry, width = 88, height = 30, theme = "dark" }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const repaintTick = useCanvasRepaintSignal(canvasRef);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -149,7 +151,7 @@ const ShotMiniCurve: React.FC<{
       else ctx.lineTo(x, y);
     });
     ctx.stroke();
-  }, [telemetry, width, height, theme]);
+  }, [telemetry, width, height, theme, repaintTick]);
 
   return (
     <canvas
@@ -260,6 +262,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
   const [inspectScrubTime, setInspectScrubTime] = useState<number | null>(null);
   const [inspectCanvasSize, setInspectCanvasSize] = useState({ width: 0, height: 0 });
   const inspectCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const inspectRepaintTick = useCanvasRepaintSignal(inspectCanvasRef);
 
   // Custom Coffee and Profile Filter Tags persisted in localStorage
   const [customCoffeeTags, setCustomCoffeeTags] = useState<string[]>(() => {
@@ -1067,6 +1070,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     activeRefAlert,
     selectedInspectTrigger,
     inspectCanvasSize,
+    inspectRepaintTick,
     theme,
     isLight,
   ]);

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useCanvasRepaintSignal } from "../hooks/useCanvasRepaintSignal.ts";
 import type { TelemetryPoint, MachineSnapshot, ScaleSnapshot } from "../services/telemetrySimulator.ts";
 import type { PantaBean } from "../types/bean.ts";
 import { RaceGoButton } from "./RaceGoButton.tsx";
@@ -86,6 +87,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
 }) => {
   const pal = getCanvasThemePalette(theme);
   const chartCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasRepaintTick = useCanvasRepaintSignal(chartCanvasRef);
   const [liveCanvasSize, setLiveCanvasSize] = useState({ width: 960, height: 340 });
   const soundedEpisodesRef = useRef<Set<string>>(new Set());
   const lastAlertSoundMsRef = useRef<number>(0);
@@ -668,7 +670,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
         ctx.fillText("!", ex, warnY + 1);
       });
     }
-  }, [history, currentPoint, targetYield, safeTime, safePressure, safeFlow, safeWeightFlow, safeWeight, safeTargetYield, stepMarkers, profileSteps, theme, visibility, dRdtSeries, channelingEvents, goldenShot, showGhostGolden, showLiveTriggerRail, liveStepTriggers, armedStepTrigger]);
+  }, [history, currentPoint, targetYield, safeTime, safePressure, safeFlow, safeWeightFlow, safeWeight, safeTargetYield, stepMarkers, profileSteps, theme, visibility, dRdtSeries, channelingEvents, goldenShot, showGhostGolden, showLiveTriggerRail, liveStepTriggers, armedStepTrigger, liveCanvasSize, canvasRepaintTick]);
 
   return (
     <div className="w-full h-full flex flex-col justify-between p-6 select-none bg-decent-dark/95">

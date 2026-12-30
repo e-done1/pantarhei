@@ -4,6 +4,7 @@ import {
   loadScreensaverImages,
   DEFAULT_OFFLINE_SCREENSAVER_IMAGES,
 } from "../services/screensaverImageStore.ts";
+import { dispatchCanvasRepaint } from "../hooks/useCanvasRepaintSignal.ts";
 
 interface ScreensaverOverlayProps {
   config: ScreensaverConfig;
@@ -49,6 +50,16 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
   const prevExternalSleepRef = useRef<boolean | undefined>(undefined);
   const lastManualTriggerRef = useRef<number>(manualTriggerCount);
   const justActivatedUntilRef = useRef<number>(0);
+  const wasActiveRef = useRef<boolean>(false);
+
+  // Force all mounted 2D graph canvases to repaint whenever the screensaver dismisses
+  // (Android WebView can evict GPU-backed canvas bitmaps while occluded/dimmed).
+  useEffect(() => {
+    if (wasActiveRef.current && !isActive) {
+      dispatchCanvasRepaint("screensaver-wake");
+    }
+    wasActiveRef.current = isActive;
+  }, [isActive]);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [holdProgress, setHoldProgress] = useState(0);
   const holdIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);

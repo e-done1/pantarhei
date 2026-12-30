@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useCanvasRepaintSignal } from "../hooks/useCanvasRepaintSignal.ts";
 import type { ShotRecord } from "../types/shot.ts";
 import {
   alignTelemetrySeries,
@@ -29,6 +30,7 @@ export const DualShotComparePanel: React.FC<DualShotComparePanelProps> = ({
   const [alignFirstDrop, setAlignFirstDrop] = useState(true);
   const [scrubTime, setScrubTime] = useState<number | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasRepaintTick = useCanvasRepaintSignal(canvasRef);
 
   const alignedA = useMemo(
     () => alignTelemetrySeries(shotA.telemetry || [], alignFirstDrop),
@@ -187,7 +189,7 @@ export const DualShotComparePanel: React.FC<DualShotComparePanelProps> = ({
     for (let t = startTick; t <= timeDomain.maxT; t += stepT) {
       ctx.fillText(`${t}s`, xOf(t), height - 6);
     }
-  }, [alignedA, alignedB, alignFirstDrop, scrubTime, theme, timeDomain, shotA.actualYield, shotB.actualYield]);
+  }, [alignedA, alignedB, alignFirstDrop, scrubTime, theme, timeDomain, shotA.actualYield, shotB.actualYield, canvasRepaintTick]);
 
   const handlePointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
+import { useCanvasRepaintSignal } from "../hooks/useCanvasRepaintSignal.ts";
 import type { TelemetryPoint } from "../services/telemetrySimulator.ts";
 import { decaid } from "../services/decaidConnection.ts";
 import type { PantaBean } from "../types/bean.ts";
@@ -127,6 +128,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   const [isGenerating, setIsGenerating] = useState(false);
   const [openRulerKey, setOpenRulerKey] = useState<"tds" | "rating" | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasRepaintTick = useCanvasRepaintSignal(canvasRef);
   const tdsAnchorRef = useRef<HTMLDivElement | null>(null);
   const ratingAnchorRef = useRef<HTMLDivElement | null>(null);
 
@@ -402,7 +404,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
       else ctx.lineTo(x, y);
     });
     ctx.stroke();
-  }, [history, extractionTime, finalYield, theme, showRefOverlay, refEnvelope, activeRefAlert, selectedTrigger]);
+  }, [history, extractionTime, finalYield, theme, showRefOverlay, refEnvelope, activeRefAlert, selectedTrigger, canvasRepaintTick]);
 
   // Generate the 1200x675 Card and Scannable QR Code pointing directly to latest_shot.png
   useEffect(() => {

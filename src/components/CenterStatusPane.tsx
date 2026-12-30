@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useCanvasRepaintSignal } from "../hooks/useCanvasRepaintSignal.ts";
 import type { MachineSnapshot, TelemetryPoint } from "../services/telemetrySimulator.ts";
 import { decaid } from "../services/decaidConnection.ts";
 import { buildShotCardShareUrl } from "../services/shotCardShare.ts";
@@ -170,6 +171,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     machine.activity?.kind === "sleeping" ||
     machine.activity?.kind === "heaterOff";
   const graphCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasRepaintTick = useCanvasRepaintSignal(graphCanvasRef);
   const [canvasSize, setCanvasSize] = useState<{ width: number; height: number }>({
     width: 0,
     height: 0,
@@ -177,17 +179,20 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
 
   useEffect(() => {
     const canvas = graphCanvasRef.current;
-    if (!canvas || typeof ResizeObserver === "undefined") return;
+    if (!canvas) return;
     const updateSize = () => {
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
-      setCanvasSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+      if (w > 0 && h > 0) {
+        setCanvasSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+      }
     };
     updateSize();
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(updateSize);
     observer.observe(canvas);
     return () => observer.disconnect();
-  }, []);
+  }, [canvasRepaintTick]);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [hoveredPoint, setHoveredPoint] = useState<TelemetryPoint | null>(null);
 
@@ -822,7 +827,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       ctx.textBaseline = "middle";
       ctx.fillText("Cockpit Standby · Telemetry live · Ready to brew", padLeft + plotW / 2, padTop + plotH / 2);
     }
-  }, [lastShotHistory, lastShotSummary, visibility, stepMarkers, hoveredPoint, dRdtSeries, channelingEvents, canvasSize, theme, showRefOverlay, refEnvelope, activeRefAlert, selectedTrigger, showStepTriggers, isSimplicityMode]);
+  }, [lastShotHistory, lastShotSummary, visibility, stepMarkers, hoveredPoint, dRdtSeries, channelingEvents, canvasSize, theme, showRefOverlay, refEnvelope, activeRefAlert, selectedTrigger, showStepTriggers, isSimplicityMode, canvasRepaintTick]);
 
   // Pointer & Touch Handlers for Non-Obscured Continuous Graph Scrubbing
   const handlePointerInteraction = (clientX: number) => {

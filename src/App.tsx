@@ -133,6 +133,7 @@ import { MaintenanceAssistantModal } from "./components/MaintenanceAssistantModa
 import { DeviceStatusPopover } from "./components/DeviceStatusPopover.tsx";
 import { MadballDoserModal, type MadballApplyResult } from "./components/MadballDoserModal.tsx";
 import { ScreensaverOverlay } from "./components/ScreensaverOverlay.tsx";
+import { dispatchCanvasRepaint } from "./hooks/useCanvasRepaintSignal.ts";
 import { EquipmentSelectionModal } from "./components/EquipmentSelectionModal.tsx";
 import { BaristaAvatarBadge, resolveBaristaAvatarDataUrl } from "./components/BaristaAvatarBadge.tsx";
 import { BaristaSwitcherModal } from "./components/BaristaSwitcherModal.tsx";
@@ -1769,6 +1770,7 @@ export function App() {
   }, [screensaverConfig.dimmingLevel]);
 
   const handleScreensaverWake = useCallback(() => {
+    dispatchCanvasRepaint("screensaver-wake");
     // Never send wake/heating BLE writes while a DE1 firmware flash is active
     if (decaid.isFirmwareUpdating()) return;
     decaid.setWakeLock(true);

@@ -769,3 +769,78 @@ test("Firmware Flash Safety: blocks sleep, screensaver idle, and wake/heating BL
     globalThis.fetch = originalFetch;
   }
 });
+
+test("Canvas Repaint Recovery: dispatches wake signal and is wired into all 6 graph canvas components", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const { CANVAS_REPAINT_EVENT, dispatchCanvasRepaint } = await import(
+    "../src/hooks/useCanvasRepaintSignal.ts"
+  );
+
+  // SSR/Node safe (no window)
+  assert.doesNotThrow(() => dispatchCanvasRepaint("node-test"));
+
+  // Dispatches immediately + rAF + 150ms safety tick
+  const origWindow = (globalThis as any).window;
+  const origCustomEvent = (globalThis as any).CustomEvent;
+  const dispatched: Array<{ type: string; reason: string }> = [];
+  const timers: Array<() => void> = [];
+  const rafs: Array<() => void> = [];
+  try {
+    (globalThis as any).window = {
+      dispatchEvent(ev: any) {
+        dispatched.push({ type: ev.type, reason: ev.detail?.reason });
+      },
+      requestAnimationFrame(cb: () => void) {
+        rafs.push(cb);
+        return rafs.length;
+      },
+      setTimeout(cb: () => void) {
+        timers.push(cb);
+        return timers.length;
+      },
+    };
+    dispatchCanvasRepaint("screensaver-wake");
+    assert.equal(dispatched.length, 1);
+    assert.equal(dispatched[0].type, CANVAS_REPAINT_EVENT);
+    assert.equal(dispatched[0].reason, "screensaver-wake");
+    assert.equal(rafs.length, 1);
+    assert.equal(timers.length, 1);
+    rafs[0]();
+    timers[0]();
+    assert.equal(dispatched.length, 3);
+  } finally {
+    if (origWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = origWindow;
+    if (origCustomEvent === undefined) delete (globalThis as any).CustomEvent;
+    else (globalThis as any).CustomEvent = origCustomEvent;
+  }
+
+  // Static contract: all 6 graph canvas components wire useCanvasRepaintSignal
+  const root = path.resolve(import.meta.dirname, "..");
+  const graphComponents = [
+    "src/components/CenterStatusPane.tsx",
+    "src/components/LiveExtractionDashboard.tsx",
+    "src/components/ShotHistoryDrawer.tsx",
+    "src/components/MultiShotComparePanel.tsx",
+    "src/components/DualShotComparePanel.tsx",
+    "src/components/PostShotSummaryModal.tsx",
+  ];
+  for (const rel of graphComponents) {
+    const src = fs.readFileSync(path.join(root, rel), "utf8");
+    assert.ok(
+      src.includes("useCanvasRepaintSignal"),
+      `${rel} must wire useCanvasRepaintSignal`
+    );
+  }
+  const ss = fs.readFileSync(path.join(root, "src/components/ScreensaverOverlay.tsx"), "utf8");
+  assert.ok(
+    ss.includes('dispatchCanvasRepaint("screensaver-wake")'),
+    "ScreensaverOverlay must dispatch repaint on wake"
+  );
+  const app = fs.readFileSync(path.join(root, "src/App.tsx"), "utf8");
+  assert.ok(
+    app.includes('dispatchCanvasRepaint("screensaver-wake")'),
+    "App.handleScreensaverWake must dispatch repaint on wake"
+  );
+});

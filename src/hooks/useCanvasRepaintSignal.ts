@@ -1,0 +1,128 @@
+import { useEffect, useState, type RefObject } from "react";
+
+export const CANVAS_REPAINT_EVENT = "pantarhei:canvas-repaint";
+
+/**
+ * Triggers all mounted graph `<canvas>` surfaces to repaint immediately,
+ * on the next animation frame, and once more after 150ms (catching Android
+ * WebView hybrid-composition surface re-attachment after screensaver wake or
+ * display brightness transitions).
+ */
+export function dispatchCanvasRepaint(reason = "manual"): void {
+  if (typeof window === "undefined") return;
+
+  const fire = () => {
+    try {
+      window.dispatchEvent(
+        new CustomEvent(CANVAS_REPAINT_EVENT, { detail: { reason } })
+      );
+    } catch {
+      // Fallback for legacy environments without CustomEvent constructor
+      try {
+        const evt = document.createEvent("Event");
+        evt.initEvent(CANVAS_REPAINT_EVENT, false, false);
+        window.dispatchEvent(evt);
+      } catch {}
+    }
+  };
+
+  fire();
+
+  if (typeof window.requestAnimationFrame === "function") {
+    window.requestAnimationFrame(() => fire());
+  }
+
+  window.setTimeout(() => fire(), 150);
+}
+
+/**
+ * Returns a monotonically increasing tick whenever a `<canvas>` surface may
+ * have been evicted by Android WebView / Chromium (e.g. screensaver wake,
+ * tab visibility restore, window focus, pageshow, or GPU context restoration).
+ * Include the returned tick in the canvas draw `useEffect` dependency array.
+ */
+export function useCanvasRepaintSignal(
+  canvasRef: RefObject<HTMLCanvasElement | null>,
+  extraCanvasRef?: RefObject<HTMLCanvasElement | null>
+): number {
+  const [repaintTick, setRepaintTick] = useState(0);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof document === "undefined") {
+      return;
+    }
+
+    let rafId: number | null = null;
+    let disposed = false;
+
+    const bump = () => {
+      if (disposed) return;
+      setRepaintTick((t) => t + 1);
+    };
+
+    const bumpWithRaf = () => {
+      bump();
+      if (typeof window.requestAnimationFrame === "function") {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          bump();
+        });
+      }
+    };
+
+    const handleContextLost = (ev: Event) => {
+      // Allow Chromium to restore the evicted 2D canvas surface automatically
+      ev.preventDefault();
+    };
+
+    const handleContextRestored = () => {
+      bumpWithRaf();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        bumpWithRaf();
+      }
+    };
+
+    const handleWindowShowOrFocus = () => {
+      bumpWithRaf();
+    };
+
+    const handleCustomRepaint = () => {
+      bump();
+    };
+
+    const canvases = [canvasRef.current, extraCanvasRef?.current].filter(
+      (el): el is HTMLCanvasElement => el !== null && el !== undefined
+    );
+    for (const el of canvases) {
+      el.addEventListener("contextlost", handleContextLost);
+      el.addEventListener("contextrestored", handleContextRestored);
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("pageshow", handleWindowShowOrFocus);
+    window.addEventListener("focus", handleWindowShowOrFocus);
+    window.addEventListener(CANVAS_REPAINT_EVENT, handleCustomRepaint);
+
+    return () => {
+      disposed = true;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      for (const el of canvases) {
+        el.removeEventListener("contextlost", handleContextLost);
+        el.removeEventListener("contextrestored", handleContextRestored);
+      }
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("pageshow", handleWindowShowOrFocus);
+      window.removeEventListener("focus", handleWindowShowOrFocus);
+      window.removeEventListener(CANVAS_REPAINT_EVENT, handleCustomRepaint);
+    };
+  }, [canvasRef, extraCanvasRef]);
+
+  return repaintTick;
+}

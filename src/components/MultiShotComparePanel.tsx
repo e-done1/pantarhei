@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useCanvasRepaintSignal } from "../hooks/useCanvasRepaintSignal.ts";
 import {
   AlertTriangle,
   Download,
@@ -67,6 +68,7 @@ export const MultiShotComparePanel: React.FC<MultiShotComparePanelProps> = ({
 
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const deltaCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasRepaintTick = useCanvasRepaintSignal(mainCanvasRef, deltaCanvasRef);
   const [canvasResizeTick, setCanvasResizeTick] = useState(0);
 
   // Prune stale soloId / hiddenIds / nudges when shots are removed
@@ -483,6 +485,7 @@ export const MultiShotComparePanel: React.FC<MultiShotComparePanelProps> = ({
     timeDomain,
     maxWeightDomain,
     canvasResizeTick,
+    canvasRepaintTick,
     theme,
     isLight,
   ]);
@@ -564,7 +567,7 @@ export const MultiShotComparePanel: React.FC<MultiShotComparePanelProps> = ({
       ctx.lineTo(cx, padT + plotH);
       ctx.stroke();
     }
-  }, [deltaMetric, deltaSeriesList, timeDomain, scrubTime, soloId, canvasResizeTick, theme, isLight]);
+  }, [deltaMetric, deltaSeriesList, timeDomain, scrubTime, soloId, canvasResizeTick, canvasRepaintTick, theme, isLight]);
 
   const handlePointerScrub = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
