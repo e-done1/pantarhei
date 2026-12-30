@@ -442,14 +442,18 @@ async function runTests() {
     "BeanDrawer must gate both MD1 buttons behind showMadballDoser"
   );
 
+  assert.equal(pluginMod.buildConfigCommand({ errorDirection: 1 }), "EDR1");
+  assert.equal(pluginMod.buildConfigCommand({ errorDirection: 0 }), "EDR0");
+
   const modalSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/MadballDoserModal.tsx"), "utf8");
-  assert.ok(modalSrc.includes("Stop just below target"), "EDR 0 label missing");
-  assert.ok(modalSrc.includes("Stop at / above target"), "EDR 1 label missing");
+  assert.equal(modalSrc.includes("Target Bias / Error Dir"), false, "EDR must not be labeled as weight/bias setting");
+  assert.ok(modalSrc.includes("Clear (EDR1)"), "EDR1 start clear button missing");
+  assert.ok(modalSrc.includes("Stop Clear (EDR0)"), "EDR0 stop clear button missing");
 
   const settingsSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/SettingsModal.tsx"), "utf8");
   assert.ok(settingsSrc.includes("Madball MD1 Single Doser (BLE)"), "Settings Pairing MD1 card missing");
 
-  console.log("PASS: madball_md1_plugin_and_dosing.test.ts (manifest, codecs, fake GATT, HTTP/skin, multi-device isolation, dose tracker, 3 modes, gating & EDR labels)");
+  console.log("PASS: madball_md1_plugin_and_dosing.test.ts (manifest, codecs, fake GATT, HTTP/skin, multi-device isolation, dose tracker, 3 modes, gating & EDR clear command)");
 }
 
 runTests().catch((err) => {

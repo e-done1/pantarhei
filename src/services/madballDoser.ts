@@ -956,7 +956,13 @@ export class MadballSimulator {
       ...(patch.servoReverse !== undefined ? { servoReverse: patch.servoReverse } : {}),
       ...(patch.calibrationWeight !== undefined ? { calibrationWeight: round1(patch.calibrationWeight) } : {}),
       ...(patch.slowDownWeight !== undefined ? { slowDownWeight: round1(patch.slowDownWeight) } : {}),
-      ...(patch.errorDirection !== undefined ? { errorDirection: patch.errorDirection } : {}),
+      ...(patch.errorDirection !== undefined
+        ? {
+            errorDirection: patch.errorDirection,
+            clearing: patch.errorDirection === 1,
+            taskState: patch.errorDirection === 1 ? "running" : "stopped",
+          }
+        : {}),
       ...(patch.fnKeyFunction !== undefined ? { fnKeyFunction: patch.fnKeyFunction } : {}),
       ...(patch.autoOffSeconds !== undefined ? { autoOffSeconds: patch.autoOffSeconds } : {}),
       ...(patch.deviceName !== undefined ? { deviceName: patch.deviceName } : {}),

@@ -630,7 +630,9 @@ function createPlugin(host) {
     </div>
     <div class="grid">
       <button id="tareBtn" type="button">Tare (0.0g)</button>
-      <button id="clearBtn" type="button">Clear Hopper</button>
+      <button id="clearBtn" type="button">Clear Hopper (CLR)</button>
+      <button id="edrStartBtn" type="button">Start Clear (EDR1)</button>
+      <button id="edrStopBtn" type="button">Stop Clear (EDR0)</button>
       <button id="autoToggleBtn" type="button">Toggle Auto Mode</button>
       <button id="refreshCfgBtn" type="button">Read Config</button>
     </div>
@@ -648,7 +650,6 @@ function createPlugin(host) {
       <label>Manual Offset (g)<input id="cfgAdj" type="number" step="0.01"></label>
       <label>Auto Screen-Off (s)<input id="cfgOff" type="number" min="0" max="600"></label>
       <label>FN Key (0-3)<input id="cfgFnk" type="number" min="0" max="3"></label>
-      <label>Target Bias / Error Dir (EDR)<select id="cfgEdr"><option value="0">0</option><option value="1">1</option></select></label>
       <label>Buzzer<select id="cfgBuz"><option value="true">On</option><option value="false">Off</option></select></label>
       <label>Servo Reverse<select id="cfgSer"><option value="false">Normal</option><option value="true">Reverse</option></select></label>
       <label>Device Name<input id="cfgNam" type="text" maxlength="20"></label>
@@ -671,7 +672,7 @@ function createPlugin(host) {
         <div class="note" style="margin-top:0">Calibrates motor feedrate for current beans (screen must be on).</div>
       </div>
     </div>
-    <div class="note">Changing BRT/TGM/TG1/TG2/BUZ/ADJ/SER/SLW/EDR/FNK/OFF triggers the MD1 buzzer.</div>
+    <div class="note">Changing BRT/TGM/TG1/TG2/BUZ/ADJ/SER/SLW/FNK/OFF triggers the MD1 buzzer. EDR is a clear command (EDR1 starts clearing, EDR0 stops).</div>
   </details>
 </div>
 <script>
@@ -700,7 +701,6 @@ function renderSnap(s){
   if (document.activeElement !== el("cfgAdj")) el("cfgAdj").value = s.manualOffset;
   if (document.activeElement !== el("cfgOff")) el("cfgOff").value = s.autoOffSeconds;
   if (document.activeElement !== el("cfgFnk")) el("cfgFnk").value = s.fnKeyFunction;
-  el("cfgEdr").value = String(s.errorDirection || 0);
   el("cfgBuz").value = s.buzzer ? "true" : "false";
   el("cfgSer").value = s.servoReverse ? "true" : "false";
   if (document.activeElement !== el("cfgNam")) el("cfgNam").value = s.deviceName || "";
@@ -740,6 +740,8 @@ el("resumeBtn").onclick = () => sendCmd("resume");
 el("stopBtn").onclick = () => sendCmd("stop");
 el("tareBtn").onclick = () => sendCmd("tare");
 el("clearBtn").onclick = () => sendCmd("clear");
+el("edrStartBtn").onclick = () => sendCmd("setConfig", { errorDirection: 1 });
+el("edrStopBtn").onclick = () => sendCmd("setConfig", { errorDirection: 0 });
 el("autoToggleBtn").onclick = () => sendCmd("setConfig", { autoMode: !currentAuto });
 el("refreshCfgBtn").onclick = () => sendCmd("refreshConfig");
 el("saveCfgBtn").onclick = () => sendCmd("setConfig", {
@@ -751,7 +753,6 @@ el("saveCfgBtn").onclick = () => sendCmd("setConfig", {
   manualOffset: parseFloat(el("cfgAdj").value),
   autoOffSeconds: parseInt(el("cfgOff").value, 10),
   fnKeyFunction: parseInt(el("cfgFnk").value, 10),
-  errorDirection: parseInt(el("cfgEdr").value, 10),
   buzzer: el("cfgBuz").value === "true",
   servoReverse: el("cfgSer").value === "true",
   deviceName: el("cfgNam").value.trim() || undefined
@@ -867,7 +868,10 @@ setInterval(poll, 1200);
               if (params.servoReverse !== undefined) state.servoReverse = Boolean(asIntFlag(params.servoReverse, "servoReverse"));
               if (params.calibrationWeight !== undefined) state.calibrationWeight = round1(clampNumber(Number(params.calibrationWeight), 1, 1000));
               if (params.slowDownWeight !== undefined) state.slowDownWeight = round1(clampNumber(Number(params.slowDownWeight), 0.1, 6.0));
-              if (params.errorDirection !== undefined) state.errorDirection = asIntFlag(params.errorDirection, "errorDirection");
+              if (params.errorDirection !== undefined) {
+                state.errorDirection = asIntFlag(params.errorDirection, "errorDirection");
+                state.clearing = state.errorDirection === 1;
+              }
               if (params.fnKeyFunction !== undefined) state.fnKeyFunction = Math.trunc(clampNumber(Math.round(Number(params.fnKeyFunction)), 0, 3));
               if (params.autoOffSeconds !== undefined) state.autoOffSeconds = Math.trunc(clampNumber(Math.round(Number(params.autoOffSeconds)), 0, 600));
               if (params.deviceName !== undefined) state.deviceName = String(params.deviceName).trim();

@@ -141,7 +141,6 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
   const [cfgOffset, setCfgOffset] = useState("0.0");
   const [cfgOffSec, setCfgOffSec] = useState("120");
   const [cfgFnKey, setCfgFnKey] = useState(0);
-  const [cfgErrDir, setCfgErrDir] = useState(0);
   const [cfgBuzzer, setCfgBuzzer] = useState(true);
   const [cfgServoRev, setCfgServoRev] = useState(false);
   const [cfgDeviceName, setCfgDeviceName] = useState("Madball MD1");
@@ -156,7 +155,6 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
     setCfgOffset(snap.manualOffset.toFixed(2));
     setCfgOffSec(String(snap.autoOffSeconds));
     setCfgFnKey(snap.fnKeyFunction);
-    setCfgErrDir(snap.errorDirection);
     setCfgBuzzer(snap.buzzer);
     setCfgServoRev(snap.servoReverse);
     setCfgDeviceName(snap.deviceName);
@@ -570,7 +568,6 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
       manualOffset: Number.parseFloat(cfgOffset),
       autoOffSeconds: Number.parseInt(cfgOffSec, 10),
       fnKeyFunction: cfgFnKey,
-      errorDirection: cfgErrDir,
       buzzer: cfgBuzzer,
       servoReverse: cfgServoRev,
     };
@@ -1137,7 +1134,7 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
                 </button>
               )}
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <button
                   type="button"
                   disabled={!isReady || isBusy}
@@ -1156,6 +1153,29 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
                 >
                   <RefreshCw className="w-3.5 h-3.5 text-amber-400" />
                   <span>Clear Hopper</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!isReady || isBusy}
+                  onClick={() =>
+                    void runCmd("setConfig", {
+                      errorDirection: snapshot.errorDirection === 1 || snapshot.clearing ? 0 : 1,
+                    })
+                  }
+                  title="Send EDR1 to start clearing; send EDR0 to stop (MD1 decides internally when done)"
+                  className={`py-2 rounded-xl border font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 ${
+                    snapshot.errorDirection === 1 || snapshot.clearing
+                      ? "bg-rose-950/50 hover:bg-rose-900/60 border-rose-500/60 text-rose-200"
+                      : "bg-slate-800 hover:bg-slate-700 border-slate-700 text-amber-200"
+                  }`}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${snapshot.errorDirection === 1 || snapshot.clearing ? "animate-spin" : ""}`} />
+                  <span>
+                    {snapshot.errorDirection === 1 || snapshot.clearing
+                      ? "Stop Clear (EDR0)"
+                      : "Clear (EDR1)"}
+                  </span>
                 </button>
 
                 <button
@@ -1537,21 +1557,6 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
                     onChange={(e) => setCfgFnKey(Number(e.target.value))}
                     className="px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 font-mono text-white"
                   />
-                </label>
-
-                <label
-                  className="flex flex-col gap-1 text-[10px] text-slate-400 uppercase font-semibold"
-                  title="Dose+ vs ~1 bean under target"
-                >
-                  <span>Target Bias / Error Dir (EDR)</span>
-                  <select
-                    value={cfgErrDir}
-                    onChange={(e) => setCfgErrDir(Number(e.target.value))}
-                    className="px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white"
-                  >
-                    <option value={0}>0 — Stop just below target (~1 bean under)</option>
-                    <option value={1}>1 — Stop at / above target (Dose+)</option>
-                  </select>
                 </label>
 
                 <label className="flex flex-col gap-1 text-[10px] text-slate-400 uppercase font-semibold">
