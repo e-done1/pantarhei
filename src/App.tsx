@@ -150,6 +150,10 @@ import { BaristaAvatarBadge, resolveBaristaAvatarDataUrl } from "./components/Ba
 import { BaristaSwitcherModal } from "./components/BaristaSwitcherModal.tsx";
 import { BaristaEditorModal, type BaristaEditorSavePayload } from "./components/BaristaEditorModal.tsx";
 import { CustomerDrawerModal, type CustomerFormPayload } from "./components/CustomerDrawerModal.tsx";
+import {
+  CustomerSummaryModal,
+  type CustomerSummaryContextMode,
+} from "./components/CustomerSummaryModal.tsx";
 import { QrScannerModal } from "./components/QrScannerModal.tsx";
 import {
   BARISTAS_STORAGE_KEY,
@@ -896,6 +900,11 @@ export function App() {
     barista: BaristaAccount | null;
   }>({ isOpen: false, barista: null });
   const [isCustomerDrawerOpen, setIsCustomerDrawerOpen] = useState(false);
+  const [customerSummaryModal, setCustomerSummaryModal] = useState<{
+    isOpen: boolean;
+    customerId: string | null;
+    mode: CustomerSummaryContextMode;
+  }>({ isOpen: false, customerId: null, mode: "profile" });
   const [isSystemDrawerOpen, setIsSystemDrawerOpen] = useState(false);
   const [qrScannerState, setQrScannerState] = useState<{
     isOpen: boolean;
@@ -2601,6 +2610,18 @@ export function App() {
     [baristas, customers, persistBaristas, persistCustomers]
   );
 
+  const openCustomerSummary = useCallback(
+    (customerId: string, mode: CustomerSummaryContextMode) => {
+      if (isExtractingRef.current) return;
+      setIsSystemDrawerOpen(false);
+      setIsBaristaSwitcherOpen(false);
+      setIsCustomerDrawerOpen(false);
+      setQrScannerState((prev) => ({ ...prev, isOpen: false }));
+      setCustomerSummaryModal({ isOpen: true, customerId, mode });
+    },
+    []
+  );
+
   const handleScanQrResolved = useCallback(
     (parsed: ParsedPantaRheiQr, chosenRole?: "barista" | "customer") => {
       const preferred =
@@ -2621,12 +2642,14 @@ export function App() {
       }
       if (resolved.customer && (preferred === "customer" || resolved.effectiveRole === "customer" || resolved.effectiveRole === "both")) {
         handleServeCustomer(resolved.customer, false);
+        openCustomerSummary(resolved.customer.id, "checked_in");
+        return;
       }
       setQrScannerState((prev) => ({ ...prev, isOpen: false }));
       setIsBaristaSwitcherOpen(false);
       setIsCustomerDrawerOpen(false);
     },
-    [baristas, customers, qrScannerState.mode, switchActiveBarista, handleServeCustomer]
+    [baristas, customers, qrScannerState.mode, switchActiveBarista, handleServeCustomer, openCustomerSummary]
   );
 
   // Subscribe to live/simulated Decaid telemetry and device connection events
@@ -4405,8 +4428,7 @@ export function App() {
         processedAt: Date.now(),
       });
       setUlNotice(`Guest checked in via phone: ${created.fullName}`);
-      setIsCustomerDrawerOpen(false);
-      setQrScannerState((prev) => ({ ...prev, isOpen: false }));
+      openCustomerSummary(created.id, "registered");
       return;
     }
 
@@ -4448,8 +4470,7 @@ export function App() {
         processedAt: Date.now(),
       });
       setUlNotice(`Serving guest: ${matched.fullName}`);
-      setIsCustomerDrawerOpen(false);
-      setQrScannerState((prev) => ({ ...prev, isOpen: false }));
+      openCustomerSummary(matched.id, "checked_in");
       return;
     }
 
@@ -4523,9 +4544,16 @@ export function App() {
         processedAt: Date.now(),
       });
       setUlNotice(`Companion checked in ${event.payload.name}`);
-      setIsBaristaSwitcherOpen(false);
-      setIsCustomerDrawerOpen(false);
-      setQrScannerState((prev) => ({ ...prev, isOpen: false }));
+      if (
+        createdCustomer &&
+        (event.payload.activateAs === "customer" || event.payload.activateAs === "both")
+      ) {
+        openCustomerSummary(createdCustomer.id, "registered");
+      } else {
+        setIsBaristaSwitcherOpen(false);
+        setIsCustomerDrawerOpen(false);
+        setQrScannerState((prev) => ({ ...prev, isOpen: false }));
+      }
       return;
     }
 
@@ -4577,9 +4605,16 @@ export function App() {
       setUlNotice(
         `Companion checked in ${resolved.barista?.name || resolved.customer?.fullName || ""}`
       );
-      setIsBaristaSwitcherOpen(false);
-      setIsCustomerDrawerOpen(false);
-      setQrScannerState((prev) => ({ ...prev, isOpen: false }));
+      if (
+        resolved.customer &&
+        (event.payload.role === "customer" || event.payload.role === "both")
+      ) {
+        openCustomerSummary(resolved.customer.id, "checked_in");
+      } else {
+        setIsBaristaSwitcherOpen(false);
+        setIsCustomerDrawerOpen(false);
+        setQrScannerState((prev) => ({ ...prev, isOpen: false }));
+      }
       return;
     }
 
@@ -5830,7 +5865,11 @@ export function App() {
           type="button"
           onClick={() => {
             setIsSystemDrawerOpen(false);
-            setIsCustomerDrawerOpen(true);
+            if (activeCustomer) {
+              openCustomerSummary(activeCustomer.id, "profile");
+            } else {
+              setIsCustomerDrawerOpen(true);
+            }
           }}
           aria-label="Customers (Drinkers)"
           title={
@@ -7135,22 +7174,8 @@ export function App() {
       />
 
       {/* Customer (Drinker) Directory & Preferences Modal */}
-      <CustomerDrawerModal
-        isOpen={isCustomerDrawerOpen}
-        customers={customers}
-        activeCustomerId={activeCustomerId}
-        beans={beans}
-        profiles={allAvailableProfiles}
-        shots={shots}
-        workflows={drinkWorkflows}
-        onClose={() => setIsCustomerDrawerOpen(false)}
-        onSaveCustomer={handleSaveCustomer}
-        onDeleteCustomer={handleDeleteCustomer}
-        onServeCustomer={handleServeCustomer}
-        onClearActiveCustomer={() => persistActiveCustomerId(null)}
-        onOpenScanQr={() => setQrScannerState({ isOpen: true, mode: "customer" })}
-        onLinkCustomerAsBarista={handleLinkCustomerAsBarista}
-        onRedialShot={(selectedShot) => {
+      {(() => {
+        const handleRedialCustomerShot = (selectedShot: ShotRecord) => {
           const matchingBean = beans.find(
             (b) => b.id === selectedShot.beanId || b.name === selectedShot.beanName
           );
@@ -7183,8 +7208,52 @@ export function App() {
             { syncWorkflow: true }
           );
           setIsCustomerDrawerOpen(false);
-        }}
-      />
+          setCustomerSummaryModal((prev) => ({ ...prev, isOpen: false }));
+        };
+        const summaryTargetCustomer =
+          customers.find((c) => c.id === customerSummaryModal.customerId) || activeCustomer;
+        return (
+          <>
+            <CustomerDrawerModal
+              isOpen={isCustomerDrawerOpen}
+              customers={customers}
+              activeCustomerId={activeCustomerId}
+              beans={beans}
+              profiles={allAvailableProfiles}
+              shots={shots}
+              workflows={drinkWorkflows}
+              onClose={() => setIsCustomerDrawerOpen(false)}
+              onSaveCustomer={handleSaveCustomer}
+              onDeleteCustomer={handleDeleteCustomer}
+              onServeCustomer={handleServeCustomer}
+              onClearActiveCustomer={() => persistActiveCustomerId(null)}
+              onOpenScanQr={() => setQrScannerState({ isOpen: true, mode: "customer" })}
+              onLinkCustomerAsBarista={handleLinkCustomerAsBarista}
+              onRedialShot={handleRedialCustomerShot}
+            />
+
+            <CustomerSummaryModal
+              isOpen={customerSummaryModal.isOpen}
+              customer={summaryTargetCustomer}
+              contextMode={customerSummaryModal.mode}
+              beans={beans}
+              profiles={allAvailableProfiles}
+              shots={shots}
+              onClose={() => setCustomerSummaryModal((prev) => ({ ...prev, isOpen: false }))}
+              onLoadUsual={(cust) => handleServeCustomer(cust, true)}
+              onOpenDirectory={() => {
+                setCustomerSummaryModal((prev) => ({ ...prev, isOpen: false }));
+                setIsCustomerDrawerOpen(true);
+              }}
+              onSignOutCustomer={() => {
+                persistActiveCustomerId(null);
+                setCustomerSummaryModal({ isOpen: false, customerId: null, mode: "profile" });
+              }}
+              onRedialShot={handleRedialCustomerShot}
+            />
+          </>
+        );
+      })()}
 
       {/* 2-Way Identity QR Scanner Modal (Camera + Emulator/Token Input) */}
       <QrScannerModal

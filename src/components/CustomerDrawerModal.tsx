@@ -8,22 +8,19 @@ import {
   Smartphone,
   Download,
   Coffee,
-  Sparkles,
   CheckCircle2,
   UserCheck,
   UserMinus,
-  RotateCcw,
   Trash2,
 } from "lucide-react";
 import {
   CUSTOMER_DRINK_STYLE_LABELS,
   CUSTOMER_MILK_LABELS,
-  computeCustomerDrinkCadence,
-  matchClosestInStockBean,
   type CustomerDrinkStyle,
   type CustomerMilkPreference,
   type CustomerProfile,
 } from "../types/customer.ts";
+import { CustomerSummaryPanel } from "./CustomerSummaryPanel.tsx";
 import type { PantaBean } from "../types/bean.ts";
 import type { ProfileItem } from "../types/profile.ts";
 import type { ShotRecord } from "../types/shot.ts";
@@ -271,16 +268,6 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
     downloadDataUrlPng(png.dataUrl, buildIdentityQrFilename(cust.fullName));
   };
 
-  const cadence = selectedCustomer ? computeCustomerDrinkCadence(selectedCustomer) : null;
-  const stockMatch = selectedCustomer
-    ? matchClosestInStockBean(selectedCustomer, beans)
-    : { matchedTags: [] };
-  const customerShots = selectedCustomer
-    ? shots
-        .filter((s) => (s.extras as any)?.customerId === selectedCustomer.id)
-        .slice(0, 6)
-    : [];
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 select-none"
@@ -407,7 +394,6 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
                 filteredCustomers.map((c) => {
                   const isSel = selectedCustomer?.id === c.id && !isEditing;
                   const isActiveGuest = c.id === activeCustomerId;
-                  const cad = computeCustomerDrinkCadence(c);
                   return (
                     <button
                       key={c.id}
@@ -435,11 +421,13 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
                       <div className="text-[10px] text-decent-muted flex items-center justify-between mt-0.5">
                         <span className="truncate">
                           {CUSTOMER_DRINK_STYLE_LABELS[c.defaultDrinkStyle]}
-                          {c.phone ? ` · ${c.phone}` : ""}
+                          {c.milkPreference !== "none"
+                            ? ` · ${CUSTOMER_MILK_LABELS[c.milkPreference]}`
+                            : ""}
                         </span>
                         {c.totalDrinksServed > 0 && (
                           <span className="font-mono text-amber-300 shrink-0 ml-1">
-                            {c.totalDrinksServed} · {cad.label}
+                            {c.totalDrinksServed} {c.totalDrinksServed === 1 ? "drink" : "drinks"}
                           </span>
                         )}
                       </div>
@@ -641,8 +629,7 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
                       )}
                     </div>
                     <div className="text-[11px] text-decent-muted mt-0.5 space-x-2">
-                      {selectedCustomer.phone && <span>{selectedCustomer.phone}</span>}
-                      <span>· {CUSTOMER_DRINK_STYLE_LABELS[selectedCustomer.defaultDrinkStyle]}</span>
+                      <span>{CUSTOMER_DRINK_STYLE_LABELS[selectedCustomer.defaultDrinkStyle]}</span>
                       {selectedCustomer.milkPreference !== "none" && (
                         <span>· {CUSTOMER_MILK_LABELS[selectedCustomer.milkPreference]}</span>
                       )}
@@ -682,56 +669,21 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
                   </div>
                 </div>
 
-                {/* Drink Cadence & Stock Summary */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="p-3 rounded-xl bg-decent-dark border border-decent-border/70">
-                    <div className="text-[10px] font-mono uppercase text-amber-300 font-bold">
-                      Drink History &amp; Cadence
-                    </div>
-                    <div className="text-sm font-bold text-white mt-1">
-                      {selectedCustomer.totalDrinksServed} drinks served
-                    </div>
-                    <div className="text-[11px] text-decent-muted">
-                      {cadence?.label || "No drinks logged yet"}
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-decent-dark border border-decent-border/70">
-                    <div className="text-[10px] font-mono uppercase text-emerald-300 font-bold flex items-center space-x-1">
-                      <Sparkles className="w-3 h-3" />
-                      <span>Cellar Match</span>
-                    </div>
-                    {stockMatch.exactBean ? (
-                      <div className="mt-1">
-                        <div className="font-bold text-white truncate">
-                          {stockMatch.exactBean.name}
-                        </div>
-                        <div className="text-[11px] text-emerald-300">
-                          Favorite in stock: {stockMatch.exactBean.remainingGrams.toFixed(0)}g
-                        </div>
-                      </div>
-                    ) : stockMatch.recommendedBean ? (
-                      <div className="mt-1">
-                        <div className="font-bold text-white truncate">
-                          {stockMatch.recommendedBean.name}
-                        </div>
-                        <div className="text-[11px] text-amber-300">
-                          Terroir match ({stockMatch.matchedTags.join(", ")})
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="text-[11px] text-decent-muted mt-1">
-                        No favorite bean / terroir match in stock
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {selectedCustomer.notes && (
-                  <div className="p-2.5 rounded-xl bg-decent-dark/70 border border-decent-border/60 text-slate-300 italic">
-                    &ldquo;{selectedCustomer.notes}&rdquo;
-                  </div>
-                )}
+                {/* Shared Privacy-Safe Drinker Summary, Preferences & History */}
+                <CustomerSummaryPanel
+                  customer={selectedCustomer}
+                  beans={beans}
+                  profiles={profiles}
+                  shots={shots}
+                  onRedialShot={
+                    onRedialShot
+                      ? (s) => {
+                          onRedialShot(s);
+                          onClose();
+                        }
+                      : undefined
+                  }
+                />
 
                 {/* Primary Serve Actions */}
                 <div className="flex flex-wrap gap-2">
@@ -783,45 +735,6 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
                     <span>{buildIdentityQrFilename(selectedCustomer.fullName)}</span>
                   </button>
                 </div>
-
-                {/* Customer Past Drinks */}
-                {customerShots.length > 0 && (
-                  <div className="space-y-1.5 pt-1">
-                    <div className="text-[10px] font-mono uppercase tracking-wider text-decent-muted">
-                      Recent Drinks for {selectedCustomer.fullName}
-                    </div>
-                    {customerShots.map((s) => (
-                      <div
-                        key={s.id}
-                        className="p-2 rounded-xl bg-decent-dark border border-decent-border/60 flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-semibold text-white truncate">
-                            {s.beanName} · {s.profileTitle}
-                          </div>
-                          <div className="text-[10px] font-mono text-decent-muted">
-                            {s.dateFormatted} · {s.actualDose.toFixed(1)}g →{" "}
-                            {s.actualYield.toFixed(1)}g
-                            {s.rating > 0 ? ` · ★ ${s.rating.toFixed(1)}` : ""}
-                          </div>
-                        </div>
-                        {onRedialShot && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onRedialShot(s);
-                              onClose();
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold flex items-center space-x-1 cursor-pointer shrink-0"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            <span>Re-Dial</span>
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
             ) : (
               <div className="h-full flex flex-col items-center justify-center text-center space-y-2 text-decent-muted">
