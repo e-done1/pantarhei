@@ -136,6 +136,7 @@ import { DeviceStatusPopover } from "./components/DeviceStatusPopover.tsx";
 import { MadballDoserModal, type MadballApplyResult } from "./components/MadballDoserModal.tsx";
 import { ScreensaverOverlay } from "./components/ScreensaverOverlay.tsx";
 import { dispatchCanvasRepaint } from "./hooks/useCanvasRepaintSignal.ts";
+import { resolveNoticeAutoDismissMs } from "./utils/uiNotice.ts";
 import {
   SETTINGS_BUNDLE_STORE_KEY,
   SETTINGS_DIRTY_EVENT,
@@ -836,6 +837,15 @@ export function App() {
   // Screensaver Configuration
   const [screensaverConfig, setScreensaverConfig] = useState<ScreensaverConfig>(() => loadScreensaverConfigFromStorage());
   const [ulNotice, setUlNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const ms = resolveNoticeAutoDismissMs(ulNotice);
+    if (!ms) return;
+    const timer = window.setTimeout(() => {
+      setUlNotice((prev) => (prev === ulNotice ? null : prev));
+    }, ms);
+    return () => window.clearTimeout(timer);
+  }, [ulNotice]);
 
   // Equipment Inventory & Active Extraction Gear Selection
   const [equipmentInventory, setEquipmentInventory] = useState<EquipmentInventory>(loadEquipmentInventory);
@@ -4322,6 +4332,8 @@ export function App() {
         processedAt: Date.now(),
       });
       setUlNotice(`Companion registered barista: ${created.name}`);
+      setIsBaristaSwitcherOpen(false);
+      setQrScannerState((prev) => ({ ...prev, isOpen: false }));
       return;
     }
 
@@ -4365,6 +4377,8 @@ export function App() {
         role: "barista",
         processedAt: Date.now(),
       });
+      setIsBaristaSwitcherOpen(false);
+      setQrScannerState((prev) => ({ ...prev, isOpen: false }));
       return;
     }
 
@@ -4391,6 +4405,8 @@ export function App() {
         processedAt: Date.now(),
       });
       setUlNotice(`Guest checked in via phone: ${created.fullName}`);
+      setIsCustomerDrawerOpen(false);
+      setQrScannerState((prev) => ({ ...prev, isOpen: false }));
       return;
     }
 
@@ -4432,6 +4448,8 @@ export function App() {
         processedAt: Date.now(),
       });
       setUlNotice(`Serving guest: ${matched.fullName}`);
+      setIsCustomerDrawerOpen(false);
+      setQrScannerState((prev) => ({ ...prev, isOpen: false }));
       return;
     }
 
@@ -4505,6 +4523,9 @@ export function App() {
         processedAt: Date.now(),
       });
       setUlNotice(`Companion checked in ${event.payload.name}`);
+      setIsBaristaSwitcherOpen(false);
+      setIsCustomerDrawerOpen(false);
+      setQrScannerState((prev) => ({ ...prev, isOpen: false }));
       return;
     }
 
@@ -4553,6 +4574,12 @@ export function App() {
         role: event.payload.role,
         processedAt: Date.now(),
       });
+      setUlNotice(
+        `Companion checked in ${resolved.barista?.name || resolved.customer?.fullName || ""}`
+      );
+      setIsBaristaSwitcherOpen(false);
+      setIsCustomerDrawerOpen(false);
+      setQrScannerState((prev) => ({ ...prev, isOpen: false }));
       return;
     }
 
@@ -5875,15 +5902,18 @@ export function App() {
 
       {/* Floating UL Compliance, Command Error, or Safety Notice (visible across both cockpit & live extraction) */}
       {ulNotice && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-300 text-xs font-medium shadow-xl backdrop-blur-md animate-fade-in flex items-center space-x-2 max-w-[90vw]">
-          <span>{ulNotice}</span>
-          <button
-            type="button"
-            onClick={() => setUlNotice(null)}
-            className="ml-2 text-amber-400 hover:text-white text-sm font-bold cursor-pointer"
-          >
-            ✕
-          </button>
+        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-[60] pointer-events-none max-w-[90vw]">
+          <div className="pointer-events-auto px-3.5 py-2 rounded-xl bg-slate-950/95 border border-amber-400/60 text-amber-200 text-xs font-medium shadow-2xl animate-fade-in flex items-center space-x-2">
+            <span>{ulNotice}</span>
+            <button
+              type="button"
+              aria-label="Dismiss notice"
+              onClick={() => setUlNotice(null)}
+              className="ml-2 p-1 -mr-1 rounded-lg text-amber-400 hover:text-white hover:bg-amber-500/20 text-sm font-bold cursor-pointer leading-none"
+            >
+              ✕
+            </button>
+          </div>
         </div>
       )}
 
