@@ -303,3 +303,22 @@ test("5. Mobile Companion & Shot Card unlock vertical scrolling cleanly", () => 
     "MobileCompanionView root container must allow vertical touch scrolling with 100dvh"
   );
 });
+
+test("6. Mobile Companion wires tactile Web Audio feedback & header mute toggle", () => {
+  const companionSrc = fs.readFileSync(path.resolve("src/components/MobileCompanionView.tsx"), "utf8");
+  for (const needle of [
+    "primeSoundEngine",
+    'playSoundEvent("button_click")',
+    'playSoundEvent("barista_load")',
+    'playSoundEvent("drinker_load")',
+    'playSoundEvent("shot_start")',
+    'playSoundEvent("shot_end")',
+    "Volume2",
+    "VolumeX",
+  ]) {
+    assert.ok(
+      companionSrc.includes(needle),
+      `MobileCompanionView must include ${needle}`
+    );
+  }
+});

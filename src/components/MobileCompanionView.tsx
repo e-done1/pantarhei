@@ -28,7 +28,18 @@ import {
   ChevronUp,
   Sparkles,
   Send,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
+import {
+  SOUND_PREFS_STORE_KEY,
+  loadSoundPreferences,
+  normalizeSoundPreferences,
+  playSoundEvent,
+  primeSoundEngine,
+  setActiveSoundPreferences,
+  type SoundPreferences,
+} from "../services/soundEngine.ts";
 import { VOICE_COMMAND_TREE, type AiVoiceInputMode } from "../types/aiConfig.ts";
 import type { VoiceChangeDiffItem } from "../utils/voiceCommandExecutor.ts";
 import type {
@@ -120,6 +131,71 @@ export const MobileCompanionView: React.FC = () => {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
+
+  // Tactile Web Audio feedback on phone (mirrors tablet sound pack/volume when available)
+  const COMPANION_SOUND_KEY = "pantarhei_companion_sound_enabled";
+  const [phoneSoundEnabled, setPhoneSoundEnabled] = useState<boolean>(() => {
+    try {
+      return typeof localStorage === "undefined" || localStorage.getItem(COMPANION_SOUND_KEY) !== "false";
+    } catch {
+      return true;
+    }
+  });
+  const [companionSoundPrefs, setCompanionSoundPrefs] = useState<SoundPreferences>(() =>
+    loadSoundPreferences()
+  );
+  const prevLiveExtractingRef = useRef<boolean | null>(null);
+
+  useEffect(() => {
+    setActiveSoundPreferences({ ...companionSoundPrefs, enabled: phoneSoundEnabled });
+  }, [companionSoundPrefs, phoneSoundEnabled]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const origin = internalOriginRef.current;
+    if (!origin) return;
+    fetch(`${origin}/api/v1/store/pantarhei/${SOUND_PREFS_STORE_KEY}`, { method: "GET" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data && typeof data === "object") {
+          setCompanionSoundPrefs(normalizeSoundPreferences(data as Partial<SoundPreferences>));
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Global gesture priming & tactile tap feedback inside Mobile Companion
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onPrime = () => primeSoundEngine();
+    const onVisChange = () => {
+      if (document.visibilityState === "visible") primeSoundEngine();
+    };
+    const onClick = (ev: MouseEvent) => {
+      const target =
+        ev.target instanceof Element
+          ? ev.target.closest('button:not(:disabled), a[href], [role="button"]:not([aria-disabled="true"])')
+          : null;
+      if (!target) return;
+      if (target.hasAttribute("data-silent-click")) return;
+      playSoundEvent("button_click");
+    };
+    document.addEventListener("pointerdown", onPrime, { capture: true, passive: true });
+    document.addEventListener("touchstart", onPrime, { capture: true, passive: true });
+    document.addEventListener("keydown", onPrime, { capture: true, passive: true });
+    document.addEventListener("visibilitychange", onVisChange);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPrime, true);
+      document.removeEventListener("touchstart", onPrime, true);
+      document.removeEventListener("keydown", onPrime, true);
+      document.removeEventListener("visibilitychange", onVisChange);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, []);
 
   // Tablet snapshots (polled while phone companion is open)
   const [catalog, setCatalog] = useState<CompanionCatalogSnapshot | null>(null);
@@ -353,6 +429,14 @@ export const MobileCompanionView: React.FC = () => {
 
   // Clear pending Verify/Rollback card cleanly if DE1 starts extracting ([D3=A])
   useEffect(() => {
+    const isExt = Boolean(live?.isExtracting);
+    const prev = prevLiveExtractingRef.current;
+    if (prev === false && isExt) {
+      playSoundEvent("shot_start");
+    } else if (prev === true && !isExt) {
+      playSoundEvent("shot_end");
+    }
+    prevLiveExtractingRef.current = isExt;
     if (live?.isExtracting && pendingVerifyBatch) {
       setPendingVerifyBatch(null);
     }
@@ -628,6 +712,11 @@ export const MobileCompanionView: React.FC = () => {
         };
         saveCompanionIdentity(confirmed);
         setIdentity(confirmed);
+        if (confirmed.role === "customer") {
+          playSoundEvent("drinker_load");
+        } else {
+          playSoundEvent("barista_load");
+        }
       } else if (!ack) {
         setStatusMessage("Registration sent to tablet — waiting for confirmation.");
       }
@@ -680,7 +769,14 @@ export const MobileCompanionView: React.FC = () => {
           internalOriginRef.current
         );
       }
-      await awaitAckOrFallback(eventId, identity);
+      const ack = await awaitAckOrFallback(eventId, identity);
+      if (ack && ack.status !== "rejected") {
+        if (checkInRole === "customer") {
+          playSoundEvent("drinker_load");
+        } else {
+          playSoundEvent("barista_load");
+        }
+      }
     } finally {
       setIsSending(false);
     }
@@ -1053,20 +1149,47 @@ export const MobileCompanionView: React.FC = () => {
               </div>
             </div>
           </div>
-          {identity && (
+          <div className="flex items-center space-x-1.5">
             <button
               type="button"
+              data-silent-click="true"
               onClick={() => {
-                clearCompanionIdentity();
-                setIdentity(null);
-                setStatusMessage(null);
+                const next = !phoneSoundEnabled;
+                setPhoneSoundEnabled(next);
+                try {
+                  localStorage.setItem(COMPANION_SOUND_KEY, next ? "true" : "false");
+                } catch {}
+                setActiveSoundPreferences({ ...companionSoundPrefs, enabled: next });
+                if (next) {
+                  primeSoundEngine();
+                  playSoundEvent("button_click", { forceEnable: true });
+                }
               }}
-              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 flex items-center space-x-1 cursor-pointer"
+              aria-label={phoneSoundEnabled ? "Mute companion sounds" : "Enable companion sounds"}
+              title={phoneSoundEnabled ? "Sound On" : "Sound Off"}
+              className={`p-1.5 rounded-lg border text-[11px] flex items-center justify-center cursor-pointer transition-colors ${
+                phoneSoundEnabled
+                  ? "bg-amber-500/15 border-amber-400/40 text-amber-300"
+                  : "bg-slate-800 border-slate-700 text-slate-400"
+              }`}
             >
-              <LogOut className="w-3 h-3" />
-              <span>Switch</span>
+              {phoneSoundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
             </button>
-          )}
+            {identity && (
+              <button
+                type="button"
+                onClick={() => {
+                  clearCompanionIdentity();
+                  setIdentity(null);
+                  setStatusMessage(null);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 flex items-center space-x-1 cursor-pointer"
+              >
+                <LogOut className="w-3 h-3" />
+                <span>Switch</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* 5-Tab Navigation Bar */}
