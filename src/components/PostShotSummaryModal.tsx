@@ -7,7 +7,10 @@ import type { CustomerProfile } from "../types/customer.ts";
 import type { PngCardConfig } from "../types/pngCardConfig.ts";
 import type { ShotRecord } from "../types/shot.ts";
 import { generateShotCardBlob } from "../services/shotCardGenerator.ts";
-import { buildShotCardShareUrl } from "../services/shotCardShare.ts";
+import {
+  buildShotCardFilename,
+  buildShotCardShareUrl,
+} from "../services/shotCardShare.ts";
 import { loadChannelSensitivity, loadGraphVisibility } from "../utils/graphAnalytics.ts";
 import { inferStepExitReasons } from "../utils/shotComparison.ts";
 import {
@@ -235,6 +238,11 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
 
   // Instant EY% Calculator: EY% = (Yield * TDS) / Dose
   const calculatedEy = dose > 0 && tds > 0 ? ((finalYield * tds) / dose).toFixed(2) : "—";
+
+  const shotCardFilename = useMemo(
+    () => buildShotCardFilename(bean?.name || "shot", shotTimestamp ?? Date.now()),
+    [bean?.name, shotTimestamp]
+  );
 
   const handleClose = () => {
     if (onUpdateShot && isDirty) {
@@ -479,11 +487,11 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
           setCardDataUrl(dataUrl);
         }
 
-        // 3. Generate high-contrast scannable QR Code PNG DataURL pointing directly to Decaid Gateway URL
+        // 3. Generate high-contrast scannable QR Code PNG DataURL (ECC "L" keeps modules larger & easier to scan)
         const qrUrl = await QRCode.toDataURL(directPngUrl, {
           margin: 2,
-          width: 320,
-          errorCorrectionLevel: "M",
+          width: 400,
+          errorCorrectionLevel: "L",
           color: {
             dark: "#000000",
             light: "#ffffff",
@@ -542,7 +550,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     if (!cardDataUrl) return;
     const link = document.createElement("a");
     link.href = cardDataUrl;
-    link.download = `shot_card_${Date.now()}.png`;
+    link.download = shotCardFilename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -568,7 +576,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 select-none">
-      <div className="w-[860px] max-w-[95vw] max-h-[94vh] overflow-y-auto rounded-3xl bg-decent-surface border border-decent-border shadow-2xl p-5 flex flex-col justify-between">
+      <div className="w-[900px] max-w-[96vw] max-h-[94vh] overflow-y-auto rounded-3xl bg-decent-surface border border-decent-border shadow-2xl p-5 flex flex-col justify-between">
         {/* Top Section: Header + Core Metrics (Left) & Large Scannable QR (Top-Right) */}
         <div className="flex flex-col sm:flex-row items-stretch justify-between gap-3.5 border-b border-decent-border/60 pb-3">
           <div className="flex-1 min-w-0 flex flex-col justify-between gap-2.5">
@@ -660,8 +668,8 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
           </div>
 
           {/* Large Top-Right Scannable QR Code */}
-          <div className="shrink-0 sm:w-[196px] rounded-2xl bg-decent-dark/90 border border-decent-border/70 p-2.5 flex flex-col items-center justify-center gap-1.5">
-            <div className="w-40 h-40 bg-white p-2 rounded-xl shadow-lg flex items-center justify-center shrink-0">
+          <div className="shrink-0 sm:w-[232px] rounded-2xl bg-decent-dark/90 border border-decent-border/70 p-2.5 flex flex-col items-center justify-center gap-1.5">
+            <div className="w-[200px] h-[200px] bg-white p-2.5 rounded-xl shadow-lg flex items-center justify-center shrink-0">
               {qrDataUrl ? (
                 <img
                   src={qrDataUrl}
@@ -994,7 +1002,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
           {/* Desktop / Tablet Direct Download Button */}
           <div className="flex items-center space-x-2.5 shrink-0">
             <span className="text-[9.5px] text-decent-muted font-mono hidden sm:inline">
-              latest_shot.png (1200×675)
+              {shotCardFilename} (1200×675)
             </span>
             <button
               type="button"

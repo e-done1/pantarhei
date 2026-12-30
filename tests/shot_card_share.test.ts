@@ -58,7 +58,7 @@ test("shotCardShare: buildShotCardFilename produces safe png filename", () => {
   const ts = new Date(2026, 11, 10, 19, 50).getTime();
   assert.equal(
     buildShotCardFilename("El Diviso (Pink Bourbon)!", ts),
-    "pantarhei_el_diviso_pink_bourbon_20261210_1950.png"
+    "El_Diviso_Pink_Bourbon_10_12_2026.png"
   );
 });
 

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { generateShotCardBlob } from "../src/services/shotCardGenerator.ts";
+import { buildShotCardFilename } from "../src/services/shotCardShare.ts";
 import { DEFAULT_PNG_CARD_CONFIG } from "../src/types/pngCardConfig.ts";
 import type { TelemetryPoint } from "../src/services/telemetrySimulator.ts";
 
@@ -154,12 +155,29 @@ test("PostShotSummaryModal enlarges QR in top-right and App closes summary on sh
   );
   const appSrc = fs.readFileSync(path.join(root, "src/App.tsx"), "utf8");
 
-  assert.equal(/width:\s*320/.test(modalSrc), true);
+  assert.equal(/width:\s*400/.test(modalSrc), true);
   assert.equal(/margin:\s*2/.test(modalSrc), true);
-  assert.equal(modalSrc.includes("w-40 h-40"), true);
+  assert.equal(/errorCorrectionLevel:\s*"L"/.test(modalSrc), true);
+  assert.equal(modalSrc.includes("w-[200px] h-[200px]"), true);
   assert.equal(modalSrc.includes('imageRendering: "pixelated"'), true);
   assert.equal(modalSrc.includes("Scan for Shot PNG"), true);
+  assert.equal(modalSrc.includes("buildShotCardFilename"), true);
 
   assert.equal(appSrc.includes("wasMachineActiveRef"), true);
   assert.equal(appSrc.includes("showSummaryModal && !isExtracting"), true);
+});
+
+test("buildShotCardFilename formats <bean_name>_<dd>_<mm>_<yyyy>.png", () => {
+  assert.equal(
+    buildShotCardFilename("El Diviso", new Date(2026, 11, 30, 14, 5).getTime()),
+    "El_Diviso_30_12_2026.png"
+  );
+  assert.equal(
+    buildShotCardFilename("Worka Sakaro / Washed!", new Date(2026, 0, 5, 8, 0).getTime()),
+    "Worka_Sakaro_Washed_05_01_2026.png"
+  );
+  assert.equal(
+    buildShotCardFilename("", new Date(2026, 5, 9).getTime()),
+    "shot_09_06_2026.png"
+  );
 });

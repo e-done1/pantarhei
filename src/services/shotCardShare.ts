@@ -404,15 +404,16 @@ export function resolveShotCardGatewayBaseUrl(
 }
 
 export function buildShotCardFilename(coffeeName: string, timestamp: number): string {
-  const slug = String(coffeeName || "shot")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .slice(0, 32) || "shot";
+  const slug =
+    String(coffeeName || "shot")
+      .trim()
+      .replace(/[^a-zA-Z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 40) || "shot";
   const dt = new Date(Number.isFinite(timestamp) ? timestamp : Date.now());
   const pad = (n: number) => String(n).padStart(2, "0");
-  const datePart = `${dt.getFullYear()}${pad(dt.getMonth() + 1)}${pad(dt.getDate())}_${pad(dt.getHours())}${pad(dt.getMinutes())}`;
-  return `pantarhei_${slug}_${datePart}.png`;
+  const datePart = `${pad(dt.getDate())}_${pad(dt.getMonth() + 1)}_${dt.getFullYear()}`;
+  return `${slug}_${datePart}.png`;
 }
 
 function normalizeEnjoymentRating(rawEnjoyment: unknown): number {
