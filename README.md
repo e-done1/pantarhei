@@ -1,10 +1,10 @@
 # PantaRhei
 
-**PantaRhei** (`v1.1.4`) is a high-craft, data-intensive Decaid web UI skin for Decent Espresso **DE1** and **Bengle** machines. Built for home espresso enthusiasts, specialty coffee bars, roasters, and profile developers, it brings together 60 FPS live extraction physics, a Hybrid Step Trigger Progression Legend (`>bars`, `ml/s`, `g →`), a Split-Pane Shot History Studio & 2–5 shot overlay comparator, percentage-based Reference Deviation Alerts, an Option C precision ruler slider with Smart Grind clustering, a 5-pack offline Tactile Sound Library, multi-barista & drinker (customer) profiles with two-way QR & LAN phone companion check-in, 20 illustrated Coffee Dojo & Zen Master avatars, AI voice cockpit control with instant rollback, multi-step drink workflows, cold-storage Bean Cellar physics, Light & Dark themes, independent shot-card PNG studio controls, and full ecosystem interoperability.
+**PantaRhei** (`v1.1.4`) is a high-craft, data-intensive Decaid web UI skin for Decent Espresso **DE1** and **Bengle** machines. Built for home espresso enthusiasts, specialty coffee bars, roasters, and profile developers, it brings together 60 FPS live extraction physics, a Hybrid Step Trigger Progression Legend (`>bars`, `ml/s`, `g →`), a Split-Pane Shot History Studio & 2–5 shot overlay comparator, percentage-based Reference Deviation Alerts, an Option C precision ruler slider with Smart Grind clustering, a 5-pack offline Tactile Sound Library, multi-barista & drinker (customer) profiles with privacy-safe summary cards and **role-gated LAN phone companion** (`Check-In`, `My Drinks`, 5 barista tabs, and **`Admin`** console with backups & phone links), an Android **Install App** prompt & enhanced native APK, **Madball MD1** Bluetooth single-doser integration, 20 illustrated Coffee Dojo & Zen Master avatars, AI voice cockpit control with instant rollback, multi-step drink workflows, cold-storage Bean Cellar physics, Light & Dark themes, independent shot-card PNG studio controls, update-proof persistence with 3-tier backups, and full ecosystem interoperability.
 
 ### Video Walkthroughs
 - **[PantaRhei Cockpit & Workflow Demo (1:28)](https://youtu.be/P0oZ5_JNgFs)** — Two-way QR barista & drinker check-in, `-45°C` deep-freeze aging math, live Peony/Flow extraction, post-shot summary, and settings tour.
-- **[Mobile Companion Walkthrough (0:36)](https://youtu.be/a_9yHD7cP44)** — 5-tab LAN phone companion (`Check-In`, `Planner`, `Live`, `Beans`, `Transfer`), voice cockpit control, and bag photo capture.
+- **[Mobile Companion Walkthrough (0:36)](https://youtu.be/a_9yHD7cP44)** — Role-gated LAN phone companion (`Check-In`, `My Drinks`, `Planner`, `Live`, `Beans`, `Transfer`, `Admin`), voice cockpit control, and bag photo capture.
 
 ---
 
@@ -26,29 +26,37 @@
 | :---: | :---: |
 | ![Light Theme & Drink Workflow Runner](screenshots/13_light_theme_and_drink_workflow.png) | ![Live Extraction Dashboard](screenshots/02_live_extraction_telemetry.png) |
 
-| Post-Shot Summary & Instant QR Sharing | Barista Switcher Sheet (Top Frequent Baristas) |
+| Post-Shot Summary & Enlarged Top-Right QR (`+25%`) | Barista Switcher Sheet & Enlarged Companion QR |
 | :---: | :---: |
-| ![Post-Shot Sensory Evaluation & QR Card](screenshots/03_post_shot_summary_modal.png) | ![Barista Switcher Sheet](screenshots/14_barista_switcher_sheet.png) |
+| ![Post-Shot Sensory Evaluation & Enlarged QR Card](screenshots/03_post_shot_summary_modal.png) | ![Barista Switcher Sheet & Companion QR](screenshots/14_barista_switcher_sheet.png) |
 
-| Barista Editor: 12 Coffee Dojo & 8 Zen Master Avatars | Customer (Drinker) Taste Memory, Cadence & QR |
+| Drinker Summary Card, History Match & Guest Switcher | Customer (Drinker) Directory, Privacy & QR |
 | :---: | :---: |
-| ![Barista Editor & Coffee Dojo Avatars](screenshots/14b_barista_editor_dojo_avatars.png) | ![Customers Drawer & Taste Memory](screenshots/15_customer_drawer_and_qr.png) |
+| ![Drinker Profile Summary & Guest Switcher](screenshots/25_customer_summary_and_switcher.png) | ![Customers Drawer, Admin Phone Privacy & Taste Memory](screenshots/15_customer_drawer_and_qr.png) |
 
-| Tablet Front-Camera 2-Way QR Scanner | Mobile Companion (`?view=companion`): AI Voice & Shared ID QR |
+| Barista Editor: 12 Coffee Dojo & 8 Zen Master Avatars | Tablet QR Scanner (Camera-Only Fallback) |
 | :---: | :---: |
-| ![Tablet 2-Way QR Scanner Modal](screenshots/16_tablet_qr_scanner_modal.png) | ![Mobile Companion Check-In & AI Voice Tree](screenshots/20_mobile_companion_checkin_voice.png) |
+| ![Barista Editor & Coffee Dojo Avatars](screenshots/14b_barista_editor_dojo_avatars.png) | ![Tablet QR Scanner Open Camera Fallback](screenshots/16_tablet_qr_scanner_modal.png) |
+
+| Mobile Companion (`?view=companion`): Admin, Install Banner & Voice | Mobile Companion Roles: Drinker, Admin & Barista |
+| :---: | :---: |
+| ![Mobile Companion Check-In, Admin Badge, Install Banner & Voice Tree](screenshots/20_mobile_companion_checkin_voice.png) | ![Mobile Companion Role Views](screenshots/26_mobile_companion_roles_and_admin.png) |
 
 | Mobile Companion: Beans Cellar Camera & AI Label Scan | Settings: AI & Voice Hub, Safe Tool Permissions & APK QR |
 | :---: | :---: |
 | ![Mobile Companion Beans & Bag Scanner](screenshots/21_mobile_companion_beans_scanner.png) | ![Settings AI & Voice Tab](screenshots/17_settings_ai_and_voice.png) |
 
-| Settings: Independent Shot Card PNG Studio | Settings: Barista Roster & Admin Management |
+| Settings: Shot Card PNG Studio (`92×92` Medallion) | Settings: Backup & Sync, `.zip` Archive & KV Restore Points |
 | :---: | :---: |
-| ![Settings Shot Card PNG Tab](screenshots/18_settings_shot_card_png.png) | ![Settings Baristas Tab](screenshots/19_settings_baristas_management.png) |
+| ![Settings Shot Card PNG Tab](screenshots/18_settings_shot_card_png.png) | ![Settings Backup & Server Restore Points](screenshots/27_settings_backup_and_restore_points.png) |
 
-| Bean Cellar: Weights, Single Doses & SCA Score | Recent Profiles (Editable) & A–Z Library |
+| Settings: Barista Roster & Admin Management | Bean Cellar: Weights, Single Doses & Madball MD1 |
 | :---: | :---: |
-| ![Specialty Bean Inventory & Rest Tracking](screenshots/04_bean_management.png) | ![Recent Profiles & A–Z Decaid Library](screenshots/05_profile_library.png) |
+| ![Settings Baristas Tab](screenshots/19_settings_baristas_management.png) | ![Specialty Bean Inventory & Madball MD1 Dosing](screenshots/04_bean_management.png) |
+
+| Madball MD1 Single-Dose Station & Auto-Batch Tally | Recent Profiles (Editable) & A–Z Library |
+| :---: | :---: |
+| ![Madball MD1 Single-Doser Station](screenshots/28_madball_md1_single_doser.png) | ![Recent Profiles & A–Z Decaid Library](screenshots/05_profile_library.png) |
 
 | Machine Maintenance & Pairing | Equipment & Puck Prep Routine |
 | :---: | :---: |
@@ -58,9 +66,9 @@
 | :---: | :---: |
 | ![DE1 Connection & Setup Wizard](screenshots/10_de1_connection_modal.png) | ![Simplicity Mode & 4 Quick-Shot Presets](screenshots/11_simplicity_mode_presets.png) |
 
-| Preset Recipe Editor (`±0.1` / `±1` Toggle) | |
+| Preset Recipe Editor (`±0.1` / `±1` Toggle) | Light/Dark Theme Split Overview |
 | :---: | :---: |
-| ![Simplicity Preset Editor](screenshots/12_simplicity_preset_editor.png) | |
+| ![Simplicity Preset Editor](screenshots/12_simplicity_preset_editor.png) | ![Light and Dark Theme Split](screenshots/commons_light_dark_split.png) |
 
 ---
 
@@ -81,34 +89,43 @@
 ### 2. Customers (Drinkers), Taste Memory & Unified Shared Identity (`pr:p:<id>`)
 - **Phone & Full-Name Instant Search**: Tap the emerald **Customers (Drinkers)** button above the Barista button to search drinkers instantaneously by phone number (normalized digits) or full name/nickname (diacritic-insensitive NFD matching).
 - **Adaptive Drink Cadence & Taste Memory**: Tracks each drinker's favorite drink style (`Flat White`, `Espresso`, `Americano`, `Cortado`, etc.), milk preference (`Oat`, `Whole`, `Almond`, etc.), notes, recipe overrides (dose/yield), preferred beans & profiles, total drinks served, and automatic cadence calculation (**cups/day**, **cups/week**, or **cups/month** based on history span).
-- **Live Bean Cellar Stock & Terroir Matcher**: When inspecting a customer, PantaRhei checks whether their favorite bean is in stock (`> 0g`); if depleted/archived, it ranks in-stock Bean Cellar bags matching their `preferredTerroirTags` (origin, process, tasting notes).
+- **Live Bean Cellar Stock & 3-Tier Drink-History Matcher**: When inspecting a drinker, PantaRhei checks whether their explicit favorite bean is in stock (`> 0g`); if depleted/archived, it ranks in-stock Bean Cellar bags matching their `preferredTerroirTags`, and falls back to **Tier-3 drink-history matching** from their past shots so returning guests always get a smart in-stock recommendation.
+- **Privacy-Safe Drinker Summary Modal & Full Guest Switching (`CustomerSummaryModal`)**: Registering, checking in, or tapping the active Guest pill opens a centered summary card showing member-since date, last visit, drink cadence, preferences, Cellar match, and recent pulls with 1-tap `Re-Dial`. **Phone numbers are strictly hidden on shared views and revealed only when the active Barista has `Admin` rights** (both on the tablet and in the phone's `Admin` tab). A top toolbar provides instant guest switching (`Add Guest`, inline `Phone QR`, `Scan QR`, `Search Guests`, and quick-switch pills) without accidental sign-out.
 - **Two Check-In Modes & Shared Person QR (`pr:p:<id>`)**:
   - **`Serve & Load Their Usual`**: Sets the active customer banner and immediately loads their favorite coffee, profile/workflow combo, and dose/yield overrides.
   - **`Serve Only`**: Attributes upcoming pulls to the drinker while keeping the currently loaded recipe intact.
   - **Shared Barista + Drinker ID**: Because many home espresso baristas are also drinkers, a single **1-tap Link as Barista / Link as Customer** action unifies both records under one **Shared Person QR (`pr:p:<id>`)** so one badge works for both roles.
 
-### 3. Two-Way QR Identification & 5-Tab LAN Mobile Companion (`?view=companion`)
+### 3. Two-Way QR Identification & Role-Based LAN Mobile Companion (`?view=companion`)
 PantaRhei supports **two-way QR workflows** directly over your local Wi-Fi network without internet access or exposing raw LAN IP addresses in phone UI screens:
 
-- **Direction A — Scan QR by Tablet (Front Camera):**
-  - Tap **Scan QR** in the Barista Switcher or Customer Drawer to open the tablet front-camera scanner (uses Chromium `BarcodeDetector` with universal `jsQR` fallback plus an interactive **Emulator / Manual QR Simulate** box).
-  - Scanning `pr:u:<id>` switches the active Barista; `pr:c:<id>` loads or assigns the Customer; scanning a Shared Person QR (`pr:p:<id>`) lets you choose **Barista** or **Drinker** in 1 tap.
-- **Direction B — Scan QR by Phone (LAN Mobile Companion & Registration):**
+- **Direction A — Scan QR by Tablet (Camera-Only Fallback in Decaid WebView):**
+  - Tap **Scan QR** in the Barista Switcher, Customer Drawer, or Drinker Summary to open the scanner (uses Chromium `BarcodeDetector` with universal `jsQR` fallback plus an interactive **Emulator / Manual QR Simulate** box). Inside Decaid's WebView where live `getUserMedia` is restricted, it switches cleanly to a camera-only **`Open Camera`** capture button (`accept="image/*" capture`) with a **Front / Rear** toggle and zero clutter error banners.
+  - Enlarged, high-scannability QR codes are used across Guest, Barista, Personal ID, Last Shot Summary (`+25%`), and Settings modals. Scanning `pr:u:<id>` switches the active Barista; `pr:c:<id>` loads or assigns the Customer; scanning a Shared Person QR (`pr:p:<id>`) lets you choose **Barista** or **Drinker** in 1 tap.
+- **Direction B — Scan QR by Phone (LAN Mobile Companion, PWA Install & Tactile Audio):**
   - Scan the **Phone Companion Setup QR** from the Barista Editor, Customer Drawer, or Switcher to open `?view=companion` on your smartphone over LAN.
+  - **Android Install App Banner & PWA Manifest**: Supporting Android phones display an **Install PantaRhei App** banner backed by `public/companion-manifest.webmanifest` (`beforeinstallprompt` 1-tap install, APK download fallback when staged, or Chrome *Add to Home screen* tip). Includes tactile Web Audio tap feedback with a header mute toggle mirroring your tablet sound preferences.
   - **Register or Check In**: New users enter their name, optional PIN/phone/usual drink, pick an illustrated **Coffee Dojo** or **Zen Master** badge (or crop a phone photo), and choose **Both (Barista + Drinker)**, **Barista only**, or **Drinker only**—creating the account on the tablet immediately and persisting a device recognition cookie (`pr_companion_id`) plus session nonce so future check-ins are 1-tap.
-- **Full 5-Tab Phone Experience**:
-  1. **`Check-In`**: Displays your personal scannable QR badge (`pr:p:<id>` / `pr:u:<id>` / `pr:c:<id>`) alongside 1-tap wireless **As Barista / As Drinker / Both** check-in and profile registration.
-  2. **`Planner`**: Remote shot planner to stage the next coffee bean, DE1 extraction profile, dose, yield, grind setting, and drink workflow (`PUT /api/v1/workflow` via tablet relay—automatically locked during active shots).
-  3. **`Live`**: Real-time **read-only** shot monitor plotting pressure, flow, weight, temperature, and live mini curves while keeping **Start / Stop strictly on the DE1 and tablet for UL safety**. Transitions seamlessly into **Post-Shot Review** (rating, TDS%, tasting tags, barista notes).
-  4. **`Beans`**: Browse active Bean Cellar bags, add or edit lots, snap cropped **Front Label** bag thumbnails, or attach **Back Label** photos for optional **AI Read Bag** form pre-fill.
-  5. **`Transfer`**: Two-way sharing hub—upload `.json` / `.tcl` profiles straight from your phone into Decaid, search/view/export shot records, share/email JSON data, or inspect incoming tablet backup packages (`?tab=transfer&tx=...`).
+- **Role-Gated Tabs (`companionRoles.ts`)**:
+  - **Unregistered**: **`Check-In`** only (no Voice Control).
+  - **Drinker-Only**: **`Check-In`** (with inline **Edit My Drinker Profile**) + **`My Drinks`** (personal shot history filtered to the drinker) — no Voice Control or bar management tabs.
+  - **Barista**: Full **5 barista tabs** (`Check-In`, `Planner`, `Live`, `Beans`, `Transfer`) + Voice Control (no `Admin` tab or drinker phone numbers).
+  - **Admin Barista**: Adds the 6th **`Admin`** tab (first barista by default, or reassigned via `Make Admin`) with **Settings-Only JSON** & **Full JSON** backup Download/Email (secrets scrubbed), 1-tap **Full Decaid Archive (`.zip`)**, and a searchable **Drinkers Directory** with clickable `tel:` phone links.
+- **Companion Tab Highlights**:
+  1. **`Check-In`**: Displays your enlarged personal scannable QR badge (`pr:p:<id>` / `pr:u:<id>` / `pr:c:<id>`) alongside 1-tap wireless **As Barista / As Drinker / Both** check-in, profile registration, and drinker self-edit.
+  2. **`My Drinks`** *(Drinkers)*: Searchable history of the signed-in drinker's own pulls with recipe details, ratings, and tasting notes.
+  3. **`Planner`**: Remote shot planner to stage the next coffee bean, DE1 extraction profile, dose, yield, grind setting, and drink workflow (`PUT /api/v1/workflow` via tablet relay—automatically locked during active shots).
+  4. **`Live`**: Real-time **read-only** shot monitor plotting pressure, flow, weight, temperature, and live mini curves while keeping **Start / Stop strictly on the DE1 and tablet for UL safety**. Transitions seamlessly into **Post-Shot Review** (rating, TDS%, tasting tags, barista notes).
+  5. **`Beans`**: Browse active Bean Cellar bags, add or edit lots, snap cropped **Front Label** bag thumbnails, or attach **Back Label** photos for optional **AI Read Bag** form pre-fill.
+  6. **`Transfer`**: Two-way sharing hub—upload `.json` / `.tcl` profiles straight from your phone into Decaid, search/view/export shot records, share/email JSON data, or paste a short transfer code in the **"Receive Staged Backup from Tablet"** card (with horizontal auto-scrolling input) to fetch a backup staged from *Tablet Settings → Backup → Phone Transfer QR*.
+  7. **`Admin`** *(Admin Barista only)*: Download or email Settings-Only / Full JSON backups, grab the Full Decaid Archive (`.zip`), and search the full Drinkers Directory including clickable `tel:` phone numbers.
 
 ### 4. AI Voice Cockpit Control, Verify / Rollback & Companion Wrapper
 - **Tablet-Only API Key Security**: Paste a Google Gemini API key (`AIza...`)—or configure a **Custom / Local OpenAI-Compatible Endpoint** (e.g., LM Studio on your LAN)—in **Settings → AI & Voice**. Keys are stored strictly on the tablet, sent only via HTTP headers (`x-goog-api-key` or `Authorization: Bearer`), and scrubbed automatically from all JSON backups, Decaid KV relays, and phone companion URLs.
 - **Strict UL Hardware Safety & Tool Permissions**: Exposed AI function calls (`GEMINI_COCKPIT_TOOL_DECLARATIONS`) can switch profiles, select beans, edit dose/yield/grind, switch baristas, serve customers, stage drink workflows, set milk steam presets, adjust hot water settings, and navigate views—but can **never** trigger `startEspresso`, `startSteam`, `startWater`, `startFlush`, or `stop`. Each tool can be toggled individually alongside a **Daily Request Limit**.
 - **Natural Commands + Phone Voice Command Subject Tree**: Say or dictate multi-intent commands in English or Hebrew—such as *"Make a Flat White for Maya"* or *"Change coffee to El Diviso, dose 18.5, yield 38"*. An expandable **Voice Commands Tree** directly below the mic bar shows every enabled capability by subject.
 - **Apply Immediately + 1-Tap Verify / Cancel (Rollback)**: Voice changes apply live to the cockpit and push to DE1 immediately while displaying a **Verify / Cancel (Rollback)** card on your phone with exact before → after diffs (`Dose: 18.0g → 18.5g`, `Customer: Walk-in → Maya Cohen`, etc.). Tapping **Cancel / Rollback** atomically restores both tablet UI state and DE1 hardware workflow; starting an extraction auto-commits the snapshot.
-- **Dual Capture Modes & Native Android Wrapper APK (`companion-android/`)**: Toggle between **Direct Audio → Gemini Multimodal** (great for specialty roaster names & Hebrew/English speech) and **Phone STT → LLM Text**. Because Android Chrome blocks `getUserMedia` mic capture over plain LAN `http://`, **Settings → AI & Voice** provides a scannable **Android Companion APK QR** that installs the tiny Kotlin WebView wrapper (`MainActivity.kt`) bridging native mic recording, hardware speech recognition, full-resolution `FileProvider` camera capture, and TTS feedback over plain Wi-Fi.
+- **Dual Capture Modes & Native Android Wrapper APK (`companion-android/`)**: Toggle between **Direct Audio → Gemini Multimodal** (great for specialty roaster names & Hebrew/English speech) and **Phone STT → LLM Text**. Because Android Chrome blocks `getUserMedia` mic capture over plain LAN `http://`, **Settings → AI & Voice** provides a scannable **Android Companion APK QR** that installs the tiny Kotlin WebView wrapper (`MainActivity.kt`) bridging native mic recording, hardware speech recognition, full-resolution `FileProvider` camera capture, TTS feedback, **`tel:` dialer forwarding** (`Intent.ACTION_DIAL`), **LAN HTTP `MediaStore.Downloads` saving** (for `.json` / `.zip` exports via `downloadUrlToDevice` & `setDownloadListener`), and **`FileProvider` Share/Email file attachments** (`saveTextFile`) over plain Wi-Fi.
 - **iPhone Safari & Apple Shortcuts (`"Hey Siri"`)**: Dedicated card inside **Settings → AI & Voice** generates copyable **Tablet Inbox URL**, **`POST` JSON template**, and **Ack URL** steps so iPhone users can trigger hands-free `"Hey Siri, Panta Rhei"` voice cockpit commands via Apple Shortcuts over plain LAN Wi-Fi.
 
 ### 5. Multi-Step Drink Workflows, Milk Pitcher Steam Timers & Combos
@@ -122,7 +139,7 @@ PantaRhei supports **two-way QR workflows** directly over your local Wi-Fi netwo
 - **Cross-Device Decaid KV Store Persistence (`decaidStore`)**: Preferences, baristas, customers, PNG config, workflows, presets, AI non-secret preferences, and Smart Grind Memory persist through Decaid's `/api/v1/store/pantarhei/*` REST endpoints with synchronous `localStorage` fallback.
 - **Independent Shot Card PNG Studio (`Settings → Shot Card PNG`)**:
   - Set the PNG export theme (**Dark PNG** or **Light PNG**) independently from your live cockpit theme.
-  - Choose graphic overlays (**Minimal**, **Coffee Emblem**, **Telemetry Grid**, **Cafe Banner**), customize top banner text, toggle the *"PantaRhei"* wordmark, upload a **Bottom-Right Logo Watermark** (resized cleanly below plot lines with adjustable opacity), toggle **Barista Name & Enlarged `26×26px` Avatar Badge** (synced to `?view=shot-card` QR links via `&ba=`) and **Customer Name** pills (`For: <First/Full Name>`—phone numbers never exported), choose which curve series and channeling sensitivity render in PNG/QR shares, and inspect a live 1200×675 preview.
+  - Choose graphic overlays (**Minimal**, **Coffee Emblem**, **Telemetry Grid**, **Cafe Banner**), customize top banner text, toggle the *"PantaRhei"* wordmark, upload a **Bottom-Right Logo Watermark** (resized cleanly below plot lines with adjustable opacity), toggle **Barista Name & Crisp `92×92` Circular Avatar Medallion** (aspect-preserved center crop with stepped downsampling, synced to `?view=shot-card` QR links via `&ba=`) and **Customer Name** pills (`For: <First/Full Name>`—phone numbers never exported), choose which curve series, step triggers, and channeling sensitivity render in PNG/QR shares, and inspect a live 1200×675 preview. Exported PNG files automatically use `<bean_name>_<dd>_<mm>_<yyyy>.png`, and the Post-Shot Summary modal places an enlarged **`+25%` QR (`200×200px`)** at top-right while auto-closing whenever a new extraction starts (including GHC button press).
 
 ### 7. Split-Pane Shot History Studio & 2–5 Shot Overlay Comparator
 - **Master-Detail History Studio**: Browse shots in a compact or card-density list grouped by **All**, **Day**, or **Bean**, paired with a live **Dial-In KPI Strip** (`N shots · Avg Xs · Avg EY% · Best ★ @ Grind`), 1-tap **`Compare Last 3`** shortcut, touch-safe search, quick filters (`Active Bean`, `Golden ★`, `9.0+`, `Clean`, `Channeled`, `My Shots`), and collapsible advanced facets.
@@ -156,8 +173,9 @@ PantaRhei supports **two-way QR workflows** directly over your local Wi-Fi netwo
 ### 11. Equipment, Coffee Bean Cellar, Backups & Maintenance
 - **Equipment & Cold Storage Catalog**: Track Grinders, Burrs, Baskets, Scales, Tampers, Distributors, WDT, RDT, and Freezers (including `-18°C` 12× and `-40°C` 50× physiological rest-aging physics), written to every shot and synced with **DYE2** (`dye2.reaplugin`) and **Visualizer.coffee**.
 - **Coffee Bean Cellar**: Multi-bag lot tracking with FIFO/batch rollover, Single-Dose canister count tracking & consistency warnings, SCA score badges (`50–100`), cloned-lot workflow, and bag photo thumbnails.
+- **Madball MD1 Bluetooth Single-Doser (`madball-md1.reaplugin`)**: Dedicated Decaid plugin (`madball-md1.reaplugin.zip` included in GitHub Releases) and in-app **Single-Dose Station** accessible from undosed Bean Cellar bags and the Hardware popover. Supports **1 Tube** (single dose), **Set # Tubes** (auto-batch until N tubes), and **Full Bag** (auto-dose until depleted), separate **KWN scale** and **ADC feedrate** calibration, slow-feed threshold and overshoot/preference tuning, live WebSocket weight tally, and automatic portion updates back into the coffee bag record.
 - **Guided Cleaning & Descale Assistant & Firmware Monitoring**: Step-by-step cleaning/descale workflows with tablet safety warnings & SVG diagrams, initial-setup red-dot onboarding indicators for Gear/Maintenance/Baristas/Customers, plus live Decaid software & DE1 firmware version checks across `Stable`, `Beta`, and `Nightly` channels.
-- **Safe Deduplicated Backups & Cross-Device Push**: Settings-only or Full JSON export (with rolling auto-backups, optional customer phone anonymization, strict secret/key scrubbing, barista PIN/drink-count safe merge, direct LAN push, and phone QR backup transfer).
+- **Update-Proof Persistence & 3-Tier Deduplicated Backups**: Dose, Desired Yield, Baristas (with immutable QR IDs), Drinkers, sound prefs, theme, equipment, and all PantaRhei settings persist across skin and Decaid updates via Decaid KV (`decaidStore`). Backups cover three tiers: (1) **Settings-Only or Full JSON** (rolling auto-backups, optional phone anonymization, strict secret/PIN scrubbing, safe merge, LAN push, and phone transfer QR); (2) **Server-Side Decaid KV Settings Restore Points** (up to 5 timestamped snapshots in `settings_snapshots_v1`); and (3) **1-Click Full Decaid Archive (`.zip`)** export/import (`store.json` + shots, beans, profiles, steams, grinders, and settings).
 
 ---
 
@@ -168,15 +186,15 @@ Settings uses a 2-row, 10-tab navigation bar organized into:
 | Row | Tab | What You Configure |
 | :---: | :--- | :--- |
 | **Row 1** | **Appearance** | Cockpit Light/Dark theme default, Home Cafe Banner title/subtitle/alignment/typography (with 68px height-fit monitor), clock color palettes, fluid ambient shader toggle, **Reference Envelope & `%` Deviation Alerts** defaults (`Strict / Normal / Relaxed`, custom `%` sliders, Live Audio Cue), and **Tactile Sound Library** (5 offline packs, master volume, per-event overrides & previews). |
-| **Row 1** | **Shot Card PNG** | Independent Dark/Light PNG export theme, graphic overlay style, custom banner text, `"PantaRhei"` branding toggle, bottom-right logo watermark + opacity, Barista/Customer attribution toggles, graph lines/sensitivity, and live 1200×675 preview. |
+| **Row 1** | **Shot Card PNG** | Independent Dark/Light PNG export theme, graphic overlay style, custom banner text, `"PantaRhei"` branding toggle, bottom-right logo watermark + opacity, Barista (`92×92` circular medallion) / Customer attribution toggles, graph lines, step triggers, sensitivity, and live 1200×675 preview. |
 | **Row 1** | **Baristas** | Full barista roster management (`Add`, `Edit`, `Switch`, `Delete`, `Make Admin`), Coffee Dojo (12) & Zen Master (8) avatars + photo cropper, 4-digit PIN setup, startup policy (`Remember Last` vs `Fixed Default`), and QR badges. |
-| **Row 1** | **Customers** | Customer (drinker) quick management, phone/name search, anonymization option for backups, drink counts, and Companion/ID QR generation. |
+| **Row 1** | **Customers** | Customer (drinker) directory management, phone/name search, Admin-only private phone visibility, anonymization option for backups, drink counts, and Companion/ID QR generation. |
 | **Row 1** | **Screensaver** | Inactivity timeout, bundled monochromatic wallpaper collection (*thanks to **Jeremy Clark***), local custom image folder picker (IndexedDB cached), brightness dimming, image fit mode, and anti-burn-in drifting clock zones. |
 | **Row 2** | **Equipment** | Global hardware catalog across 9 gear & freezer categories (with per-barista personal overrides vs. Admin global mutations and `/api/v1/grinders` sync). |
 | **Row 2** | **Pairing** | Decaid Gateway host/port connection, DE1 hardware status, Firmware & Software release channel (`Stable`/`Beta`/`Nightly`) & updates, Maintenance clean/descale intervals, and Bluetooth Scale scan/pair/power mode. |
-| **Row 2** | **Plugins** | Decaid native plugin toggles, **Describe Your Espresso (DYE2)** dashboard sync, and **Visualizer.coffee** upload settings & token configuration. |
-| **Row 2** | **AI & Voice** | Tablet-only Gemini API key or Custom OpenAI-compatible URL/model, Voice/Vision models, Capture mode (Direct Audio vs STT), safe cockpit tool permissions & daily request quota, Android Wrapper APK download QR, and iPhone Siri Shortcut LAN setup guide. |
-| **Row 2** | **Backup & Sync** | Export Full/Settings JSON, Import with diff preview (`Merge Deduplicate` vs `Replace All`), LAN peer-to-peer push, Send Full Backup to Phone QR, 1-click Decaid Gateway library sync, manual bundled profile seed, and rolling auto-backup restore. |
+| **Row 2** | **Plugins** | Decaid native plugin toggles (incl. **`madball-md1.reaplugin`** single-doser), **Describe Your Espresso (DYE2)** dashboard sync, and **Visualizer.coffee** upload settings & token configuration. |
+| **Row 2** | **AI & Voice** | Tablet-only Gemini API key or Custom OpenAI-compatible URL/model, Voice/Vision models, Capture mode (Direct Audio vs STT), safe cockpit tool permissions & daily request quota, Android Wrapper APK download QR (`tel:`, `MediaStore.Downloads`, `FileProvider`), and iPhone Siri Shortcut LAN setup guide. |
+| **Row 2** | **Backup & Sync** | Export Full/Settings JSON, Import with diff preview (`Merge Deduplicate` vs `Replace All`), **1-click Full Decaid Archive (`.zip`)**, up to **5 Server-Side Decaid KV Restore Points**, LAN peer-to-peer push, Send Backup to Phone QR, 1-click Decaid Gateway library sync, manual bundled profile seed, and rolling auto-backup restore. |
 
 ---
 
@@ -233,7 +251,7 @@ Package the built assets (`index.html` must sit directly at the root of `pantarh
 - **Install dependencies**: `npm install`
 - **Decaid OpenAPI / AsyncAPI check**: `npm run check:api`
 - **TypeScript typecheck**: `npm run typecheck`
-- **Run full test suite (37 suites)**: `npm test`
+- **Run full test suite (43 suites)**: `npm test`
 - **Production build**: `npm run build`
 - **Connect to Live Decaid Tablet during Development**:
   ```bash
