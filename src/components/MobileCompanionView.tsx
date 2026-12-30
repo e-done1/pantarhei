@@ -1033,7 +1033,7 @@ export const MobileCompanionView: React.FC = () => {
   ];
 
   return (
-    <div className="min-h-screen bg-[#07090d] text-slate-100 flex flex-col items-center justify-start sm:justify-center p-3 sm:p-4">
+    <div className="min-h-[100dvh] w-full bg-[#07090d] text-slate-100 flex flex-col items-center justify-start p-3 sm:p-4 pb-[max(3rem,env(safe-area-inset-bottom))] overflow-y-auto touch-pan-y select-text">
       <div className="w-full max-w-md rounded-3xl bg-slate-900/95 border border-slate-800 shadow-2xl p-4 sm:p-5 space-y-3.5">
         {/* Privacy-safe Brand Header (Zero IP/Port/Host Display) */}
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">

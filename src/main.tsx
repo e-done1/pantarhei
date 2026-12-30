@@ -14,6 +14,22 @@ const viewParam =
 const isShotCardView = viewParam === "shot-card";
 const isCompanionView = viewParam === "companion";
 
+if ((isShotCardView || isCompanionView) && typeof document !== "undefined") {
+  document.body.classList.remove("overflow-hidden", "h-screen", "w-screen", "select-none");
+  document.documentElement.style.overflowY = "auto";
+  document.documentElement.style.height = "auto";
+  document.body.style.overflowY = "auto";
+  document.body.style.overflowX = "hidden";
+  document.body.style.height = "auto";
+  document.body.style.minHeight = "100dvh";
+  document.body.style.touchAction = "pan-y";
+  if (rootElement) {
+    rootElement.classList.remove("h-full");
+    rootElement.style.height = "auto";
+    rootElement.style.minHeight = "100dvh";
+  }
+}
+
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },
   { hasError: boolean; message: string }

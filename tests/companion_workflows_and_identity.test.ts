@@ -284,3 +284,22 @@ test("4. docs/TODO_ROADMAP.md removes Flow Calibration and tracks AI Key Hub & V
   assert.match(roadmap, /Voice Control & Hands-Free Navigation/i);
   assert.match(roadmap, /Future Opt-In AI Coffee Bag Label Indexing/i);
 });
+
+test("5. Mobile Companion & Shot Card unlock vertical scrolling cleanly", () => {
+  const mainSrc = fs.readFileSync(path.resolve("src/main.tsx"), "utf8");
+  assert.ok(
+    mainSrc.includes('document.body.classList.remove("overflow-hidden", "h-screen"'),
+    "main.tsx must unlock body scroll classes for mobile views"
+  );
+  assert.ok(
+    mainSrc.includes("isShotCardView || isCompanionView"),
+    "main.tsx must apply scroll unlock to both companion and shot-card views"
+  );
+  const companionSrc = fs.readFileSync(path.resolve("src/components/MobileCompanionView.tsx"), "utf8");
+  assert.ok(
+    companionSrc.includes("min-h-[100dvh]") &&
+      companionSrc.includes("overflow-y-auto") &&
+      companionSrc.includes("touch-pan-y"),
+    "MobileCompanionView root container must allow vertical touch scrolling with 100dvh"
+  );
+});

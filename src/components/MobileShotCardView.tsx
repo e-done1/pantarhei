@@ -191,7 +191,7 @@ export const MobileShotCardView: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#07090d] text-slate-100 flex flex-col items-center justify-center p-4 sm:p-6">
+    <div className="min-h-[100dvh] w-full bg-[#07090d] text-slate-100 flex flex-col items-center justify-start sm:justify-center p-4 sm:p-6 pb-[max(2.5rem,env(safe-area-inset-bottom))] overflow-y-auto touch-pan-y">
       <div className="w-full max-w-3xl rounded-2xl bg-slate-900/90 border border-slate-800 shadow-2xl overflow-hidden">
         {/* Top Bar */}
         <div className="px-4 py-3.5 sm:px-6 border-b border-slate-800/80 flex items-center justify-between gap-3">
