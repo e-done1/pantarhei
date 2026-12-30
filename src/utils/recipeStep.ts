@@ -4,6 +4,8 @@
 
 export type RecipeStepScale = 0.1 | 1;
 
+import { scheduleSettingsBundleSync } from "../services/settingsPersistence.ts";
+
 export const DOSE_STEP_STORAGE_KEY = "pantarhei_dose_step_scale";
 export const YIELD_STEP_STORAGE_KEY = "pantarhei_yield_step_scale";
 
@@ -43,5 +45,6 @@ export function saveRecipeStepScale(
   if (typeof localStorage === "undefined") return;
   try {
     localStorage.setItem(storageKey, String(step));
+    scheduleSettingsBundleSync();
   } catch {}
 }

@@ -9,6 +9,8 @@
 
 import type { TelemetryPoint } from "../services/telemetrySimulator.ts";
 
+import { scheduleSettingsBundleSync } from "../services/settingsPersistence.ts";
+
 export const STOP_PREDICTION_STORAGE_KEY = "pantarhei_stop_prediction_v1";
 
 export interface StopEarlyModel {
@@ -95,6 +97,7 @@ export function saveStopPredictionStore(store: StopPredictionStore): void {
   if (typeof localStorage === "undefined") return;
   try {
     localStorage.setItem(STOP_PREDICTION_STORAGE_KEY, JSON.stringify(store));
+    scheduleSettingsBundleSync();
   } catch {}
 }
 

@@ -26,6 +26,7 @@ import {
   importProfileFromVisualizer,
 } from "../utils/visualizerImport.ts";
 import { useTabletSearchMode } from "../hooks/useTabletSearchMode.ts";
+import { scheduleSettingsBundleSync } from "../services/settingsPersistence.ts";
 import {
   buildAvailableLetters,
   isNoteExpandable,
@@ -154,6 +155,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
     setLocalHiddenProfileIds(next);
     try {
       localStorage.setItem("pantarhei_hidden_profile_ids", JSON.stringify(Array.from(next)));
+      scheduleSettingsBundleSync();
     } catch {}
   };
 
@@ -176,6 +178,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
       setCustomCategories(updated);
       try {
         localStorage.setItem("pantarhei_custom_profile_categories", JSON.stringify(updated));
+      scheduleSettingsBundleSync();
       } catch {}
     }
     setNewTagInput("");
@@ -188,6 +191,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
     setCustomCategories(updated);
     try {
       localStorage.setItem("pantarhei_custom_profile_categories", JSON.stringify(updated));
+      scheduleSettingsBundleSync();
     } catch {}
     if (selectedCategory === trimmed) {
       setSelectedCategory(null);

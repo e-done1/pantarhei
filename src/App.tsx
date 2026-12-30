@@ -134,6 +134,12 @@ import { DeviceStatusPopover } from "./components/DeviceStatusPopover.tsx";
 import { MadballDoserModal, type MadballApplyResult } from "./components/MadballDoserModal.tsx";
 import { ScreensaverOverlay } from "./components/ScreensaverOverlay.tsx";
 import { dispatchCanvasRepaint } from "./hooks/useCanvasRepaintSignal.ts";
+import {
+  SETTINGS_BUNDLE_STORE_KEY,
+  SETTINGS_DIRTY_EVENT,
+  applySettingsBundleToLocal,
+  collectLocalSettingsBundle,
+} from "./services/settingsPersistence.ts";
 import { EquipmentSelectionModal } from "./components/EquipmentSelectionModal.tsx";
 import { BaristaAvatarBadge, resolveBaristaAvatarDataUrl } from "./components/BaristaAvatarBadge.tsx";
 import { BaristaSwitcherModal } from "./components/BaristaSwitcherModal.tsx";
@@ -1150,6 +1156,11 @@ export function App() {
   useEffect(() => {
     if (typeof document === "undefined") return;
     const onPointerDown = () => primeSoundEngine();
+    const onTouchStart = () => primeSoundEngine();
+    const onKeyDown = () => primeSoundEngine();
+    const onVisChange = () => {
+      if (document.visibilityState === "visible") primeSoundEngine();
+    };
     const onClick = (ev: MouseEvent) => {
       const target =
         ev.target instanceof Element
@@ -1160,9 +1171,15 @@ export function App() {
       playSoundEvent("button_click");
     };
     document.addEventListener("pointerdown", onPointerDown, { capture: true, passive: true });
+    document.addEventListener("touchstart", onTouchStart, { capture: true, passive: true });
+    document.addEventListener("keydown", onKeyDown, { capture: true, passive: true });
+    document.addEventListener("visibilitychange", onVisChange);
     document.addEventListener("click", onClick, true);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("touchstart", onTouchStart, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("visibilitychange", onVisChange);
       document.removeEventListener("click", onClick, true);
     };
   }, []);
@@ -1731,6 +1748,7 @@ export function App() {
   // Decaid Software & DE1 Machine Version State
   const [systemVersion, setSystemVersion] = useState<SystemVersionInfo>(() => decaid.getSystemVersion());
   const [isFirmwareFlashing, setIsFirmwareFlashing] = useState<boolean>(() => decaid.isFirmwareUpdating());
+  const [gatewayReachable, setGatewayReachable] = useState<boolean>(() => decaid.isGatewayReachable());
   const hasUpdateAvailable = Boolean(
     machineStatus === "connected" &&
       (systemVersion.softwareUpdateAvailable || systemVersion.firmwareUpdateAvailable)
@@ -1741,6 +1759,7 @@ export function App() {
     const unsubDevice = decaid.addDeviceListener(() => {
       setSystemVersion(decaid.getSystemVersion());
       setIsFirmwareFlashing(decaid.isFirmwareUpdating());
+      setGatewayReachable(decaid.isGatewayReachable());
     });
 
     if (decaid.isLiveConnected()) {
@@ -1770,6 +1789,7 @@ export function App() {
   }, [screensaverConfig.dimmingLevel]);
 
   const handleScreensaverWake = useCallback(() => {
+    primeSoundEngine();
     dispatchCanvasRepaint("screensaver-wake");
     // Never send wake/heating BLE writes while a DE1 firmware flash is active
     if (decaid.isFirmwareUpdating()) return;
@@ -3288,16 +3308,16 @@ export function App() {
   const prevWarmingRef = useRef(isWarmingUp);
   useEffect(() => {
     if (prevWarmingRef.current && !isWarmingUp && !isExtracting) {
-      playBarCue("machine_ready", barDisplayPrefs.audioCuesEnabled);
+      playBarCue("machine_ready", effectiveSoundPrefs.enabled);
     }
     prevWarmingRef.current = isWarmingUp;
-  }, [isWarmingUp, isExtracting, barDisplayPrefs.audioCuesEnabled]);
+  }, [isWarmingUp, isExtracting, effectiveSoundPrefs.enabled]);
 
   useEffect(() => {
     if (maintenanceStatus.isCleaningDue) {
-      playBarCue("cleaning_due", barDisplayPrefs.audioCuesEnabled);
+      playBarCue("cleaning_due", effectiveSoundPrefs.enabled);
     }
-  }, [maintenanceStatus.isCleaningDue, barDisplayPrefs.audioCuesEnabled]);
+  }, [maintenanceStatus.isCleaningDue, effectiveSoundPrefs.enabled]);
 
   // Action Triggers
   const handleTriggerFlush = async (overrideDurationSeconds?: number) => {
@@ -4002,13 +4022,90 @@ export function App() {
         setGrindMemory(remoteMem);
         saveGrindMemory(remoteMem);
       }
+
+      if (remote.coffee_config && typeof remote.coffee_config === "object") {
+        const nextCoffee = { ...coffeeConfig, ...(remote.coffee_config as Partial<CoffeeTabConfig>) };
+        setCoffeeConfig(nextCoffee);
+        decaidStore.setLocal("coffee_config", nextCoffee, "pantarhei_coffee_config");
+      } else {
+        void decaidStore.set("coffee_config", coffeeConfig, { legacyLocalKey: "pantarhei_coffee_config" });
+      }
+
+      if (remote.steam_config && typeof remote.steam_config === "object") {
+        const nextSteam = { ...steamConfig, ...(remote.steam_config as Partial<SteamTabConfig>) };
+        setSteamConfig(nextSteam);
+        saveSteamConfigToStorage(nextSteam);
+      } else {
+        void decaidStore.set("steam_config", steamConfig, { legacyLocalKey: "pantarhei_steam_config" });
+      }
+
+      if (remote.water_config && typeof remote.water_config === "object") {
+        const nextWater = { ...waterConfig, ...(remote.water_config as Partial<WaterTabConfig>) };
+        setWaterConfig(nextWater);
+        decaidStore.setLocal("water_config", nextWater, "pantarhei_water_config");
+      } else {
+        void decaidStore.set("water_config", waterConfig, { legacyLocalKey: "pantarhei_water_config" });
+      }
+
+      if (remote.cockpit_maintenance_config && typeof remote.cockpit_maintenance_config === "object") {
+        const nextMaint = {
+          ...maintenanceConfig,
+          ...(remote.cockpit_maintenance_config as Partial<MaintenanceTabConfig>),
+        };
+        setMaintenanceConfig(nextMaint);
+        decaidStore.setLocal(
+          "cockpit_maintenance_config",
+          nextMaint,
+          "pantarhei_cockpit_maintenance_config"
+        );
+      } else {
+        void decaidStore.set("cockpit_maintenance_config", maintenanceConfig, {
+          legacyLocalKey: "pantarhei_cockpit_maintenance_config",
+        });
+      }
+
+      if (remote[SETTINGS_BUNDLE_STORE_KEY] && typeof remote[SETTINGS_BUNDLE_STORE_KEY] === "object") {
+        const hydrated = applySettingsBundleToLocal(remote[SETTINGS_BUNDLE_STORE_KEY]);
+        if (hydrated) {
+          if (hydrated.screensaverConfig) {
+            setScreensaverConfig(loadScreensaverConfigFromStorage());
+          }
+          if (hydrated.barDisplayPrefs) {
+            const nextBar = loadBarDisplayPrefs();
+            setBarDisplayPrefs(nextBar);
+            applyUiScalePercent(nextBar.uiScalePercent);
+          }
+          if (hydrated.machineMaintenanceConfig) {
+            setMachineMaintenanceConfig(loadMaintenanceConfig());
+          }
+          if (hydrated.stopPredictionStore) {
+            setStopPredictionStore(loadStopPredictionStore());
+          }
+          if (hydrated.activeSelections?.activeProfileTitle) {
+            setActiveProfileTitle(hydrated.activeSelections.activeProfileTitle);
+          }
+        }
+      } else {
+        void decaidStore.set(SETTINGS_BUNDLE_STORE_KEY, collectLocalSettingsBundle());
+      }
     };
 
     void hydrateKvStore();
     return () => {
       cancelled = true;
     };
-  }, [machineStatus]);
+  }, [machineStatus, gatewayReachable]);
+
+  // Flush debounced upgrade-safe settings bundle whenever any local-only setting changes
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onSettingsDirty = () => {
+      if (!decaid.isGatewayReachable()) return;
+      void decaidStore.set(SETTINGS_BUNDLE_STORE_KEY, collectLocalSettingsBundle());
+    };
+    window.addEventListener(SETTINGS_DIRTY_EVENT, onSettingsDirty);
+    return () => window.removeEventListener(SETTINGS_DIRTY_EVENT, onSettingsDirty);
+  }, []);
 
   // Mobile Companion Relay: polls Decaid KV inbox + listens to cross-tab storage for Simulator testing
   const processedCompanionEventsRef = useRef<Set<string>>(new Set());

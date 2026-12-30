@@ -4,6 +4,7 @@
 
 import type { PantaBean } from "../types/bean.ts";
 import { playSoundEvent, type SoundEventId } from "../services/soundEngine.ts";
+import { scheduleSettingsBundleSync } from "../services/settingsPersistence.ts";
 
 export const BAR_DISPLAY_PREFS_STORAGE_KEY = "pantarhei_bar_display_prefs_v1";
 
@@ -62,6 +63,7 @@ export function saveBarDisplayPrefs(prefs: BarDisplayPrefs): void {
         uiScalePercent: clampUiScalePercent(prefs.uiScalePercent),
       })
     );
+    scheduleSettingsBundleSync();
   } catch {}
 }
 

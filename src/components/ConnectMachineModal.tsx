@@ -1,3 +1,5 @@
+import { scheduleSettingsBundleSync } from "../services/settingsPersistence.ts";
+
 import React, { useState, useEffect } from "react";
 import { decaid } from "../services/decaidConnection.ts";
 import type {
@@ -182,6 +184,7 @@ export const ConnectMachineModal: React.FC<ConnectMachineModalProps> = ({
       try {
         localStorage.setItem("pantarhei_dont_show_startup_connect", "true");
         localStorage.setItem("pantarhei_onboarding_completed", "true");
+        scheduleSettingsBundleSync();
       } catch {}
     }
     decaid.enableSimulatorMode();
@@ -279,6 +282,7 @@ export const ConnectMachineModal: React.FC<ConnectMachineModalProps> = ({
         if (dontShowAgain) {
           localStorage.setItem("pantarhei_dont_show_startup_connect", "true");
         }
+        scheduleSettingsBundleSync();
       } catch {}
     }
     onClose();
@@ -291,6 +295,7 @@ export const ConnectMachineModal: React.FC<ConnectMachineModalProps> = ({
         if (dontShowAgain) {
           localStorage.setItem("pantarhei_dont_show_startup_connect", "true");
         }
+        scheduleSettingsBundleSync();
       } catch {}
     }
     onClose();

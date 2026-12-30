@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useCanvasRepaintSignal } from "../hooks/useCanvasRepaintSignal.ts";
+import { SETTINGS_HYDRATED_EVENT } from "../services/settingsPersistence.ts";
 import type { MachineSnapshot, TelemetryPoint } from "../services/telemetrySimulator.ts";
 import { decaid } from "../services/decaidConnection.ts";
 import { buildShotCardShareUrl } from "../services/shotCardShare.ts";
@@ -225,8 +226,17 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
         setChannelSensitivity(loadChannelSensitivity());
       }
     };
+    const onHydrated = () => {
+      setVisibility(loadGraphVisibility());
+      setChannelSensitivity(loadChannelSensitivity());
+      setShowStepTriggers(loadShowStepTriggers());
+    };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    window.addEventListener(SETTINGS_HYDRATED_EVENT, onHydrated);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(SETTINGS_HYDRATED_EVENT, onHydrated);
+    };
   }, []);
 
   const toggleSeries = (key: keyof SeriesVisibility) => {

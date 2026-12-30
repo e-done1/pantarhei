@@ -5,6 +5,8 @@
  * Distributors, WDT tools, RDT preparations) and active gear selections per extraction.
  */
 
+import { scheduleSettingsBundleSync } from "../services/settingsPersistence.ts";
+
 export interface FreezerEquipmentItem {
   id: string;
   name: string;
@@ -182,6 +184,7 @@ export function saveEquipmentInventory(inv: EquipmentInventory): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(EQUIPMENT_INVENTORY_STORAGE_KEY, JSON.stringify(inv));
+    scheduleSettingsBundleSync();
   } catch {}
 }
 
@@ -212,6 +215,7 @@ export function saveActiveEquipment(active: ActiveEquipmentSelection): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(ACTIVE_EQUIPMENT_STORAGE_KEY, JSON.stringify(active));
+    scheduleSettingsBundleSync();
   } catch {}
 }
 

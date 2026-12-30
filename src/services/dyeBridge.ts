@@ -61,6 +61,8 @@ export const DEFAULT_DYE_CONFIG: DYEPluginConfig = {
   flavorWheelVersion: "SCA",
 };
 
+import { scheduleSettingsBundleSync } from "./settingsPersistence.ts";
+
 export const DYE_SETTINGS_STORAGE_KEY = "pantarhei_dye_plugin_settings";
 
 export function loadDYESettings(): DYEPluginConfig {
@@ -76,6 +78,7 @@ export function saveDYESettings(cfg: DYEPluginConfig): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(DYE_SETTINGS_STORAGE_KEY, JSON.stringify(cfg));
+    scheduleSettingsBundleSync();
   } catch {}
 }
 

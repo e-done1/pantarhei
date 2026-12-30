@@ -4,6 +4,8 @@
  * and anti-burn-in drifting digital clock with per-section color customization.
  */
 
+import { scheduleSettingsBundleSync } from "../services/settingsPersistence.ts";
+
 export interface ScreensaverConfig {
   enabled: boolean;
   idleTimeoutMinutes: number;           // 1, 2, 5, 10, 15, 30
@@ -64,5 +66,6 @@ export function saveScreensaverConfigToStorage(config: ScreensaverConfig): void 
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(SCREENSAVER_STORAGE_KEY, JSON.stringify(config));
+    scheduleSettingsBundleSync();
   } catch {}
 }

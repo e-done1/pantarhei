@@ -189,6 +189,31 @@ export function saveSoundPreferences(prefs: SoundPreferences): SoundPreferences 
 let activeSoundPrefs: SoundPreferences = { ...DEFAULT_SOUND_PREFERENCES, eventOverrides: {} };
 let sharedAudioCtx: AudioContext | null = null;
 let lastRulerTickAt = 0;
+let lastPrimeWarmupAt = 0;
+
+export interface SoundEngineStatus {
+  supported: boolean;
+  state: string;
+  sampleRate: number | null;
+}
+
+export function getSoundEngineStatus(): SoundEngineStatus {
+  if (typeof window === "undefined") {
+    return { supported: false, state: "unsupported", sampleRate: null };
+  }
+  const AudioCtx = (window as any).AudioContext || (window as any).webkitAudioContext;
+  if (!AudioCtx) {
+    return { supported: false, state: "unsupported", sampleRate: null };
+  }
+  if (!sharedAudioCtx) {
+    return { supported: true, state: "idle", sampleRate: null };
+  }
+  return {
+    supported: true,
+    state: String(sharedAudioCtx.state || "unknown"),
+    sampleRate: typeof sharedAudioCtx.sampleRate === "number" ? sharedAudioCtx.sampleRate : null,
+  };
+}
 
 export function setActiveSoundPreferences(prefs: SoundPreferences): void {
   activeSoundPrefs = normalizeSoundPreferences(prefs);
@@ -213,15 +238,29 @@ function getAudioContext(): AudioContext | null {
 }
 
 /**
- * Unlocks/resumes the singleton AudioContext on the first user gesture
- * so Android WebView / tablet browsers allow immediate sound playback.
+ * Unlocks/resumes the singleton AudioContext on user gesture and plays a tiny
+ * silent buffer (throttled) so Android WebView / AudioTrack wakes its speaker amp.
  */
 export function primeSoundEngine(): void {
   const ctx = getAudioContext();
   if (!ctx) return;
   try {
-    if (ctx.state === "suspended") {
+    if (ctx.state === "suspended" || (ctx.state as string) === "interrupted") {
       void ctx.resume().catch(() => undefined);
+    }
+    const nowMs = Date.now();
+    if (nowMs - lastPrimeWarmupAt >= 1500) {
+      lastPrimeWarmupAt = nowMs;
+      if (typeof ctx.createBuffer === "function" && typeof ctx.createBufferSource === "function") {
+        const buffer = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        const gain = ctx.createGain();
+        src.buffer = buffer;
+        gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        src.start(ctx.currentTime);
+      }
     }
   } catch {}
 }
@@ -252,41 +291,47 @@ function buildPattern(event: SoundEventId, pack: SoundPackId, isMajor = false): 
     case "button_click": {
       const f =
         pack === "zen_woodblock"
-          ? 410
+          ? 520
           : pack === "mechanical_brass"
-          ? 920
+          ? 1040
           : pack === "analog_espresso"
-          ? 290
+          ? 420
           : pack === "minimal_tactile"
-          ? 340
-          : 540;
-      return [{ freq: f, endFreq: f * 0.7, delay: 0, dur: 0.025, gain: 0.065 * volMul, type: wave }];
+          ? 480
+          : 680;
+      return [
+        { freq: f, endFreq: f * 0.72, delay: 0, dur: 0.036, gain: 0.28 * volMul, type: wave },
+        { freq: f * 2, endFreq: f * 1.45, delay: 0, dur: 0.022, gain: 0.09 * volMul, type: "sine" },
+      ];
     }
     case "ruler_tick": {
       if (isMajor) {
         const f =
           pack === "zen_woodblock"
-            ? 370
+            ? 460
             : pack === "mechanical_brass"
-            ? 780
+            ? 880
             : pack === "analog_espresso"
-            ? 235
+            ? 360
             : pack === "minimal_tactile"
-            ? 260
-            : 490;
-        return [{ freq: f, endFreq: f * 0.74, delay: 0, dur: 0.028, gain: 0.06 * volMul, type: wave }];
+            ? 390
+            : 580;
+        return [
+          { freq: f, endFreq: f * 0.75, delay: 0, dur: 0.038, gain: 0.26 * volMul, type: wave },
+          { freq: f * 2, endFreq: f * 1.5, delay: 0, dur: 0.02, gain: 0.08 * volMul, type: "sine" },
+        ];
       }
       const f =
         pack === "zen_woodblock"
-          ? 540
+          ? 760
           : pack === "mechanical_brass"
-          ? 1180
+          ? 1320
           : pack === "analog_espresso"
-          ? 340
+          ? 700
           : pack === "minimal_tactile"
-          ? 315
-          : 660;
-      return [{ freq: f, endFreq: f * 0.86, delay: 0, dur: 0.016, gain: 0.032 * volMul, type: "sine" }];
+          ? 720
+          : 920;
+      return [{ freq: f, endFreq: f * 0.85, delay: 0, dur: 0.024, gain: 0.16 * volMul, type: "triangle" }];
     }
     case "barista_load": {
       const base =
@@ -300,8 +345,8 @@ function buildPattern(event: SoundEventId, pack: SoundPackId, isMajor = false): 
           ? 370
           : 493.88;
       return [
-        { freq: base, delay: 0, dur: 0.13, gain: 0.08 * volMul, type: wave },
-        { freq: base * 1.25, delay: 0.09, dur: 0.21, gain: 0.085 * volMul, type: "sine" },
+        { freq: base, delay: 0, dur: 0.14, gain: 0.30 * volMul, type: wave },
+        { freq: base * 1.25, delay: 0.09, dur: 0.22, gain: 0.32 * volMul, type: "sine" },
       ];
     }
     case "drinker_load": {
@@ -316,8 +361,8 @@ function buildPattern(event: SoundEventId, pack: SoundPackId, isMajor = false): 
           ? 493.88
           : 659.25;
       return [
-        { freq: base, delay: 0, dur: 0.095, gain: 0.072 * volMul, type: "sine" },
-        { freq: base * 1.498, delay: 0.075, dur: 0.17, gain: 0.078 * volMul, type: "sine" },
+        { freq: base, delay: 0, dur: 0.105, gain: 0.28 * volMul, type: "sine" },
+        { freq: base * 1.498, delay: 0.075, dur: 0.18, gain: 0.30 * volMul, type: "sine" },
       ];
     }
     case "shot_start": {
@@ -332,8 +377,8 @@ function buildPattern(event: SoundEventId, pack: SoundPackId, isMajor = false): 
           ? 277.18
           : 349.23;
       return [
-        { freq: base, endFreq: base * 1.5, delay: 0, dur: 0.18, gain: 0.085 * volMul, type: wave },
-        { freq: base * 2, delay: 0.11, dur: 0.17, gain: 0.048 * volMul, type: "sine" },
+        { freq: base, endFreq: base * 1.5, delay: 0, dur: 0.18, gain: 0.34 * volMul, type: wave },
+        { freq: base * 2, delay: 0.11, dur: 0.18, gain: 0.22 * volMul, type: "sine" },
       ];
     }
     case "shot_end": {
@@ -348,16 +393,16 @@ function buildPattern(event: SoundEventId, pack: SoundPackId, isMajor = false): 
           ? 440
           : 587.33;
       return [
-        { freq: base, delay: 0, dur: 0.15, gain: 0.08 * volMul, type: "sine" },
-        { freq: base * 1.25, delay: 0.1, dur: 0.17, gain: 0.078 * volMul, type: wave },
-        { freq: base * 1.5, delay: 0.21, dur: 0.32, gain: 0.082 * volMul, type: "sine" },
+        { freq: base, delay: 0, dur: 0.15, gain: 0.30 * volMul, type: "sine" },
+        { freq: base * 1.25, delay: 0.1, dur: 0.18, gain: 0.30 * volMul, type: wave },
+        { freq: base * 1.5, delay: 0.21, dur: 0.32, gain: 0.32 * volMul, type: "sine" },
       ];
     }
     case "machine_ready": {
       const base = pack === "zen_woodblock" ? 440 : pack === "analog_espresso" ? 392 : 523.25;
       return [
-        { freq: base, delay: 0, dur: 0.12, gain: 0.065 * volMul, type: "sine" },
-        { freq: base * 1.26, delay: 0.11, dur: 0.19, gain: 0.065 * volMul, type: wave },
+        { freq: base, delay: 0, dur: 0.13, gain: 0.26 * volMul, type: "sine" },
+        { freq: base * 1.26, delay: 0.11, dur: 0.2, gain: 0.28 * volMul, type: wave },
       ];
     }
     case "deviation_alert": {
@@ -373,22 +418,22 @@ function buildPattern(event: SoundEventId, pack: SoundPackId, isMajor = false): 
           : 587.33;
       const ratio = pack === "mechanical_brass" ? 0.84 : 0.89;
       return [
-        { freq: base, delay: 0, dur: 0.075, gain: 0.06 * volMul, type: wave },
-        { freq: base * ratio, delay: 0.085, dur: 0.11, gain: 0.055 * volMul, type: "sine" },
+        { freq: base, delay: 0, dur: 0.085, gain: 0.25 * volMul, type: wave },
+        { freq: base * ratio, delay: 0.085, dur: 0.12, gain: 0.24 * volMul, type: "sine" },
       ];
     }
     case "water_low": {
       const base = pack === "mechanical_brass" ? 493.88 : 440;
       return [
-        { freq: base, delay: 0, dur: 0.15, gain: 0.07 * volMul, type: wave },
-        { freq: base * 0.793, delay: 0.17, dur: 0.22, gain: 0.07 * volMul, type: "sine" },
+        { freq: base, delay: 0, dur: 0.15, gain: 0.28 * volMul, type: wave },
+        { freq: base * 0.793, delay: 0.17, dur: 0.22, gain: 0.28 * volMul, type: "sine" },
       ];
     }
     case "cleaning_due": {
       const base = pack === "zen_woodblock" ? 587.33 : 659.25;
       return [
-        { freq: base, delay: 0, dur: 0.11, gain: 0.055 * volMul, type: wave },
-        { freq: base, delay: 0.16, dur: 0.14, gain: 0.055 * volMul, type: wave },
+        { freq: base, delay: 0, dur: 0.12, gain: 0.24 * volMul, type: wave },
+        { freq: base, delay: 0.16, dur: 0.15, gain: 0.24 * volMul, type: wave },
       ];
     }
   }
@@ -435,7 +480,8 @@ export function playSoundEvent(
   if (!ctx) return;
 
   const scheduleNotes = (audioCtx: AudioContext) => {
-    const now = audioCtx.currentTime;
+    // 8ms lookahead avoids clipped attack transients on Android WebView render quanta
+    const now = audioCtx.currentTime + 0.008;
     const notes = buildPattern(event, pack, Boolean(opts?.isMajor));
     for (const note of notes) {
       const osc = audioCtx.createOscillator();
@@ -446,43 +492,43 @@ export function playSoundEvent(
       if (note.endFreq !== undefined) {
         osc.frequency.exponentialRampToValueAtTime(Math.max(40, note.endFreq), t0 + note.dur);
       }
-      const peak = Math.max(0.0002, note.gain * volumeScale);
+      const peak = Math.min(0.65, Math.max(0.001, note.gain * volumeScale));
+      const attack = Math.min(0.005, note.dur * 0.22);
       gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.exponentialRampToValueAtTime(peak, t0 + Math.min(0.01, note.dur * 0.35));
+      gain.gain.linearRampToValueAtTime(peak, t0 + attack);
       gain.gain.exponentialRampToValueAtTime(0.0001, t0 + note.dur);
       osc.connect(gain);
       gain.connect(audioCtx.destination);
-      osc.addEventListener(
-        "ended",
-        () => {
-          try {
-            osc.disconnect();
-            gain.disconnect();
-          } catch {}
-        },
-        { once: true }
-      );
+      if (typeof osc.addEventListener === "function") {
+        osc.addEventListener(
+          "ended",
+          () => {
+            try {
+              osc.disconnect();
+              gain.disconnect();
+            } catch {}
+          },
+          { once: true }
+        );
+      }
       osc.start(t0);
       osc.stop(t0 + note.dur + 0.025);
     }
   };
 
   try {
-    if (ctx.state === "suspended") {
-      // Avoid queuing stale ticks while suspended; resume and play non-tick cues cleanly once running
+    if (ctx.state === "suspended" || (ctx.state as string) === "interrupted") {
+      const requestedAt = Date.now();
       const resumePromise = ctx.resume();
-      if (event === "ruler_tick") {
-        void resumePromise.catch(() => undefined);
-        return;
-      }
       if (resumePromise && typeof resumePromise.then === "function") {
         void resumePromise
           .then(() => {
-            if (ctx.state === "running") {
-              try {
-                scheduleNotes(ctx);
-              } catch {}
-            }
+            if (ctx.state !== "running") return;
+            // Allow ruler ticks to play if context resumed promptly (<120ms) instead of dropping them
+            if (event === "ruler_tick" && Date.now() - requestedAt > 120) return;
+            try {
+              scheduleNotes(ctx);
+            } catch {}
           })
           .catch(() => undefined);
         return;

@@ -169,6 +169,8 @@ import {
   SOUND_PACKS,
   normalizeSoundPreferences,
   playSoundEvent,
+  primeSoundEngine,
+  getSoundEngineStatus,
   saveSoundPreferences,
   type SoundEventId,
   type SoundPackId,
@@ -2362,7 +2364,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       Offline synthesized Web Audio feedback for buttons, precision rulers, barista/drinker check-in, and shots.
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center flex-wrap gap-2">
+                    <span
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                        getSoundEngineStatus().state === "running"
+                          ? "bg-emerald-500/15 border-emerald-400/50 text-emerald-300"
+                          : "bg-amber-500/15 border-amber-400/50 text-amber-300"
+                      }`}
+                    >
+                      Audio: {getSoundEngineStatus().state}
+                    </span>
+                    <button
+                      type="button"
+                      data-silent-click="true"
+                      onClick={() => {
+                        primeSoundEngine();
+                        playSoundEvent("barista_load", {
+                          forceEnable: true,
+                          volumeOverride: soundPrefs.volume,
+                          packOverride: soundPrefs.pack,
+                        });
+                        // Force light refresh so status pill reflects resumed AudioContext state
+                        onSoundPrefsChange({ ...soundPrefs });
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-amber-200 text-[11px] font-bold cursor-pointer"
+                    >
+                      Test Sound
+                    </button>
                     <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
                       <span>Vol</span>
                       <input

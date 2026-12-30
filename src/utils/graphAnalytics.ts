@@ -1,5 +1,7 @@
 import type { TelemetryPoint } from "../services/telemetrySimulator.ts";
 
+import { scheduleSettingsBundleSync } from "../services/settingsPersistence.ts";
+
 export interface GraphSeriesVisibility {
   pressure: boolean;
   waterFlow: boolean;
@@ -105,6 +107,7 @@ export function saveGraphVisibility(visibility: GraphSeriesVisibility): void {
   try {
     if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
       localStorage.setItem(GRAPH_VISIBILITY_STORAGE_KEY, JSON.stringify(visibility));
+      scheduleSettingsBundleSync();
     }
   } catch {
     // Ignore storage errors
@@ -127,6 +130,7 @@ export function saveChannelSensitivity(sensitivity: ChannelSensitivity): void {
   try {
     if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
       localStorage.setItem(CHANNEL_SENSITIVITY_STORAGE_KEY, sensitivity);
+      scheduleSettingsBundleSync();
     }
   } catch {
     // Ignore storage errors

@@ -26,6 +26,8 @@ export const DEFAULT_VISUALIZER_CONFIG: VisualizerPluginConfig = {
   uploadNotes: true,
 };
 
+import { scheduleSettingsBundleSync } from "./settingsPersistence.ts";
+
 export const VISUALIZER_STORAGE_KEY = "pantarhei_visualizer_settings";
 
 export function loadVisualizerSettings(): VisualizerPluginConfig {
@@ -41,6 +43,7 @@ export function saveVisualizerSettings(cfg: VisualizerPluginConfig): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(VISUALIZER_STORAGE_KEY, JSON.stringify(cfg));
+    scheduleSettingsBundleSync();
   } catch {}
 }
 

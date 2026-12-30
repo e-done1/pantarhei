@@ -1,4 +1,8 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  SETTINGS_HYDRATED_EVENT,
+  scheduleSettingsBundleSync,
+} from "../services/settingsPersistence.ts";
 import type {
   CockpitTabId,
   CoffeeTabConfig,
@@ -261,6 +265,7 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
       setSteamTempPresets(updated);
       try {
         localStorage.setItem("pantarhei_steam_temp_presets", JSON.stringify(updated));
+      scheduleSettingsBundleSync();
       } catch {}
     }
   };
@@ -270,6 +275,7 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
     setSteamTempPresets(updated);
     try {
       localStorage.setItem("pantarhei_steam_temp_presets", JSON.stringify(updated));
+      scheduleSettingsBundleSync();
     } catch {}
   };
 
@@ -295,6 +301,7 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
       setWaterTempPresets(updated);
       try {
         localStorage.setItem("pantarhei_water_temp_presets", JSON.stringify(updated));
+      scheduleSettingsBundleSync();
       } catch {}
     }
   };
@@ -304,6 +311,7 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
     setWaterTempPresets(updated);
     try {
       localStorage.setItem("pantarhei_water_temp_presets", JSON.stringify(updated));
+      scheduleSettingsBundleSync();
     } catch {}
   };
 
@@ -329,6 +337,7 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
       setWaterVolPresets(updated);
       try {
         localStorage.setItem("pantarhei_water_vol_presets", JSON.stringify(updated));
+      scheduleSettingsBundleSync();
       } catch {}
     }
   };
@@ -338,6 +347,7 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
     setWaterVolPresets(updated);
     try {
       localStorage.setItem("pantarhei_water_vol_presets", JSON.stringify(updated));
+      scheduleSettingsBundleSync();
     } catch {}
   };
 
@@ -347,6 +357,33 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
   const [yieldStep, setYieldStep] = useState<RecipeStepScale>(() =>
     loadRecipeStepScale(YIELD_STEP_STORAGE_KEY)
   );
+
+  useEffect(() => {
+    const readArr = (key: string): number[] | null => {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const clean = parsed.filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+          if (clean.length > 0) return clean;
+        }
+      } catch {}
+      return null;
+    };
+    const onHydrated = () => {
+      const s = readArr("pantarhei_steam_temp_presets");
+      if (s) setSteamTempPresets(s);
+      const wt = readArr("pantarhei_water_temp_presets");
+      if (wt) setWaterTempPresets(wt);
+      const wv = readArr("pantarhei_water_vol_presets");
+      if (wv) setWaterVolPresets(wv);
+      setDoseStep(loadRecipeStepScale(DOSE_STEP_STORAGE_KEY));
+      setYieldStep(loadRecipeStepScale(YIELD_STEP_STORAGE_KEY));
+    };
+    window.addEventListener(SETTINGS_HYDRATED_EVENT, onHydrated);
+    return () => window.removeEventListener(SETTINGS_HYDRATED_EVENT, onHydrated);
+  }, []);
 
   const handleToggleDoseStep = () => {
     setDoseStep((prev) => {

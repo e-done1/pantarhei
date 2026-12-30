@@ -12,6 +12,8 @@ export const DEFAULT_CLEANING_PROFILE_TITLE = "Cleaning/Thorough Forward Flush";
 export const CLEANING_INTERVAL_PRESETS = [1, 2, 3, 7, 14] as const;
 export const DESCALE_INTERVAL_PRESETS = [1, 2, 3, 6] as const;
 
+import { scheduleSettingsBundleSync } from "../services/settingsPersistence.ts";
+
 export interface MachineMaintenanceConfig {
   cleaningIntervalDays: number;             // 1 to 30 days, default: 2
   lastCleaningTimestamp: number;            // Epoch timestamp (ms) of last cleaning
@@ -76,6 +78,7 @@ export function saveMaintenanceConfig(config: MachineMaintenanceConfig): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(MAINTENANCE_STORAGE_KEY, JSON.stringify(config));
+    scheduleSettingsBundleSync();
   } catch {}
 }
 

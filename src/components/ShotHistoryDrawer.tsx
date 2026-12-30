@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import { scheduleSettingsBundleSync } from "../services/settingsPersistence.ts";
 import { useCanvasRepaintSignal } from "../hooks/useCanvasRepaintSignal.ts";
 import type { ShotRecord, ShotFilterOptions } from "../types/shot.ts";
 import { searchShotHistory } from "../types/shot.ts";
@@ -334,6 +335,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
       setCustomCoffeeTags(updated);
       try {
         localStorage.setItem("pantarhei_history_custom_coffee_tags", JSON.stringify(updated));
+      scheduleSettingsBundleSync();
       } catch {}
     }
     setSelectedBean(trimmed);
@@ -346,6 +348,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     setCustomCoffeeTags(updated);
     try {
       localStorage.setItem("pantarhei_history_custom_coffee_tags", JSON.stringify(updated));
+      scheduleSettingsBundleSync();
     } catch {}
     if (selectedBean === tag) setSelectedBean(undefined);
   };
@@ -358,6 +361,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
       setCustomProfileTags(updated);
       try {
         localStorage.setItem("pantarhei_history_custom_profile_tags", JSON.stringify(updated));
+      scheduleSettingsBundleSync();
       } catch {}
     }
     setSelectedProfile(trimmed);
@@ -370,6 +374,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     setCustomProfileTags(updated);
     try {
       localStorage.setItem("pantarhei_history_custom_profile_tags", JSON.stringify(updated));
+      scheduleSettingsBundleSync();
     } catch {}
     if (selectedProfile === tag) setSelectedProfile(undefined);
   };

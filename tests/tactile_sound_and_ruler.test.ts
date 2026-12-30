@@ -3,12 +3,14 @@ import {
   DEFAULT_SOUND_PREFERENCES,
   SOUND_EVENT_META,
   SOUND_PACKS,
+  getSoundEngineStatus,
   normalizeBaristaSoundOverride,
   normalizeSoundPreferences,
   playSoundEvent,
   primeSoundEngine,
   resolveEffectiveSoundPreferences,
   resolveEventPack,
+  setActiveSoundPreferences,
 } from "../src/services/soundEngine.ts";
 import { computeSmartGrindRange } from "../src/utils/smartGrindRange.ts";
 import {
@@ -206,3 +208,87 @@ assert.equal(ratioPresets[1].value, 36);
 assert.equal(ratioPresets[1].wideLabel, "1:2 · 36g");
 
 console.log("✅ All tactile sound, smart grind cluster & ruler math tests passed!");
+
+// 5. Web Audio mock verification: warm-up buffer, audible linear-attack gains, positive lookahead
+{
+  const origWindow = (globalThis as any).window;
+  let resumeCalls = 0;
+  let warmupStarted = false;
+  const scheduledGains: Array<{ peak: number; attackAt: number; startAt: number }> = [];
+  class MockAudioContext {
+    state = "suspended";
+    sampleRate = 48000;
+    currentTime = 1.0;
+    destination = {};
+    async resume() {
+      resumeCalls += 1;
+      this.state = "running";
+    }
+    createBuffer() {
+      return {};
+    }
+    createBufferSource() {
+      return {
+        buffer: null,
+        connect() {},
+        start() {
+          warmupStarted = true;
+        },
+      };
+    }
+    createOscillator() {
+      return {
+        type: "sine",
+        frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+        connect() {},
+        addEventListener() {},
+        start() {},
+        stop() {},
+      };
+    }
+    createGain() {
+      const entry = { peak: 0, attackAt: 0, startAt: 0 };
+      let pushed = false;
+      return {
+        gain: {
+          setValueAtTime(_v: number, t: number) {
+            entry.startAt = t;
+          },
+          linearRampToValueAtTime(v: number, t: number) {
+            entry.peak = v;
+            entry.attackAt = t;
+            if (!pushed) {
+              scheduledGains.push(entry);
+              pushed = true;
+            }
+          },
+          exponentialRampToValueAtTime() {},
+        },
+        connect() {},
+        disconnect() {},
+      };
+    }
+  }
+  try {
+    (globalThis as any).window = { AudioContext: MockAudioContext };
+    assert.equal(getSoundEngineStatus().supported, true);
+    primeSoundEngine();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(resumeCalls >= 1, "primeSoundEngine must resume suspended AudioContext");
+    assert.equal(warmupStarted, true, "primeSoundEngine must play silent warm-up buffer");
+    assert.equal(getSoundEngineStatus().state, "running");
+
+    setActiveSoundPreferences({ enabled: true, volume: 70, pack: "studio_glass", eventOverrides: {} });
+    playSoundEvent("button_click");
+    playSoundEvent("ruler_tick", { isMajor: false });
+    assert.ok(scheduledGains.length >= 2, "Expected button_click and ruler_tick notes scheduled");
+    assert.ok(scheduledGains[0].peak >= 0.15, `button_click peak too quiet: ${scheduledGains[0].peak}`);
+    assert.ok(scheduledGains[0].startAt > 1.0, "Expected positive lookahead start time");
+    const tickNote = scheduledGains[scheduledGains.length - 1];
+    assert.ok(tickNote.peak >= 0.1, `ruler_tick peak too quiet: ${tickNote.peak}`);
+    console.log("✅ Web Audio warm-up, lookahead & tablet-audible gain test passed!");
+  } finally {
+    if (origWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = origWindow;
+  }
+}

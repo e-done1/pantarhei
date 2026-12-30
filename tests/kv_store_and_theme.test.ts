@@ -306,3 +306,87 @@ test("shotCardShare & shotCardGenerator: encodes theme=light in QR URLs and rend
     (globalThis as any).document = originalDocument;
   }
 });
+
+test("settingsPersistence: round-trips all PantaRhei settings across origin/port wipe while scrubbing secrets", async () => {
+  const {
+    SETTINGS_BUNDLE_STORE_KEY,
+    SETTINGS_HYDRATED_EVENT,
+    collectLocalSettingsBundle,
+    applySettingsBundleToLocal,
+    hasNonDefaultLocalSettings,
+  } = await import("../src/services/settingsPersistence.ts");
+
+  const storage = installMemoryLocalStorage();
+  const origWindow = (globalThis as any).window;
+  let hydratedEvents = 0;
+  try {
+    (globalThis as any).window = {
+      dispatchEvent(ev: any) {
+        if (ev?.type === SETTINGS_HYDRATED_EVENT) hydratedEvents += 1;
+      },
+    };
+    assert.equal(SETTINGS_BUNDLE_STORE_KEY, "pantarhei_settings_bundle_v1");
+
+    localStorage.setItem("pantarhei_screensaver_config", JSON.stringify({ enabled: true, idleTimeoutMinutes: 15 }));
+    localStorage.setItem("pantarhei_bar_display_prefs_v1", JSON.stringify({ uiScalePercent: 105, audioCuesEnabled: true }));
+    localStorage.setItem("pantarhei_equipment_inventory", JSON.stringify({ grinders: ["EG-1"] }));
+    localStorage.setItem("pantarhei_active_equipment_selection", JSON.stringify({ grinder: "EG-1" }));
+    localStorage.setItem("pantarhei_machine_maintenance_config", JSON.stringify({ cleaningIntervalDays: 5 }));
+    localStorage.setItem("pantarhei_graph_visibility", JSON.stringify({ pressure: true, dRdt: false }));
+    localStorage.setItem("pantarhei_channel_sensitivity", "sensitive");
+    localStorage.setItem("pantarhei_show_step_triggers_v1", "false");
+    localStorage.setItem("pantarhei_water_display_unit", "percent");
+    localStorage.setItem("pantarhei_stop_prediction_v1", JSON.stringify({ enabled: true }));
+    localStorage.setItem("pantarhei_dye_plugin_settings", JSON.stringify({ enabled: true }));
+    localStorage.setItem(
+      "pantarhei_visualizer_settings",
+      JSON.stringify({ enabled: true, autoUpload: true, username: "idan", password: "SUPER_SECRET_PASSWORD" })
+    );
+    localStorage.setItem("pantarhei_custom_profile_categories", JSON.stringify(["My Filter"]));
+    localStorage.setItem("pantarhei_hidden_profile_ids", JSON.stringify(["old-prof"]));
+    localStorage.setItem("pantarhei_history_custom_coffee_tags", JSON.stringify(["Geisha"]));
+    localStorage.setItem("pantarhei_history_custom_profile_tags", JSON.stringify(["Turbo"]));
+    localStorage.setItem("pantarhei_steam_temp_presets", JSON.stringify([140, 155]));
+    localStorage.setItem("pantarhei_water_temp_presets", JSON.stringify([80, 92]));
+    localStorage.setItem("pantarhei_water_vol_presets", JSON.stringify([100, 200]));
+    localStorage.setItem("pantarhei_dose_step_scale", "1");
+    localStorage.setItem("pantarhei_yield_step_scale", "0.1");
+    localStorage.setItem("pantarhei_dont_show_startup_connect", "true");
+    localStorage.setItem("pantarhei_onboarding_completed", "true");
+    localStorage.setItem("pantarhei_high_contrast_telemetry", "true");
+    localStorage.setItem("pantarhei_active_bean_id", "bean-42");
+    localStorage.setItem("pantarhei_active_profile_title", "Peony Flow");
+
+    assert.equal(hasNonDefaultLocalSettings(), true);
+    const bundle = collectLocalSettingsBundle();
+    assert.equal((bundle.visualizerPrefs as any)?.password, undefined, "Visualizer password must be scrubbed");
+    assert.equal(bundle.visualizerPrefs?.username, "idan");
+
+    // Simulate Decaid ephemeral port change / fresh WebView origin wipe
+    storage.store.clear();
+    // Seed a local password to verify merge preserves existing local secret
+    localStorage.setItem("pantarhei_visualizer_settings", JSON.stringify({ password: "LOCAL_ONLY_PW" }));
+
+    const applied = applySettingsBundleToLocal(bundle);
+    assert.ok(applied);
+    assert.equal(hydratedEvents, 1);
+    assert.deepEqual(JSON.parse(localStorage.getItem("pantarhei_screensaver_config")!), {
+      enabled: true,
+      idleTimeoutMinutes: 15,
+    });
+    assert.equal(localStorage.getItem("pantarhei_channel_sensitivity"), "sensitive");
+    assert.equal(localStorage.getItem("pantarhei_show_step_triggers_v1"), "false");
+    assert.equal(localStorage.getItem("pantarhei_water_display_unit"), "percent");
+    assert.equal(localStorage.getItem("pantarhei_dose_step_scale"), "1");
+    assert.equal(localStorage.getItem("pantarhei_high_contrast_telemetry"), "true");
+    assert.equal(localStorage.getItem("pantarhei_active_profile_title"), "Peony Flow");
+    assert.deepEqual(JSON.parse(localStorage.getItem("pantarhei_steam_temp_presets")!), [140, 155]);
+    const restoredVz = JSON.parse(localStorage.getItem("pantarhei_visualizer_settings")!);
+    assert.equal(restoredVz.username, "idan");
+    assert.equal(restoredVz.password, "LOCAL_ONLY_PW", "Existing local secret must be preserved");
+  } finally {
+    storage.restore();
+    if (origWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = origWindow;
+  }
+});

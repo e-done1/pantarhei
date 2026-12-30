@@ -26,6 +26,8 @@ export const WATER_STABILIZER_MAX_WINDOW_MS = 5000;
 export const WATER_STABILIZER_STEP_JUMP_MM = 10;
 
 export type WaterDisplayUnit = "mm" | "percent" | "ml";
+import { scheduleSettingsBundleSync } from "../services/settingsPersistence.ts";
+
 export const WATER_DISPLAY_UNIT_STORAGE_KEY = "pantarhei_water_display_unit";
 
 export function nextWaterDisplayUnit(unit: WaterDisplayUnit): WaterDisplayUnit {
@@ -49,6 +51,7 @@ export function saveWaterDisplayUnit(unit: WaterDisplayUnit): void {
   if (typeof localStorage === "undefined") return;
   try {
     localStorage.setItem(WATER_DISPLAY_UNIT_STORAGE_KEY, unit);
+    scheduleSettingsBundleSync();
   } catch {}
 }
 

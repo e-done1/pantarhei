@@ -60,6 +60,8 @@ export interface TriggerMetricColors {
   text: string;
 }
 
+import { scheduleSettingsBundleSync } from "../services/settingsPersistence.ts";
+
 export const STEP_TRIGGERS_STORAGE_KEY = "pantarhei_show_step_triggers_v1";
 
 export function loadShowStepTriggers(): boolean {
@@ -77,6 +79,7 @@ export function saveShowStepTriggers(show: boolean): void {
   try {
     if (typeof localStorage !== "undefined") {
       localStorage.setItem(STEP_TRIGGERS_STORAGE_KEY, show ? "true" : "false");
+      scheduleSettingsBundleSync();
     }
   } catch {}
 }

@@ -5,6 +5,7 @@
  */
 
 import { useState, useEffect } from "react";
+import { scheduleSettingsBundleSync } from "./settingsPersistence.ts";
 
 export const HIGH_CONTRAST_STORAGE_KEY = "pantarhei_high_contrast_telemetry";
 
@@ -52,6 +53,7 @@ export function getHighContrastTelemetryPreference(): boolean {
 export function setHighContrastTelemetryPreference(enabled: boolean): void {
   if (typeof window === "undefined") return;
   localStorage.setItem(HIGH_CONTRAST_STORAGE_KEY, enabled ? "true" : "false");
+  scheduleSettingsBundleSync();
 }
 
 /**
