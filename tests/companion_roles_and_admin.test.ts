@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { resolveCompanionRoleAccess } from "../src/utils/companionRoles.ts";
+import type {
+  CompanionCatalogSnapshot,
+  CompanionIdentityRecord,
+} from "../src/services/companionBridge.ts";
+
+const makeCatalog = (adminId = "b-admin"): CompanionCatalogSnapshot => ({
+  updatedAt: Date.now(),
+  adminBaristaId: adminId,
+  baristaRoles: [
+    { id: "b-admin", name: "Idan", isAdmin: adminId === "b-admin", personId: "p-admin", qrToken: "pr:p:p-admin" },
+    { id: "b-staff", name: "Maya", isAdmin: adminId === "b-staff", personId: "p-staff", qrToken: "pr:p:p-staff" },
+  ],
+  beans: [],
+  profiles: [],
+  workflows: [],
+  recentShots: [],
+});
+
+test("resolveCompanionRoleAccess gates tabs & voice control by role", () => {
+  const catalog = makeCatalog("b-admin");
+
+  const guest = resolveCompanionRoleAccess(null, catalog);
+  assert.deepEqual(guest.allowedTabs, ["checkin"]);
+  assert.equal(guest.canUseVoiceControl, false);
+  assert.equal(guest.isAdminBarista, false);
+
+  const drinker: CompanionIdentityRecord = {
+    deviceId: "dev-1",
+    role: "customer",
+    entityId: "c-1",
+    customerId: "c-1",
+    name: "John",
+    qrToken: "pr:c:c-1",
+    updatedAt: Date.now(),
+  };
+  const drinkerAccess = resolveCompanionRoleAccess(drinker, catalog);
+  assert.deepEqual(drinkerAccess.allowedTabs, ["checkin", "history"]);
+  assert.equal(drinkerAccess.isDrinker, true);
+  assert.equal(drinkerAccess.isBarista, false);
+  assert.equal(drinkerAccess.isAdminBarista, false);
+  assert.equal(drinkerAccess.canUseVoiceControl, false);
+
+  const staff: CompanionIdentityRecord = {
+    deviceId: "dev-2",
+    role: "both",
+    entityId: "b-staff",
+    baristaId: "b-staff",
+    customerId: "c-staff",
+    personId: "p-staff",
+    name: "Maya",
+    qrToken: "pr:p:p-staff",
+    updatedAt: Date.now(),
+  };
+  const staffAccess = resolveCompanionRoleAccess(staff, catalog);
+  assert.deepEqual(staffAccess.allowedTabs, ["checkin", "planner", "live", "beans", "transfer"]);
+  assert.equal(staffAccess.isBarista, true);
+  assert.equal(staffAccess.isAdminBarista, false);
+  assert.equal(staffAccess.canUseVoiceControl, true);
+
+  const admin: CompanionIdentityRecord = {
+    deviceId: "dev-3",
+    role: "both",
+    entityId: "b-admin",
+    baristaId: "b-admin",
+    customerId: "c-admin",
+    personId: "p-admin",
+    name: "Idan",
+    qrToken: "pr:p:p-admin",
+    updatedAt: Date.now(),
+  };
+  const adminAccess = resolveCompanionRoleAccess(admin, catalog);
+  assert.deepEqual(adminAccess.allowedTabs, ["checkin", "planner", "live", "beans", "transfer", "admin"]);
+  assert.equal(adminAccess.isAdminBarista, true);
+  assert.equal(adminAccess.canUseVoiceControl, true);
+
+  // Reassigning admin rights to Maya moves Admin tab cleanly
+  const reassignedCatalog = makeCatalog("b-staff");
+  assert.equal(resolveCompanionRoleAccess(admin, reassignedCatalog).isAdminBarista, false);
+  assert.equal(resolveCompanionRoleAccess(staff, reassignedCatalog).isAdminBarista, true);
+});
+
+test("Companion & identity modals include install banner, clear Transfer input, role gating, and enlarged QRs", () => {
+  const root = process.cwd();
+  const compSrc = fs.readFileSync(path.join(root, "src/components/MobileCompanionView.tsx"), "utf8");
+  const baristaSrc = fs.readFileSync(path.join(root, "src/components/BaristaSwitcherModal.tsx"), "utf8");
+  const summaryModalSrc = fs.readFileSync(path.join(root, "src/components/CustomerSummaryModal.tsx"), "utf8");
+  const drawerSrc = fs.readFileSync(path.join(root, "src/components/CustomerDrawerModal.tsx"), "utf8");
+
+  assert.equal(compSrc.includes("beforeinstallprompt"), true);
+  assert.equal(compSrc.includes("Install PantaRhei App"), true);
+  assert.equal(compSrc.includes("Receive Staged Backup from Tablet"), true);
+  assert.equal(compSrc.includes("min-w-0 overflow-x-auto"), true);
+  assert.equal(compSrc.includes("resolveCompanionRoleAccess"), true);
+  assert.equal(compSrc.includes("handleAdminExportBackup"), true);
+  assert.equal(compSrc.includes("loadAdminCustomers"), true);
+  assert.equal(compSrc.includes("update_customer_profile"), true);
+
+  // Security invariants on MobileCompanionView
+  for (const forbidden of ["gwHost", "192.168.", "geminiApiKey", "startEspresso", "startSteam"]) {
+    assert.equal(compSrc.includes(forbidden), false, `Forbidden string ${forbidden} in MobileCompanionView`);
+  }
+
+  // Enlarged QRs across Barista & Guest modals
+  assert.equal(baristaSrc.includes("w-40 h-40"), true);
+  assert.equal(summaryModalSrc.includes("w-40 h-40"), true);
+  assert.equal(drawerSrc.includes("w-40 h-40"), true);
+});

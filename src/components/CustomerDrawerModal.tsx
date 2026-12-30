@@ -69,6 +69,7 @@ interface CustomerDrawerModalProps {
   onOpenScanQr: () => void;
   onRedialShot?: (shot: ShotRecord) => void;
   onLinkCustomerAsBarista?: (customer: CustomerProfile) => void;
+  canViewPrivateDetails?: boolean;
 }
 
 export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
@@ -88,6 +89,7 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
   onOpenScanQr,
   onRedialShot,
   onLinkCustomerAsBarista,
+  canViewPrivateDetails = false,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -156,16 +158,18 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
           nonce: session.nonce,
         });
         const compQr = await QRCode.toDataURL(compUrl, {
-          margin: 1,
-          width: 140,
+          margin: 2,
+          width: 360,
+          errorCorrectionLevel: "L",
           color: { dark: "#000000", light: "#ffffff" },
         });
         if (!cancelled) setCompanionQrUrl(compQr);
 
         if (selectedCustomer?.qrToken) {
           const idQr = await QRCode.toDataURL(selectedCustomer.qrToken, {
-            margin: 1,
-            width: 120,
+            margin: 2,
+            width: 240,
+            errorCorrectionLevel: "L",
             color: { dark: "#000000", light: "#ffffff" },
           });
           if (!cancelled) setCustomerIdQrUrl(idQr);
@@ -346,15 +350,20 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
         </div>
 
         {showCompanionQr && (
-          <div className="p-3 rounded-2xl bg-decent-card border border-sky-500/40 flex items-center gap-4 shrink-0">
-            <div className="w-24 h-24 rounded-xl bg-white p-1 shrink-0 flex items-center justify-center">
+          <div className="p-3 rounded-2xl bg-decent-card border border-sky-500/40 flex flex-col sm:flex-row items-center gap-4 shrink-0">
+            <div className="w-40 h-40 rounded-2xl bg-white p-2 shrink-0 flex items-center justify-center shadow-md">
               {companionQrUrl ? (
-                <img src={companionQrUrl} alt="Guest Companion QR" className="w-full h-full" />
+                <img
+                  src={companionQrUrl}
+                  alt="Guest Companion QR"
+                  style={{ imageRendering: "pixelated" }}
+                  className="w-full h-full"
+                />
               ) : (
                 <span className="text-[10px] text-slate-500">QR…</span>
               )}
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1 text-center sm:text-left">
               <div className="text-xs font-bold text-sky-300">
                 Phone Check-In &amp; Self-Registration QR
               </div>
@@ -681,6 +690,7 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
                   beans={beans}
                   profiles={profiles}
                   shots={shots}
+                  canViewPrivateDetails={canViewPrivateDetails}
                   onRedialShot={
                     onRedialShot
                       ? (s) => {
@@ -721,8 +731,13 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
                 <div className="p-3 rounded-xl bg-decent-dark border border-decent-border/70 flex items-center justify-between gap-3">
                   <div className="flex items-center space-x-3">
                     {customerIdQrUrl && (
-                      <div className="w-16 h-16 rounded-lg bg-white p-1 shrink-0">
-                        <img src={customerIdQrUrl} alt="Customer QR" className="w-full h-full" />
+                      <div className="w-24 h-24 rounded-xl bg-white p-1.5 shrink-0 shadow">
+                        <img
+                          src={customerIdQrUrl}
+                          alt="Customer QR"
+                          style={{ imageRendering: "pixelated" }}
+                          className="w-full h-full"
+                        />
                       </div>
                     )}
                     <div>

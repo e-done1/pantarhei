@@ -115,6 +115,13 @@ test("buildCustomerSummaryData populates stats, preferences, stock match, and om
   const serialized = JSON.stringify(summary);
   assert.equal(serialized.includes(secretPhone), false);
   assert.equal(serialized.includes("0549876543"), false);
+  assert.equal(summary.privatePhone, null);
+
+  // Admin Barista explicit opt-in exposes privatePhone
+  const adminSummary = buildCustomerSummaryData(customer, beans, profiles, shots, NOW, {
+    includePrivateDetails: true,
+  });
+  assert.equal(adminSummary.privatePhone, secretPhone);
 });
 
 test("buildCustomerSummaryData falls back to lastOrderSummary when no matching shots exist", () => {

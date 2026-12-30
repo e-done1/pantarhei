@@ -80,8 +80,9 @@ export const BaristaSwitcherModal: React.FC<BaristaSwitcherModalProps> = ({
           nonce: session.nonce,
         });
         const dataUrl = await QRCode.toDataURL(url, {
-          margin: 1,
-          width: 150,
+          margin: 2,
+          width: 360,
+          errorCorrectionLevel: "L",
           color: { dark: "#000000", light: "#ffffff" },
         });
         if (!cancelled) setCompanionQrUrl(dataUrl);
@@ -265,16 +266,21 @@ export const BaristaSwitcherModal: React.FC<BaristaSwitcherModalProps> = ({
 
         {/* Mobile Companion Registration QR Panel */}
         {(showCompanionQr || baristas.length === 0) && (
-          <div className="p-3 rounded-2xl bg-decent-card border border-sky-500/30 flex items-center gap-3 shrink-0">
-            <div className="w-24 h-24 rounded-xl bg-white p-1 shrink-0 flex items-center justify-center">
+          <div className="p-3 rounded-2xl bg-decent-card border border-sky-500/30 flex flex-col sm:flex-row items-center gap-3.5 shrink-0">
+            <div className="w-40 h-40 rounded-2xl bg-white p-2 shrink-0 flex items-center justify-center shadow-md">
               {companionQrUrl ? (
-                <img src={companionQrUrl} alt="Barista Companion QR" className="w-full h-full" />
+                <img
+                  src={companionQrUrl}
+                  alt="Barista Companion QR"
+                  style={{ imageRendering: "pixelated" }}
+                  className="w-full h-full"
+                />
               ) : (
                 <span className="text-[10px] text-slate-500">QR…</span>
               )}
             </div>
-            <div className="space-y-1 text-left">
-              <div className="text-xs font-bold text-sky-300 flex items-center space-x-1">
+            <div className="space-y-1 text-center sm:text-left">
+              <div className="text-xs font-bold text-sky-300 flex items-center justify-center sm:justify-start space-x-1">
                 <Smartphone className="w-3.5 h-3.5" />
                 <span>Register or Sign In via Phone</span>
               </div>

@@ -43,6 +43,7 @@ interface CustomerSummaryModalProps {
   onOpenDirectory: () => void;
   onSignOutCustomer: () => void;
   onRedialShot?: (shot: ShotRecord) => void;
+  canViewPrivateDetails?: boolean;
 }
 
 const CONTEXT_BADGE_LABELS: Record<CustomerSummaryContextMode, string> = {
@@ -67,6 +68,7 @@ export const CustomerSummaryModal: React.FC<CustomerSummaryModalProps> = ({
   onOpenDirectory,
   onSignOutCustomer,
   onRedialShot,
+  canViewPrivateDetails = false,
 }) => {
   const [showCompanionQr, setShowCompanionQr] = useState(false);
   const [companionQrUrl, setCompanionQrUrl] = useState("");
@@ -96,8 +98,9 @@ export const CustomerSummaryModal: React.FC<CustomerSummaryModalProps> = ({
           nonce: session.nonce,
         });
         const dataUrl = await QRCode.toDataURL(url, {
-          margin: 1,
-          width: 150,
+          margin: 2,
+          width: 360,
+          errorCorrectionLevel: "L",
           color: { dark: "#000000", light: "#ffffff" },
         });
         if (!cancelled) setCompanionQrUrl(dataUrl);
@@ -218,16 +221,21 @@ export const CustomerSummaryModal: React.FC<CustomerSummaryModalProps> = ({
 
         {/* Inline Phone Check-In & Self-Registration QR */}
         {showCompanionQr && (
-          <div className="shrink-0 mx-4 sm:mx-5 mt-3 p-3 rounded-2xl bg-decent-card border border-sky-500/40 flex items-center gap-3">
-            <div className="w-24 h-24 rounded-xl bg-white p-1 shrink-0 flex items-center justify-center">
+          <div className="shrink-0 mx-4 sm:mx-5 mt-3 p-3 rounded-2xl bg-decent-card border border-sky-500/40 flex flex-col sm:flex-row items-center gap-3.5">
+            <div className="w-40 h-40 rounded-2xl bg-white p-2 shrink-0 flex items-center justify-center shadow-md">
               {companionQrUrl ? (
-                <img src={companionQrUrl} alt="Guest Companion QR" className="w-full h-full" />
+                <img
+                  src={companionQrUrl}
+                  alt="Guest Companion QR"
+                  style={{ imageRendering: "pixelated" }}
+                  className="w-full h-full"
+                />
               ) : (
                 <span className="text-[10px] text-slate-500">QR…</span>
               )}
             </div>
-            <div className="space-y-1 text-left">
-              <div className="text-xs font-bold text-sky-300 flex items-center space-x-1">
+            <div className="space-y-1 text-center sm:text-left">
+              <div className="text-xs font-bold text-sky-300 flex items-center justify-center sm:justify-start space-x-1">
                 <Smartphone className="w-3.5 h-3.5" />
                 <span>Check In or Register via Phone</span>
               </div>
@@ -245,6 +253,7 @@ export const CustomerSummaryModal: React.FC<CustomerSummaryModalProps> = ({
             beans={beans}
             profiles={profiles}
             shots={shots}
+            canViewPrivateDetails={canViewPrivateDetails}
             onRedialShot={
               onRedialShot
                 ? (s) => {

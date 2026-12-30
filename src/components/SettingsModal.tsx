@@ -924,8 +924,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     });
     setApkDownloadUrl(url);
     QRCode.toDataURL(url, {
-      margin: 1,
-      width: 152,
+      margin: 2,
+      width: 320,
+      errorCorrectionLevel: "L",
       color: { dark: "#000000", light: "#ffffff" },
     })
       .then(setApkQrDataUrl)
@@ -1597,8 +1598,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       });
       setPhoneBackupShareUrl(shareUrl);
       const qr = await QRCode.toDataURL(shareUrl, {
-        margin: 1,
-        width: 148,
+        margin: 2,
+        width: 360,
+        errorCorrectionLevel: "L",
         color: { dark: "#000000", light: "#ffffff" },
       });
       setPhoneBackupQrUrl(qr);
@@ -5659,9 +5661,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Scan QR on your Android phone to download the tiny LAN WebView wrapper (native Mic &amp; Camera over plain HTTP, zero HTTPS certs).
                 </p>
                 <div className="flex items-center gap-3">
-                  <div className="w-28 h-28 rounded-xl bg-white p-1.5 shrink-0 flex items-center justify-center">
+                  <div className="w-36 h-36 rounded-2xl bg-white p-2 shrink-0 flex items-center justify-center shadow-md">
                     {apkQrDataUrl ? (
-                      <img src={apkQrDataUrl} alt="Android APK Download QR" className="w-full h-full" />
+                      <img
+                        src={apkQrDataUrl}
+                        alt="Android APK Download QR"
+                        style={{ imageRendering: "pixelated" }}
+                        className="w-full h-full"
+                      />
                     ) : (
                       <span className="text-[10px] text-slate-500">Generating…</span>
                     )}
@@ -6093,8 +6100,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {phoneBackupQrUrl && phoneBackupShareUrl && (
                 <div className="flex items-center gap-4 pt-1">
-                  <div className="w-28 h-28 rounded-xl bg-white p-1.5 shrink-0">
-                    <img src={phoneBackupQrUrl} alt="Phone backup transfer QR" className="w-full h-full" />
+                  <div className="w-40 h-40 rounded-2xl bg-white p-2 shrink-0 shadow-md">
+                    <img
+                      src={phoneBackupQrUrl}
+                      alt="Phone backup transfer QR"
+                      style={{ imageRendering: "pixelated" }}
+                      className="w-full h-full"
+                    />
                   </div>
                   <div className="flex-1 min-w-0 space-y-2">
                     <div className="flex items-center gap-2">

@@ -29,6 +29,7 @@ export interface CustomerSummaryData {
   recentShots: ShotRecord[];
   lastOrderFallback: CustomerOrderSummary | null;
   hasUsualRecipe: boolean;
+  privatePhone: string | null;
 }
 
 function isSameLocalDay(a: Date, b: Date): boolean {
@@ -108,15 +109,16 @@ function formatRecipeOverride(overrides?: { dose?: number; targetYield?: number 
 }
 
 /**
- * Builds privacy-safe drinker summary data for shared displays.
- * Never exposes `phone` or `phoneDigits`.
+ * Builds drinker summary data for shared displays.
+ * Never exposes `phone` or `phoneDigits` unless `options.includePrivateDetails` is explicitly true (Admin Barista).
  */
 export function buildCustomerSummaryData(
   customer: CustomerProfile,
   beans: PantaBean[],
   profiles: ProfileItem[],
   shots: ShotRecord[],
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  options?: { includePrivateDetails?: boolean }
 ): CustomerSummaryData {
   const totalDrinksServed = Math.max(0, customer.totalDrinksServed || 0);
   const cadence = computeCustomerDrinkCadence(customer, nowMs);
@@ -185,5 +187,6 @@ export function buildCustomerSummaryData(
     recentShots,
     lastOrderFallback,
     hasUsualRecipe,
+    privatePhone: options?.includePrivateDetails ? customer.phone?.trim() || null : null,
   };
 }

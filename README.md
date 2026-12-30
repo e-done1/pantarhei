@@ -1,6 +1,6 @@
 # PantaRhei
 
-**PantaRhei** (`v1.1.3H`) is a high-craft, data-intensive Decaid web UI skin for Decent Espresso **DE1** and **Bengle** machines. Built for home espresso enthusiasts, specialty coffee bars, roasters, and profile developers, it brings together 60 FPS live extraction physics, a Hybrid Step Trigger Progression Legend (`>bars`, `ml/s`, `g →`), a Split-Pane Shot History Studio & 2–5 shot overlay comparator, percentage-based Reference Deviation Alerts, an Option C precision ruler slider with Smart Grind clustering, a 5-pack offline Tactile Sound Library, multi-barista & drinker (customer) profiles with two-way QR & LAN phone companion check-in, 20 illustrated Coffee Dojo & Zen Master avatars, AI voice cockpit control with instant rollback, multi-step drink workflows, cold-storage Bean Cellar physics, Light & Dark themes, independent shot-card PNG studio controls, and full ecosystem interoperability.
+**PantaRhei** (`v1.1.4`) is a high-craft, data-intensive Decaid web UI skin for Decent Espresso **DE1** and **Bengle** machines. Built for home espresso enthusiasts, specialty coffee bars, roasters, and profile developers, it brings together 60 FPS live extraction physics, a Hybrid Step Trigger Progression Legend (`>bars`, `ml/s`, `g →`), a Split-Pane Shot History Studio & 2–5 shot overlay comparator, percentage-based Reference Deviation Alerts, an Option C precision ruler slider with Smart Grind clustering, a 5-pack offline Tactile Sound Library, multi-barista & drinker (customer) profiles with two-way QR & LAN phone companion check-in, 20 illustrated Coffee Dojo & Zen Master avatars, AI voice cockpit control with instant rollback, multi-step drink workflows, cold-storage Bean Cellar physics, Light & Dark themes, independent shot-card PNG studio controls, and full ecosystem interoperability.
 
 ### Video Walkthroughs
 - **[PantaRhei Cockpit & Workflow Demo (1:28)](https://youtu.be/P0oZ5_JNgFs)** — Two-way QR barista & drinker check-in, `-45°C` deep-freeze aging math, live Peony/Flow extraction, post-shot summary, and settings tour.
@@ -196,7 +196,7 @@ Decaid supports installing skins directly from GitHub Release assets:
 1. On your Decent tablet, open **Decaid Settings** $\rightarrow$ **WebUI / Skins**.
 2. Select **Install from GitHub Release** and enter:
    - **Repository**: `e-done1/pantarhei`
-   - **Tag**: Select latest release (e.g. `v1.1.3H`)
+   - **Tag**: Select latest release (e.g. `v1.1.4`)
 3. Decaid will automatically download, unpack `pantarhei.zip`, and activate the skin.
 
 ### Option B: Manual ZIP Installation

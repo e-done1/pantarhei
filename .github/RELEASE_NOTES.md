@@ -1,5 +1,12 @@
 **PantaRhei** is a responsive, data-intensive **Decaid WebUI skin for Decent Espresso DE1 & Bengle machines**, built for home espresso enthusiasts, specialty bars, roasters, and profile developers.
 
+### Highlights in `v1.1.4`
+- **Role-Based Mobile Companion**: Drinker-only users see **`Check-In`** (with self-edit profile panel) and **`My Drinks`** (personal history); non-admin Baristas get all 5 barista tabs + Voice Control; the **Admin Barista** (first barista by default or reassigned via `Make Admin`) unlocks a dedicated **`Admin`** tab with **Settings-Only JSON** / **Full JSON** backup download & email (secrets scrubbed), 1-tap **Full Decaid Archive (`.zip`)**, and a searchable **Drinkers Directory** with clickable `tel:` phone links.
+- **Admin-Only Private Phone Visibility**: Drinker phone numbers remain strictly hidden across standard tablet and phone views and are only exposed to the active Admin Barista (`CustomerSummaryPanel` on tablet and `Admin` tab on Mobile Companion).
+- **Android Install App Prompt & PWA Manifest**: Added `public/companion-manifest.webmanifest` and an Android **Install PantaRhei App** banner inside Mobile Companion (`beforeinstallprompt` 1-tap install, APK download fallback when available, or Chrome *Add to Home screen* tip).
+- **Clarified Transfer Tab UX**: Replaced the unlabeled input beside `Fetch` with a clearly explained **"Receive Staged Backup from Tablet"** card and horizontal auto-scrolling code input so long codes are never clipped.
+- **Larger QR Codes & Tablet Polish**: Enlarged QR codes across Guest, Barista, Personal ID, Last Shot Summary (`+25%`), and Settings modals for faster phone scanning, alongside the full guest switching toolbar, drink-history-backed Cellar bean matching, camera-only QR scanner fallback, crisp circular PNG barista medallion, `<bean_name>_<dd>_<mm>_<yyyy>.png` shot card filenames, and persistent dose/yield/baristas/drinkers across skin updates.
+
 ### Highlights in `v1.1.3H`
 - **Hybrid Step Trigger Progression Legend (Option C)**: Overdose-inspired step-exit progression rail aligned directly beneath graph vertical step lines, with metric-matched graph colors, right-pointing `→` progression arrows, and pressure units displayed clearly in **`bars`** (e.g., `>3 bars`, `<2.5 bars`).
   - **Interactive X-Aligned HTML Rail** on static graphs (Cockpit Last Shot, Shot History Inspector, and Post-Shot Summary): hover/click any trigger pill to shade its step span and view diagnostic details (`from → to · condition · actual value @ time`).

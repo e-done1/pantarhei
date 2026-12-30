@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { Calendar, Clock, Coffee, RotateCcw, Sparkles } from "lucide-react";
+import { Calendar, Clock, Coffee, Phone, RotateCcw, Sparkles } from "lucide-react";
 import type { CustomerProfile } from "../types/customer.ts";
 import type { PantaBean } from "../types/bean.ts";
 import type { ProfileItem } from "../types/profile.ts";
@@ -13,6 +13,7 @@ interface CustomerSummaryPanelProps {
   shots: ShotRecord[];
   onRedialShot?: (shot: ShotRecord) => void;
   compact?: boolean;
+  canViewPrivateDetails?: boolean;
 }
 
 export const CustomerSummaryPanel: React.FC<CustomerSummaryPanelProps> = ({
@@ -22,10 +23,14 @@ export const CustomerSummaryPanel: React.FC<CustomerSummaryPanelProps> = ({
   shots,
   onRedialShot,
   compact = false,
+  canViewPrivateDetails = false,
 }) => {
   const summary = useMemo(
-    () => buildCustomerSummaryData(customer, beans, profiles, shots),
-    [customer, beans, profiles, shots]
+    () =>
+      buildCustomerSummaryData(customer, beans, profiles, shots, undefined, {
+        includePrivateDetails: Boolean(canViewPrivateDetails),
+      }),
+    [customer, beans, profiles, shots, canViewPrivateDetails]
   );
 
   const visibleTags = summary.terroirTags.slice(0, 4);
@@ -44,6 +49,15 @@ export const CustomerSummaryPanel: React.FC<CustomerSummaryPanelProps> = ({
           <span className="text-decent-muted">Last visit:</span>
           <span className="font-semibold text-white">{summary.lastVisitLabel}</span>
         </span>
+        {canViewPrivateDetails && summary.privatePhone && (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-950/50 border border-amber-500/40 text-[11px] text-amber-200">
+            <Phone className="w-3 h-3 text-amber-400 shrink-0" />
+            <span className="font-mono font-semibold">{summary.privatePhone}</span>
+            <span className="text-[9px] uppercase font-bold px-1 py-0.2 rounded bg-amber-500/20 text-amber-300">
+              Admin
+            </span>
+          </span>
+        )}
       </div>
 
       {/* 3-Card Summary Grid */}

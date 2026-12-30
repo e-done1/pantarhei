@@ -189,6 +189,7 @@ import {
   loadActiveCustomerIdFromStorage,
   saveActiveCustomerIdToStorage,
   createCustomerProfile,
+  normalizePhoneDigits,
   recordCustomerDrink,
   matchClosestInStockBean,
   type CustomerProfile,
@@ -4639,6 +4640,52 @@ export function App() {
       return;
     }
 
+    if (event.type === "update_customer_profile") {
+      const target =
+        customers.find(
+          (c) =>
+            (event.payload.customerId && c.id === event.payload.customerId) ||
+            (event.payload.qrToken && c.qrToken === event.payload.qrToken) ||
+            (event.deviceId && c.companionDeviceIds.includes(event.deviceId))
+        ) || null;
+      if (!target) {
+        await acknowledgeCompanionEvent({
+          eventId: event.eventId,
+          status: "rejected",
+          message: "Drinker profile not found on this machine.",
+          processedAt: Date.now(),
+        });
+        return;
+      }
+      const nextPhone =
+        event.payload.phone !== undefined ? event.payload.phone.trim() || undefined : target.phone;
+      const updatedCustomer: CustomerProfile = {
+        ...target,
+        fullName: event.payload.fullName?.trim() || target.fullName,
+        phone: nextPhone,
+        phoneDigits: normalizePhoneDigits(nextPhone),
+        defaultDrinkStyle: event.payload.defaultDrinkStyle || target.defaultDrinkStyle,
+        milkPreference: event.payload.milkPreference || target.milkPreference,
+        notes:
+          event.payload.notes !== undefined ? event.payload.notes.trim() || undefined : target.notes,
+        updatedAt: new Date().toISOString(),
+      };
+      persistCustomers(customers.map((c) => (c.id === target.id ? updatedCustomer : c)));
+      await acknowledgeCompanionEvent({
+        eventId: event.eventId,
+        status: "applied",
+        message: `Updated profile for ${updatedCustomer.fullName}`,
+        entityId: updatedCustomer.id,
+        customerId: updatedCustomer.id,
+        qrToken: updatedCustomer.qrToken,
+        name: updatedCustomer.fullName,
+        role: target.personId ? "both" : "customer",
+        processedAt: Date.now(),
+      });
+      setUlNotice(`Updated drinker profile: ${updatedCustomer.fullName}`);
+      return;
+    }
+
     if (event.type === "plan_recipe") {
       if (isExtractingRef.current) {
         await acknowledgeCompanionEvent({
@@ -5645,6 +5692,14 @@ export function App() {
         activeWorkflowId: activeDrinkRun?.workflowId,
         activeBaristaName: activeBarista?.name,
         activeCustomerName: activeCustomer?.fullName,
+        adminBaristaId: baristas.find((b) => b.isAdmin)?.id,
+        baristaRoles: baristas.map((b) => ({
+          id: b.id,
+          name: b.name,
+          isAdmin: Boolean(b.isAdmin),
+          ...(b.personId ? { personId: b.personId } : {}),
+          ...(b.qrToken ? { qrToken: b.qrToken } : {}),
+        })),
         aiReady: isAiConfigured(aiConfig),
         aiVoiceMode: aiConfig.voiceInputMode,
         beans: beans.slice(0, 60).map((b) => ({
@@ -5699,6 +5754,7 @@ export function App() {
           extractionYield: s.ey,
           notes: s.baristaNotes,
           baristaName: typeof s.extras?.baristaName === "string" ? s.extras.baristaName : undefined,
+          customerId: typeof s.extras?.customerId === "string" ? s.extras.customerId : undefined,
           customerName: typeof s.extras?.customerName === "string" ? s.extras.customerName : undefined,
         })),
       });
@@ -5718,6 +5774,7 @@ export function App() {
     activeDrinkRun?.workflowId,
     activeBarista?.name,
     activeCustomer?.fullName,
+    baristas,
     aiConfig.enabled,
     aiConfig.geminiApiKey,
     aiConfig.voiceInputMode,
@@ -7255,6 +7312,7 @@ export function App() {
               onClearActiveCustomer={() => persistActiveCustomerId(null)}
               onOpenScanQr={() => setQrScannerState({ isOpen: true, mode: "customer" })}
               onLinkCustomerAsBarista={handleLinkCustomerAsBarista}
+              canViewPrivateDetails={Boolean(activeBarista?.isAdmin)}
               onRedialShot={handleRedialCustomerShot}
             />
 
@@ -7266,6 +7324,7 @@ export function App() {
               beans={beans}
               profiles={allAvailableProfiles}
               shots={shots}
+              canViewPrivateDetails={Boolean(activeBarista?.isAdmin)}
               onClose={() => setCustomerSummaryModal((prev) => ({ ...prev, isOpen: false }))}
               onSelectCustomer={(cust) => {
                 handleServeCustomer(cust, false);

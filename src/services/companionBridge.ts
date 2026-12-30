@@ -30,7 +30,7 @@ export const COMPANION_LOCAL_LIVE_KEY = "pantarhei_companion_local_live";
 export const COMPANION_LOCAL_TRANSFER_PREFIX = "pantarhei_companion_local_transfer_";
 
 export type CompanionMode = "barista" | "customer" | "both";
-export type CompanionTab = "checkin" | "planner" | "live" | "beans" | "transfer";
+export type CompanionTab = "checkin" | "history" | "planner" | "live" | "beans" | "transfer" | "admin";
 
 export interface CompanionSession {
   nonce: string;
@@ -104,7 +104,16 @@ export interface CompanionCatalogShotSummary {
   extractionYield?: number;
   notes?: string;
   baristaName?: string;
+  customerId?: string;
   customerName?: string;
+}
+
+export interface CompanionCatalogBaristaRole {
+  id: string;
+  name: string;
+  isAdmin: boolean;
+  personId?: string;
+  qrToken?: string;
 }
 
 export interface CompanionCatalogSnapshot {
@@ -117,6 +126,8 @@ export interface CompanionCatalogSnapshot {
   activeWorkflowId?: string;
   activeBaristaName?: string;
   activeCustomerName?: string;
+  adminBaristaId?: string;
+  baristaRoles?: CompanionCatalogBaristaRole[];
   aiReady?: boolean;
   aiVoiceMode?: AiVoiceInputMode;
   beans: CompanionCatalogBeanSummary[];
@@ -368,6 +379,22 @@ export type CompanionRelayEvent =
         kind: "backup" | "profile" | "shots";
         rawJson?: string;
       };
+    }
+  | {
+      eventId: string;
+      nonce: string;
+      deviceId: string;
+      createdAt: number;
+      type: "update_customer_profile";
+      payload: {
+        customerId?: string;
+        qrToken?: string;
+        fullName?: string;
+        phone?: string;
+        defaultDrinkStyle?: CustomerDrinkStyle;
+        milkPreference?: CustomerMilkPreference;
+        notes?: string;
+      };
     };
 
 export interface CompanionRelayAck {
@@ -544,7 +571,7 @@ export function parseCompanionSearchParams(search: string): {
   const gwPort =
     Number.isInteger(gwRaw) && gwRaw >= 1 && gwRaw <= 65535 ? gwRaw : 8080;
   const rawTab = params.get("tab");
-  const validTabs: CompanionTab[] = ["checkin", "planner", "live", "beans", "transfer"];
+  const validTabs: CompanionTab[] = ["checkin", "history", "planner", "live", "beans", "transfer", "admin"];
   const tab = validTabs.includes(rawTab as CompanionTab) ? (rawTab as CompanionTab) : undefined;
   const tx = (params.get("tx") || "").trim() || undefined;
   return { mode: m, nonce, gwPort, ...(tab ? { tab } : {}), ...(tx ? { transferId: tx } : {}) };

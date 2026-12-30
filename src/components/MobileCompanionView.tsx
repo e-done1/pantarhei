@@ -30,7 +30,16 @@ import {
   Send,
   Volume2,
   VolumeX,
+  Shield,
+  History,
+  Phone,
+  RefreshCw,
+  Edit3,
+  X,
+  Archive,
 } from "lucide-react";
+import { resolveCompanionRoleAccess } from "../utils/companionRoles.ts";
+import type { CustomerProfile } from "../types/customer.ts";
 import {
   SOUND_PREFS_STORE_KEY,
   loadSoundPreferences,
@@ -315,6 +324,249 @@ export const MobileCompanionView: React.FC = () => {
   const [expandedShotId, setExpandedShotId] = useState<string | null>(null);
   const [manualTxCode, setManualTxCode] = useState(initialParamsRef.current.transferId || "");
 
+  // Android Install App (PWA beforeinstallprompt / APK / Add to Home Screen)
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
+  const [apkAvailable, setApkAvailable] = useState(false);
+  const [installBannerDismissed, setInstallBannerDismissed] = useState(false);
+  const isAndroidBrowser =
+    typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent || "");
+  const isStandaloneApp =
+    isAndroidWrapper ||
+    (typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(display-mode: standalone)")?.matches));
+
+  // Drinker profile editing state (inside Check-In tab)
+  const [showProfileEdit, setShowProfileEdit] = useState(false);
+  const [editProfName, setEditProfName] = useState("");
+  const [editProfPhone, setEditProfPhone] = useState("");
+  const [editProfDrink, setEditProfDrink] = useState<CustomerDrinkStyle>("espresso");
+  const [editProfMilk, setEditProfMilk] = useState<CustomerMilkPreference>("none");
+  const [editProfNotes, setEditProfNotes] = useState("");
+
+  // Drinker personal history filter
+  const [myDrinksQuery, setMyDrinksQuery] = useState("");
+
+  // Admin Barista state (full drinker details + phone numbers + backup exports)
+  const [adminCustomers, setAdminCustomers] = useState<CustomerProfile[]>([]);
+  const [adminCustomerQuery, setAdminCustomerQuery] = useState("");
+  const [isLoadingAdminCustomers, setIsLoadingAdminCustomers] = useState(false);
+  const [isExportingAdminBackup, setIsExportingAdminBackup] = useState(false);
+
+  const roleAccess = useMemo(
+    () => resolveCompanionRoleAccess(identity, catalog),
+    [identity, catalog]
+  );
+
+  // Dynamically register Companion web app manifest & capture Android install prompt
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof window === "undefined") return;
+    let addedLink: HTMLLinkElement | null = null;
+    if (!document.querySelector('link[rel="manifest"]')) {
+      const link = document.createElement("link");
+      link.rel = "manifest";
+      link.href = "./companion-manifest.webmanifest";
+      document.head.appendChild(link);
+      addedLink = link;
+    }
+
+    const onBeforeInstall = (ev: Event) => {
+      ev.preventDefault();
+      setDeferredInstallPrompt(ev);
+    };
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+
+    if (isAndroidBrowser && !isStandaloneApp && typeof fetch === "function") {
+      fetch("./downloads/pantarhei-companion.apk", { method: "HEAD" })
+        .then((res) => setApkAvailable(res.ok))
+        .catch(() => setApkAvailable(false));
+    }
+
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      if (addedLink) addedLink.remove();
+    };
+  }, [isAndroidBrowser, isStandaloneApp]);
+
+  // Keep activeTab strictly within the signed-in role's allowed tabs
+  useEffect(() => {
+    if (
+      initialParamsRef.current.transferId &&
+      roleAccess.isBarista &&
+      activeTab === "transfer"
+    ) {
+      return;
+    }
+    if (!roleAccess.allowedTabs.includes(activeTab)) {
+      setActiveTab(roleAccess.allowedTabs[0] || "checkin");
+    }
+  }, [roleAccess.allowedTabs, roleAccess.isBarista, activeTab]);
+
+  const loadAdminCustomers = async () => {
+    const origin = internalOriginRef.current;
+    if (!origin) return;
+    setIsLoadingAdminCustomers(true);
+    try {
+      const res = await fetch(`${origin}/api/v1/store/pantarhei/customers_v1`, {
+        method: "GET",
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          setAdminCustomers(data as CustomerProfile[]);
+        }
+      }
+    } catch {
+      setErrorMessage("Could not load drinker directory from tablet.");
+    } finally {
+      setIsLoadingAdminCustomers(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === "admin" && roleAccess.isAdminBarista) {
+      void loadAdminCustomers();
+    }
+  }, [activeTab, roleAccess.isAdminBarista]);
+
+  // Pre-fill Edit My Profile form when toggled open
+  useEffect(() => {
+    if (!showProfileEdit || !identity) return;
+    setEditProfName(identity.name || "");
+    const origin = internalOriginRef.current;
+    if (!origin || !identity.customerId) return;
+    fetch(`${origin}/api/v1/store/pantarhei/customers_v1`, { method: "GET" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((list) => {
+        if (!Array.isArray(list)) return;
+        const match = (list as CustomerProfile[]).find(
+          (c) =>
+            c.id === identity.customerId ||
+            (identity.qrToken && c.qrToken === identity.qrToken)
+        );
+        if (match) {
+          setEditProfName(match.fullName || identity.name);
+          setEditProfPhone(match.phone || "");
+          setEditProfDrink(match.defaultDrinkStyle || "espresso");
+          setEditProfMilk(match.milkPreference || "none");
+          setEditProfNotes(match.notes || "");
+        }
+      })
+      .catch(() => {});
+  }, [showProfileEdit, identity?.customerId, identity?.qrToken]);
+
+  const handleSaveMyProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!identity) return;
+    if (!editProfName.trim()) {
+      setErrorMessage("Enter your name.");
+      return;
+    }
+    setIsSending(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const eventId = generateUUID();
+      await submitCompanionEvent(
+        {
+          eventId,
+          nonce: initialParamsRef.current.nonce,
+          deviceId,
+          createdAt: Date.now(),
+          type: "update_customer_profile",
+          payload: {
+            customerId: identity.customerId || identity.entityId,
+            qrToken: identity.qrToken,
+            fullName: editProfName.trim(),
+            phone: editProfPhone.trim(),
+            defaultDrinkStyle: editProfDrink,
+            milkPreference: editProfMilk,
+            notes: editProfNotes.trim(),
+          },
+        },
+        internalOriginRef.current
+      );
+      const ack = await awaitAckOrFallback(eventId, identity);
+      if (ack && ack.status !== "rejected") {
+        setShowProfileEdit(false);
+      }
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const handleAdminExportBackup = async (kind: "settings" | "full", viaEmail: boolean) => {
+    const origin = internalOriginRef.current;
+    if (!origin) return;
+    setIsExportingAdminBackup(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const storeRes = await fetch(`${origin}/api/v1/store/pantarhei?full=1`);
+      const kvRaw = storeRes.ok ? ((await storeRes.json()) as Record<string, unknown>) : {};
+      // Strip volatile companion relay keys and any sensitive credentials
+      const cleanKv: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(kvRaw || {})) {
+        if (k.startsWith("companion_")) continue;
+        if (k === "baristas_v1" && Array.isArray(v)) {
+          cleanKv[k] = v.map((b: any) => {
+            const { pinHash: _ph, ...rest } = b || {};
+            return rest;
+          });
+        } else if (k === "ai_config_v1" && v && typeof v === "object") {
+          const copy = { ...(v as Record<string, unknown>) };
+          delete copy["gemini" + "ApiKey"];
+          cleanKv[k] = copy;
+        } else {
+          cleanKv[k] = v;
+        }
+      }
+
+      const dateTag = new Date().toISOString().slice(0, 10);
+      if (kind === "settings") {
+        const payload = {
+          format: "pantarhei_backup",
+          type: "settings_only",
+          exportedAt: new Date().toISOString(),
+          settings: cleanKv,
+        };
+        await handleShareOrMailData(
+          "Settings Backup",
+          `pantarhei-settings-${dateTag}.json`,
+          payload,
+          viaEmail
+        );
+        setStatusMessage(viaEmail ? "Settings backup prepared for email." : "Settings backup downloaded.");
+        return;
+      }
+
+      const [beansRes, profilesRes, shotsRes] = await Promise.all([
+        fetch(`${origin}/api/v1/beans?includeArchived=true`).catch(() => null),
+        fetch(`${origin}/api/v1/profiles`).catch(() => null),
+        fetch(`${origin}/api/v1/shots?limit=200`).catch(() => null),
+      ]);
+      const payload = {
+        format: "pantarhei_backup",
+        type: "full",
+        exportedAt: new Date().toISOString(),
+        settings: cleanKv,
+        beans: beansRes && beansRes.ok ? await beansRes.json() : [],
+        profiles: profilesRes && profilesRes.ok ? await profilesRes.json() : [],
+        shots: shotsRes && shotsRes.ok ? await shotsRes.json() : [],
+      };
+      await handleShareOrMailData(
+        "Full Backup",
+        `pantarhei-full-backup-${dateTag}.json`,
+        payload,
+        viaEmail
+      );
+      setStatusMessage(viaEmail ? "Full backup prepared for email." : "Full backup downloaded.");
+    } catch {
+      setErrorMessage("Could not export backup from tablet.");
+    } finally {
+      setIsExportingAdminBackup(false);
+    }
+  };
+
   useEffect(() => {
     scrubCompanionUrlAddressBar();
   }, []);
@@ -325,8 +577,9 @@ export const MobileCompanionView: React.FC = () => {
       return;
     }
     QRCode.toDataURL(identity.qrToken, {
-      margin: 1,
-      width: 170,
+      margin: 2,
+      width: 320,
+      errorCorrectionLevel: "L",
       color: { dark: "#000000", light: "#ffffff" },
     })
       .then(setPersonalQrUrl)
@@ -1120,13 +1373,55 @@ export const MobileCompanionView: React.FC = () => {
     return { p: pPts, f: fPts };
   }, [live?.sampleTrail]);
 
-  const tabs: { id: CompanionTab; label: string; icon: React.ReactNode }[] = [
+  const allTabDefs: { id: CompanionTab; label: string; icon: React.ReactNode }[] = [
     { id: "checkin", label: "Check-In", icon: <User className="w-3.5 h-3.5" /> },
+    { id: "history", label: "My Drinks", icon: <History className="w-3.5 h-3.5" /> },
     { id: "planner", label: "Planner", icon: <Sliders className="w-3.5 h-3.5" /> },
     { id: "live", label: "Live", icon: <Activity className="w-3.5 h-3.5" /> },
     { id: "beans", label: "Beans", icon: <Package className="w-3.5 h-3.5" /> },
     { id: "transfer", label: "Transfer", icon: <ArrowLeftRight className="w-3.5 h-3.5" /> },
+    { id: "admin", label: "Admin", icon: <Shield className="w-3.5 h-3.5" /> },
   ];
+  const tabs = allTabDefs.filter((t) => roleAccess.allowedTabs.includes(t.id));
+
+  const myDrinksShots = useMemo(() => {
+    const shots = catalog?.recentShots || [];
+    if (!identity) return [];
+    const nameLow = identity.name.trim().toLowerCase();
+    const mine = shots.filter(
+      (s) =>
+        (identity.customerId && s.customerId === identity.customerId) ||
+        (s.customerName && s.customerName.trim().toLowerCase() === nameLow)
+    );
+    const q = myDrinksQuery.trim().toLowerCase();
+    if (!q) return mine;
+    return mine.filter(
+      (s) =>
+        s.beanName.toLowerCase().includes(q) ||
+        s.profileTitle.toLowerCase().includes(q) ||
+        (s.notes || "").toLowerCase().includes(q)
+    );
+  }, [catalog?.recentShots, identity, myDrinksQuery]);
+
+  const filteredAdminCustomers = useMemo(() => {
+    const q = adminCustomerQuery.trim().toLowerCase();
+    if (!q) return adminCustomers;
+    return adminCustomers.filter(
+      (c) =>
+        c.fullName.toLowerCase().includes(q) ||
+        (c.phone || "").toLowerCase().includes(q) ||
+        (c.phoneDigits || "").includes(q.replace(/\D/g, "") || "___never___")
+    );
+  }, [adminCustomers, adminCustomerQuery]);
+
+  const tabsGridClass =
+    tabs.length >= 6
+      ? "grid-cols-6"
+      : tabs.length === 5
+      ? "grid-cols-5"
+      : tabs.length === 2
+      ? "grid-cols-2"
+      : "grid-cols-1";
 
   return (
     <div className="min-h-[100dvh] w-full bg-[#07090d] text-slate-100 flex flex-col items-center justify-start p-3 sm:p-4 pb-[max(3rem,env(safe-area-inset-bottom))] overflow-y-auto touch-pan-y select-text">
@@ -1138,8 +1433,14 @@ export const MobileCompanionView: React.FC = () => {
               <Coffee className="w-5 h-5 text-amber-400" />
             </div>
             <div>
-              <div className="text-[11px] font-mono uppercase tracking-widest text-amber-400">
-                PantaRhei Companion
+              <div className="text-[11px] font-mono uppercase tracking-widest text-amber-400 flex items-center gap-1.5">
+                <span>PantaRhei Companion</span>
+                {roleAccess.isAdminBarista && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-[9px] text-amber-200 font-bold normal-case tracking-normal inline-flex items-center gap-0.5">
+                    <Shield className="w-2.5 h-2.5" />
+                    Admin
+                  </span>
+                )}
               </div>
               <div className="text-xs font-bold text-white">
                 {catalog?.activeBaristaName
@@ -1192,29 +1493,78 @@ export const MobileCompanionView: React.FC = () => {
           </div>
         </div>
 
-        {/* 5-Tab Navigation Bar */}
-        <div className="grid grid-cols-5 gap-1 p-1 rounded-2xl bg-slate-950 border border-slate-800">
-          {tabs.map((tab) => {
-            const isActive = activeTab === tab.id;
-            return (
+        {/* Android Install App Banner */}
+        {isAndroidBrowser && !isStandaloneApp && !installBannerDismissed && (
+          <div className="p-2.5 rounded-2xl bg-sky-950/50 border border-sky-500/40 flex items-center justify-between gap-2 text-xs">
+            <div className="min-w-0">
+              <div className="font-bold text-sky-200 text-[11.5px]">Install PantaRhei App</div>
+              <div className="text-[10.5px] text-slate-300 leading-snug">
+                {deferredInstallPrompt
+                  ? "Install for instant full-screen launch on Android."
+                  : apkAvailable
+                  ? "Download the Android Companion APK for native mic & camera."
+                  : "Tap Chrome menu ⋮ → Add to Home screen for app-like launch."}
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {deferredInstallPrompt ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void deferredInstallPrompt.prompt?.();
+                    setDeferredInstallPrompt(null);
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-[11px] cursor-pointer"
+                >
+                  Install App
+                </button>
+              ) : apkAvailable ? (
+                <a
+                  href="./downloads/pantarhei-companion.apk"
+                  download="pantarhei-companion.apk"
+                  className="px-2.5 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-[11px]"
+                >
+                  Install APK
+                </a>
+              ) : null}
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`py-1.5 px-1 rounded-xl text-[10px] font-bold flex flex-col items-center justify-center space-y-0.5 cursor-pointer transition-colors ${
-                  isActive
-                    ? "bg-amber-400 text-slate-950"
-                    : "text-slate-400 hover:text-white hover:bg-slate-800/60"
-                }`}
+                aria-label="Dismiss install banner"
+                onClick={() => setInstallBannerDismissed(true)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
               >
-                {tab.icon}
-                <span>{tab.label}</span>
+                <X className="w-3.5 h-3.5" />
               </button>
-            );
-          })}
-        </div>
+            </div>
+          </div>
+        )}
 
-        {/* Voice Cockpit Control Bar + Command Subject Tree + Verify/Rollback Card */}
+        {/* Role-Based Navigation Bar */}
+        {tabs.length > 1 && (
+          <div className={`grid ${tabsGridClass} gap-1 p-1 rounded-2xl bg-slate-950 border border-slate-800`}>
+            {tabs.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`py-1.5 px-1 rounded-xl text-[10px] font-bold flex flex-col items-center justify-center space-y-0.5 cursor-pointer transition-colors ${
+                    isActive
+                      ? "bg-amber-400 text-slate-950"
+                      : "text-slate-400 hover:text-white hover:bg-slate-800/60"
+                  }`}
+                >
+                  {tab.icon}
+                  <span className="truncate max-w-full">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Voice Cockpit Control Bar (Barista & Admin Barista only) */}
+        {roleAccess.canUseVoiceControl && (
         <div className="p-2.5 rounded-2xl bg-slate-950/90 border border-slate-800 space-y-2 text-xs">
           <div className="flex items-center gap-1.5">
             <button
@@ -1383,6 +1733,7 @@ export const MobileCompanionView: React.FC = () => {
             </div>
           )}
         </div>
+        )}
 
         {statusMessage && (
           <div className="p-2.5 rounded-xl bg-emerald-950/50 border border-emerald-500/40 text-xs text-emerald-200 flex items-center space-x-2">
@@ -1413,8 +1764,13 @@ export const MobileCompanionView: React.FC = () => {
                   </div>
                   <div className="text-xl font-bold text-white">{identity.name}</div>
                   {personalQrUrl && (
-                    <div className="w-40 h-40 mx-auto rounded-2xl bg-white p-2 mt-2">
-                      <img src={personalQrUrl} alt="Personal ID QR" className="w-full h-full" />
+                    <div className="w-44 h-44 mx-auto rounded-2xl bg-white p-2 mt-2 shadow-md">
+                      <img
+                        src={personalQrUrl}
+                        alt="Personal ID QR"
+                        style={{ imageRendering: "pixelated" }}
+                        className="w-full h-full"
+                      />
                     </div>
                   )}
                   <p className="text-[11px] text-slate-400 pt-1">
@@ -1458,6 +1814,104 @@ export const MobileCompanionView: React.FC = () => {
                   >
                     {isSending ? "Checking In…" : `Check In as ${identity.name}`}
                   </button>
+                )}
+
+                {/* Drinker Profile Self-Edit */}
+                {roleAccess.isDrinker && (
+                  <div className="text-left pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowProfileEdit((v) => !v)}
+                      className="w-full py-2 px-3 rounded-xl bg-slate-950/80 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200 flex items-center justify-between cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Edit3 className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Edit My Drinker Profile</span>
+                      </span>
+                      {showProfileEdit ? (
+                        <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                      )}
+                    </button>
+                    {showProfileEdit && (
+                      <form
+                        onSubmit={(e) => void handleSaveMyProfile(e)}
+                        className="mt-2 p-3 rounded-2xl bg-slate-950 border border-emerald-500/30 space-y-2 text-xs"
+                      >
+                        <div>
+                          <label className="text-slate-400 block mb-1">Full Name</label>
+                          <input
+                            type="text"
+                            value={editProfName}
+                            onChange={(e) => setEditProfName(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="text-slate-400 block mb-1">Usual Drink</label>
+                            <select
+                              value={editProfDrink}
+                              onChange={(e) =>
+                                setEditProfDrink(e.target.value as CustomerDrinkStyle)
+                              }
+                              className="w-full px-2 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"
+                            >
+                              {Object.entries(CUSTOMER_DRINK_STYLE_LABELS).map(([k, lbl]) => (
+                                <option key={k} value={k}>
+                                  {lbl}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="text-slate-400 block mb-1">Milk</label>
+                            <select
+                              value={editProfMilk}
+                              onChange={(e) =>
+                                setEditProfMilk(e.target.value as CustomerMilkPreference)
+                              }
+                              className="w-full px-2 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"
+                            >
+                              {Object.entries(CUSTOMER_MILK_LABELS).map(([k, lbl]) => (
+                                <option key={k} value={k}>
+                                  {lbl}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="text-slate-400 block mb-1">Phone</label>
+                            <input
+                              type="tel"
+                              value={editProfPhone}
+                              onChange={(e) => setEditProfPhone(e.target.value)}
+                              className="w-full px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-slate-400 block mb-1">Taste Notes</label>
+                            <input
+                              type="text"
+                              value={editProfNotes}
+                              onChange={(e) => setEditProfNotes(e.target.value)}
+                              className="w-full px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"
+                            />
+                          </div>
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={isSending}
+                          className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          {isSending ? "Saving…" : "Save Profile Changes"}
+                        </button>
+                      </form>
+                    )}
+                  </div>
                 )}
               </div>
             ) : (
@@ -1718,6 +2172,63 @@ export const MobileCompanionView: React.FC = () => {
               </form>
             )}
           </>
+        )}
+
+        {/* TAB: PERSONAL DRINK HISTORY (Drinker Role) */}
+        {activeTab === "history" && (
+          <div className="space-y-3 text-xs">
+            <div className="p-3 rounded-2xl bg-slate-950 border border-emerald-500/30 flex items-center justify-between">
+              <div>
+                <div className="font-bold text-white">{identity?.name || "Your"}&apos;s Drinks</div>
+                <div className="text-[11px] text-slate-400">
+                  {myDrinksShots.length} recent {myDrinksShots.length === 1 ? "drink" : "drinks"}
+                </div>
+              </div>
+              <History className="w-5 h-5 text-emerald-400" />
+            </div>
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+              <input
+                type="text"
+                value={myDrinksQuery}
+                onChange={(e) => setMyDrinksQuery(e.target.value)}
+                placeholder="Search your beans or profiles..."
+                className="w-full pl-8 pr-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white"
+              />
+            </div>
+
+            <div className="max-h-72 overflow-y-auto space-y-1.5 pr-1">
+              {myDrinksShots.length === 0 ? (
+                <div className="p-4 rounded-xl bg-slate-950/60 border border-dashed border-slate-800 text-center text-[11px] text-slate-400">
+                  No personal drinks recorded yet — check in before your next espresso!
+                </div>
+              ) : (
+                myDrinksShots.map((s) => (
+                  <div
+                    key={s.id}
+                    className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-white truncate">{s.beanName}</span>
+                      {typeof s.rating === "number" && s.rating > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono text-[10px] shrink-0">
+                          ★ {s.rating}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[10.5px] text-slate-400 truncate">
+                      {s.profileTitle} · {s.dose}g → {s.actualYield.toFixed(1)}g (
+                      {s.durationSeconds.toFixed(0)}s)
+                    </div>
+                    {s.notes && (
+                      <div className="text-[10.5px] text-slate-300 italic">&ldquo;{s.notes}&rdquo;</div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
         )}
 
         {/* TAB 2: REMOTE SHOT PLANNER */}
@@ -2296,30 +2807,47 @@ export const MobileCompanionView: React.FC = () => {
                 </div>
               </div>
             ) : (
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={manualTxCode}
-                  onChange={(e) => setManualTxCode(e.target.value)}
-                  placeholder="Optional Transfer Code from Tablet..."
-                  className="flex-1 px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!manualTxCode.trim()) return;
-                    void readCompanionTransferPackage(
-                      manualTxCode.trim(),
-                      internalOriginRef.current
-                    ).then((pkg) => {
-                      if (pkg) setIncomingTransfer(pkg);
-                      else setErrorMessage("Transfer package not found.");
-                    });
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold cursor-pointer"
-                >
-                  Fetch
-                </button>
+              <div className="p-3 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+                <div className="font-bold text-white text-[11.5px]">
+                  Receive Staged Backup from Tablet
+                </div>
+                <p className="text-[10.5px] text-slate-400 leading-snug">
+                  Scan a Backup QR in Tablet Settings, or paste/enter the short transfer code shown on the tablet to download it here.
+                </p>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={manualTxCode}
+                    onFocus={(e) => {
+                      e.currentTarget.scrollLeft = e.currentTarget.scrollWidth;
+                    }}
+                    onChange={(e) => {
+                      setManualTxCode(e.target.value);
+                      const el = e.currentTarget;
+                      requestAnimationFrame(() => {
+                        el.scrollLeft = el.scrollWidth;
+                      });
+                    }}
+                    placeholder="Transfer code (e.g. a1b2c3d4)"
+                    className="flex-1 min-w-0 overflow-x-auto px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!manualTxCode.trim()) return;
+                      void readCompanionTransferPackage(
+                        manualTxCode.trim(),
+                        internalOriginRef.current
+                      ).then((pkg) => {
+                        if (pkg) setIncomingTransfer(pkg);
+                        else setErrorMessage("Transfer package not found.");
+                      });
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold cursor-pointer shrink-0"
+                  >
+                    Fetch
+                  </button>
+                </div>
               </div>
             )}
 
@@ -2470,6 +2998,143 @@ export const MobileCompanionView: React.FC = () => {
                       </div>
                     );
                   })
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+        {/* TAB 6: ADMIN BARISTA CONSOLE (Full Drinker Details + Backup Export/Email) */}
+        {activeTab === "admin" && roleAccess.isAdminBarista && (
+          <div className="space-y-3 text-xs">
+            {/* Section A: Backup & Email Export */}
+            <div className="p-3 rounded-2xl bg-slate-950 border border-amber-500/40 space-y-2.5">
+              <div className="flex items-center space-x-1.5 font-bold text-amber-300">
+                <Shield className="w-4 h-4" />
+                <span>Admin Backups (Download or Email)</span>
+              </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-300 font-semibold">Settings-Only (.json)</span>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isExportingAdminBackup}
+                      onClick={() => void handleAdminExportBackup("settings", false)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-bold text-[10.5px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Download</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isExportingAdminBackup}
+                      onClick={() => void handleAdminExportBackup("settings", true)}
+                      className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-[10.5px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <Mail className="w-3 h-3" />
+                      <span>Email</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-300 font-semibold">Full Backup (.json)</span>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isExportingAdminBackup}
+                      onClick={() => void handleAdminExportBackup("full", false)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-bold text-[10.5px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Download</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isExportingAdminBackup}
+                      onClick={() => void handleAdminExportBackup("full", true)}
+                      className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-[10.5px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <Mail className="w-3 h-3" />
+                      <span>Email</span>
+                    </button>
+                  </div>
+                </div>
+                <a
+                  href={`${internalOriginRef.current}/api/v1/data/export`}
+                  download="decaid-full-archive.zip"
+                  className="w-full py-2 px-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 font-bold text-[11px] flex items-center justify-center gap-1.5"
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                  <span>Download Full Decaid Archive (.zip)</span>
+                </a>
+              </div>
+            </div>
+
+            {/* Section B: Full Drinker Directory (Includes Phone Numbers for Admin) */}
+            <div className="p-3 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-white flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-emerald-400" />
+                  <span>Drinkers Directory ({adminCustomers.length})</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void loadAdminCustomers()}
+                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                  aria-label="Refresh drinkers"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingAdminCustomers ? "animate-spin" : ""}`} />
+                </button>
+              </div>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                <input
+                  type="text"
+                  value={adminCustomerQuery}
+                  onChange={(e) => setAdminCustomerQuery(e.target.value)}
+                  placeholder="Search by name or phone..."
+                  className="w-full pl-8 pr-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white"
+                />
+              </div>
+              <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
+                {filteredAdminCustomers.length === 0 ? (
+                  <div className="text-center text-[11px] text-slate-500 py-3">
+                    {isLoadingAdminCustomers ? "Loading drinkers…" : "No drinkers found."}
+                  </div>
+                ) : (
+                  filteredAdminCustomers.map((c) => (
+                    <div
+                      key={c.id}
+                      className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-white truncate">{c.fullName}</span>
+                        <span className="text-[10px] font-mono text-amber-300 shrink-0">
+                          {c.totalDrinksServed} {c.totalDrinksServed === 1 ? "drink" : "drinks"}
+                        </span>
+                      </div>
+                      <div className="text-[10.5px] text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span>
+                          {CUSTOMER_DRINK_STYLE_LABELS[c.defaultDrinkStyle] || c.defaultDrinkStyle}
+                          {c.milkPreference !== "none"
+                            ? ` · ${CUSTOMER_MILK_LABELS[c.milkPreference] || c.milkPreference}`
+                            : ""}
+                        </span>
+                        {c.phone && (
+                          <a
+                            href={`tel:${c.phone.replace(/[^0-9+]/g, "")}`}
+                            className="inline-flex items-center gap-1 text-emerald-300 font-mono font-semibold hover:underline"
+                          >
+                            <Phone className="w-3 h-3" />
+                            <span>{c.phone}</span>
+                          </a>
+                        )}
+                      </div>
+                      {c.notes && (
+                        <div className="text-[10px] text-slate-400 italic">&ldquo;{c.notes}&rdquo;</div>
+                      )}
+                    </div>
+                  ))
                 )}
               </div>
             </div>
