@@ -124,7 +124,7 @@ function parseConfigToken(token) {
     }
     case "TGM": {
       const n = Number.parseInt(raw, 10);
-      return n === 0 || n === 1 ? { targetMode: n } : null;
+      return n === 1 || n === 2 ? { targetMode: n } : null;
     }
     case "TG1": {
       const n = Number.parseFloat(raw);
@@ -252,9 +252,28 @@ function buildControlCommand(commandId, params) {
 
 function asIntFlag(value, name) {
   if (typeof value === "boolean") return value ? 1 : 0;
+  if (value === null || value === "") throw new Error(name + " must be 0/1 or boolean");
   const n = Number(value);
   if (n === 0 || n === 1) return n;
   throw new Error(name + " must be 0/1 or boolean");
+}
+
+function asStrictFiniteNumber(value, name) {
+  if (value === null || value === "" || typeof value === "boolean") {
+    throw new Error(name + " must be a finite number");
+  }
+  const n = Number(value);
+  if (!Number.isFinite(n)) throw new Error(name + " must be a finite number");
+  return n;
+}
+
+function asTargetMode(value) {
+  if (value === null || value === "" || typeof value === "boolean") {
+    throw new Error("targetMode must be 1 or 2");
+  }
+  const n = Number(value);
+  if (n === 1 || n === 2) return n;
+  throw new Error("targetMode must be 1 or 2");
 }
 
 function buildConfigCommand(params) {
@@ -264,21 +283,20 @@ function buildConfigCommand(params) {
   const tokens = [];
 
   if (params.brightness !== undefined) {
-    const n = Number(params.brightness);
-    if (!Number.isFinite(n)) throw new Error("brightness must be a number (0-100)");
+    const n = asStrictFiniteNumber(params.brightness, "brightness");
     tokens.push("BRT" + Math.trunc(clampNumber(Math.round(n), 0, 100)));
   }
   if (params.targetMode !== undefined) {
-    tokens.push("TGM" + asIntFlag(params.targetMode, "targetMode"));
+    tokens.push("TGM" + asTargetMode(params.targetMode));
   }
   if (params.targetWeight1 !== undefined) {
-    const n = Number(params.targetWeight1);
-    if (!Number.isFinite(n) || n <= 0) throw new Error("targetWeight1 must be positive");
+    const n = asStrictFiniteNumber(params.targetWeight1, "targetWeight1");
+    if (n <= 0) throw new Error("targetWeight1 must be positive");
     tokens.push("TG1" + clampNumber(n, 0.1, 500).toFixed(1));
   }
   if (params.targetWeight2 !== undefined) {
-    const n = Number(params.targetWeight2);
-    if (!Number.isFinite(n) || n <= 0) throw new Error("targetWeight2 must be positive");
+    const n = asStrictFiniteNumber(params.targetWeight2, "targetWeight2");
+    if (n <= 0) throw new Error("targetWeight2 must be positive");
     tokens.push("TG2" + clampNumber(n, 0.1, 500).toFixed(1));
   }
   if (params.buzzer !== undefined) {
@@ -288,34 +306,30 @@ function buildConfigCommand(params) {
     tokens.push("MOD" + asIntFlag(params.autoMode, "autoMode"));
   }
   if (params.manualOffset !== undefined) {
-    const n = Number(params.manualOffset);
-    if (!Number.isFinite(n)) throw new Error("manualOffset must be a finite number");
+    const n = asStrictFiniteNumber(params.manualOffset, "manualOffset");
     tokens.push("ADJ" + clampNumber(n, -50, 50).toFixed(2));
   }
   if (params.servoReverse !== undefined) {
     tokens.push("SER" + asIntFlag(params.servoReverse, "servoReverse"));
   }
   if (params.calibrationWeight !== undefined) {
-    const n = Number(params.calibrationWeight);
-    if (!Number.isFinite(n) || n <= 0) throw new Error("calibrationWeight must be positive");
+    const n = asStrictFiniteNumber(params.calibrationWeight, "calibrationWeight");
+    if (n <= 0) throw new Error("calibrationWeight must be positive");
     tokens.push("KWN" + clampNumber(n, 1, 1000).toFixed(1));
   }
   if (params.slowDownWeight !== undefined) {
-    const n = Number(params.slowDownWeight);
-    if (!Number.isFinite(n)) throw new Error("slowDownWeight must be a number (0.1-6.0)");
+    const n = asStrictFiniteNumber(params.slowDownWeight, "slowDownWeight");
     tokens.push("SLW" + clampNumber(n, 0.1, 6.0).toFixed(1));
   }
   if (params.errorDirection !== undefined) {
     tokens.push("EDR" + asIntFlag(params.errorDirection, "errorDirection"));
   }
   if (params.fnKeyFunction !== undefined) {
-    const n = Number(params.fnKeyFunction);
-    if (!Number.isFinite(n)) throw new Error("fnKeyFunction must be 0-3");
+    const n = asStrictFiniteNumber(params.fnKeyFunction, "fnKeyFunction");
     tokens.push("FNK" + Math.trunc(clampNumber(Math.round(n), 0, 3)));
   }
   if (params.autoOffSeconds !== undefined) {
-    const n = Number(params.autoOffSeconds);
-    if (!Number.isFinite(n)) throw new Error("autoOffSeconds must be 0-600");
+    const n = asStrictFiniteNumber(params.autoOffSeconds, "autoOffSeconds");
     tokens.push("OFF" + Math.trunc(clampNumber(Math.round(n), 0, 600)));
   }
   if (params.deviceName !== undefined) {
@@ -342,7 +356,7 @@ function createDefaultState(deviceName) {
     cupPresent: false,
     clearing: false,
     autoMode: false,
-    targetMode: 0,
+    targetMode: 1,
     targetWeight1: 18.0,
     targetWeight2: 20.0,
     brightness: 80,
@@ -368,7 +382,7 @@ function buildSnapshot(state) {
     cupPresent: Boolean(state.cupPresent),
     clearing: Boolean(state.clearing),
     autoMode: Boolean(state.autoMode),
-    targetMode: Math.trunc(Number(state.targetMode) || 0),
+    targetMode: Number(state.targetMode) === 2 ? 2 : 1,
     targetWeight1: Number.isFinite(Number(state.targetWeight1)) ? Number(state.targetWeight1) : 18.0,
     targetWeight2: Number.isFinite(Number(state.targetWeight2)) ? Number(state.targetWeight2) : 20.0,
     brightness: Math.trunc(clampNumber(Number(state.brightness) || 0, 0, 100)),
@@ -790,6 +804,7 @@ setInterval(poll, 1200);
           let active = null;
           let writeQueue = Promise.resolve();
           const state = createDefaultState(device && device.name);
+          let hasLiveCupNotification = false;
 
           function enqueueWrite(fn) {
             const next = writeQueue.then(fn, fn);
@@ -830,6 +845,15 @@ setInterval(poll, 1200);
             );
             const ascii = decodeAsciiBase64(raw);
             const patch = parseConfigSnapshot(ascii);
+            // Per BLE_Protocol_en.md Section 6:
+            // - CFGS reports MIS0 while paused (paused is notification-only via MIS2)
+            // - CFGS always returns CUP1 placeholder; preserve live CUP0/CUP1 once notified
+            if (patch.taskState === "stopped" && state.taskState === "paused") {
+              delete patch.taskState;
+            }
+            if (hasLiveCupNotification && patch.cupPresent !== undefined) {
+              delete patch.cupPresent;
+            }
             Object.assign(state, patch);
           }
 
@@ -859,7 +883,7 @@ setInterval(poll, 1200);
             // Optimistically update local state for immediate UI feedback
             if (commandId === "setConfig" && params && typeof params === "object") {
               if (params.autoMode !== undefined) state.autoMode = Boolean(asIntFlag(params.autoMode, "autoMode"));
-              if (params.targetMode !== undefined) state.targetMode = asIntFlag(params.targetMode, "targetMode");
+              if (params.targetMode !== undefined) state.targetMode = asTargetMode(params.targetMode);
               if (params.targetWeight1 !== undefined) state.targetWeight1 = round1(clampNumber(Number(params.targetWeight1), 0.1, 500));
               if (params.targetWeight2 !== undefined) state.targetWeight2 = round1(clampNumber(Number(params.targetWeight2), 0.1, 500));
               if (params.brightness !== undefined) state.brightness = Math.trunc(clampNumber(Math.round(Number(params.brightness)), 0, 100));
@@ -869,8 +893,8 @@ setInterval(poll, 1200);
               if (params.calibrationWeight !== undefined) state.calibrationWeight = round1(clampNumber(Number(params.calibrationWeight), 1, 1000));
               if (params.slowDownWeight !== undefined) state.slowDownWeight = round1(clampNumber(Number(params.slowDownWeight), 0.1, 6.0));
               if (params.errorDirection !== undefined) {
+                // Per BLE_Protocol_en.md Section 4.2: EDR is Error Direction (0=±0.1g, 1=+only), NOT hopper clear
                 state.errorDirection = asIntFlag(params.errorDirection, "errorDirection");
-                state.clearing = state.errorDirection === 1;
               }
               if (params.fnKeyFunction !== undefined) state.fnKeyFunction = Math.trunc(clampNumber(Math.round(Number(params.fnKeyFunction)), 0, 3));
               if (params.autoOffSeconds !== undefined) state.autoOffSeconds = Math.trunc(clampNumber(Math.round(Number(params.autoOffSeconds)), 0, 600));
@@ -880,12 +904,15 @@ setInterval(poll, 1200);
               } catch (_) {}
             } else if (commandId === "start") {
               state.taskState = "running";
+              state.clearing = false;
             } else if (commandId === "pause") {
               state.taskState = "paused";
             } else if (commandId === "resume") {
               state.taskState = "running";
             } else if (commandId === "stop") {
+              // Per BLE_Protocol_en.md Section 4.1: STP stops both dosing tasks and hopper clearing
               state.taskState = "stopped";
+              state.clearing = false;
             } else if (commandId === "clear") {
               state.clearing = true;
             }
@@ -936,6 +963,9 @@ setInterval(poll, 1200);
                     const ascii = decodeAsciiBase64(b64Data);
                     const patch = parseStatusNotification(ascii);
                     if (Object.keys(patch).length === 0) return;
+                    if (patch.cupPresent !== undefined) {
+                      hasLiveCupNotification = true;
+                    }
                     Object.assign(state, patch);
                     await publishState(sessionState, "status");
                   }
