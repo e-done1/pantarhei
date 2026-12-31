@@ -27,8 +27,10 @@ import {
 import {
   WaterLevelStabilizer,
   applyWaterLevelCorrection,
+  clampRefillRawMm,
   waterMmToMl,
   DE1_DEFAULT_REFILL_RAW_MM,
+  DE1_WATER_LEVEL_MM_CORRECTION,
 } from "../utils/waterLevel.ts";
 import {
   buildDecaidShotPatch,
@@ -2229,6 +2231,60 @@ export class DecaidClient {
       this.notifyDeviceListeners();
     } catch {}
     return this.scalePowerMode;
+  }
+
+  public getWaterRefillRawMm(): number | null {
+    if (this.lastWaterLevels && Number.isFinite(this.lastWaterLevels.refillLevel)) {
+      return Math.round(this.lastWaterLevels.refillLevel);
+    }
+    if (typeof this.machineInfo.waterRefillLevelMm === "number") {
+      return Math.max(
+        0,
+        Math.round(this.machineInfo.waterRefillLevelMm - DE1_WATER_LEVEL_MM_CORRECTION)
+      );
+    }
+    return null;
+  }
+
+  public async setWaterRefillLevel(
+    rawMm: number
+  ): Promise<{ ok: boolean; appliedRawMm: number; error?: string }> {
+    const appliedRawMm = clampRefillRawMm(rawMm);
+    const correctedRefillMm = applyWaterLevelCorrection(appliedRawMm);
+    this.lastWaterLevels = {
+      currentLevel: this.lastWaterLevels?.currentLevel ?? 0,
+      refillLevel: appliedRawMm,
+    };
+    this.machineInfo.waterRefillLevelMm = correctedRefillMm;
+    this.lastMachineSnapshot.waterRefillLevelMm = correctedRefillMm;
+    this.notifyDeviceListeners();
+
+    if (!this.isLiveMachineConnected) {
+      return { ok: true, appliedRawMm };
+    }
+    try {
+      const res = await fetch(`${this.baseUrl}/api/v1/machine/waterLevels`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refillLevel: appliedRawMm }),
+        signal: createTimeoutSignal(4000),
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        return {
+          ok: false,
+          appliedRawMm,
+          error: text ? `HTTP ${res.status}: ${text.slice(0, 120)}` : `HTTP ${res.status}`,
+        };
+      }
+      return { ok: true, appliedRawMm };
+    } catch (err: any) {
+      return {
+        ok: false,
+        appliedRawMm,
+        error: err?.message || "Failed to update water refill level",
+      };
+    }
   }
 
   public async setScalePowerMode(mode: ScalePowerMode): Promise<boolean> {

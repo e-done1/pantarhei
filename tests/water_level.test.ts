@@ -4,18 +4,28 @@ import {
   DE1_WATER_LEVEL_MM_CORRECTION,
   DE1_WATER_TANK_MAX_ML,
   DE1_WATER_TANK_MM_TO_ML,
+  WATER_REFILL_MIN_RAW_MM,
+  WATER_REFILL_MAX_RAW_MM,
   WATER_STABILIZER_MAX_WINDOW_MS,
   WATER_STABILIZER_MIN_INTERVAL_MS,
   WaterLevelStabilizer,
   applyWaterLevelCorrection,
+  clampRefillRawMm,
+  correctedMmToRawMm,
   formatWaterLevelLabel,
+  getWaterLevelSeverity,
   isWaterLevelLow,
   nextWaterDisplayUnit,
+  normalizeWaterRefillPrefs,
   waterMlToMm,
   waterMlToPercent,
   waterMmToMl,
   waterMmToPercent,
 } from "../src/utils/waterLevel.ts";
+import {
+  collectLocalSettingsBundle,
+  applySettingsBundleToLocal,
+} from "../src/services/settingsPersistence.ts";
 import { resolveGoButtonState } from "../src/services/cockpitWorkflow.ts";
 import { DecaidClient } from "../src/services/decaidConnection.ts";
 import type { MachineSnapshot } from "../src/services/telemetrySimulator.ts";
@@ -305,6 +315,196 @@ test("5. DecaidClient fixes: wsWaterLevels telemetry emit, disconnect reset, and
     assert.equal(client.getMachineInfo().waterLevelMl, 0);
   } finally {
     if (unsub) unsub();
+    client.disconnectLiveMachine();
+    (globalThis as any).window = prevWindow;
+    (globalThis as any).localStorage = prevStorage;
+    (globalThis as any).WebSocket = prevWebSocket;
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test("6. Water refill threshold clamping, prefs normalization, 2-stage severity & GO readiness", () => {
+  assert.equal(clampRefillRawMm(0), WATER_REFILL_MIN_RAW_MM);
+  assert.equal(clampRefillRawMm(40), WATER_REFILL_MAX_RAW_MM);
+  assert.equal(clampRefillRawMm(7.6), 8);
+  assert.equal(clampRefillRawMm(NaN), 5);
+  assert.equal(correctedMmToRawMm(10), 5);
+  assert.equal(correctedMmToRawMm(3), 0);
+
+  const def = normalizeWaterRefillPrefs(null);
+  assert.equal(def.warnSoonEnabled, true);
+  assert.equal(def.warnSoonMarginMl, 150);
+  const clamped = normalizeWaterRefillPrefs({
+    refillRawMm: 1,
+    warnSoonEnabled: false,
+    warnSoonMarginMl: 999,
+  });
+  assert.equal(clamped.refillRawMm, WATER_REFILL_MIN_RAW_MM);
+  assert.equal(clamped.warnSoonEnabled, false);
+  assert.equal(clamped.warnSoonMarginMl, 400);
+
+  // 2-stage severity checks (cutoff = 10mm tank = 261ml; margin = 150ml -> soon <= 411ml)
+  assert.equal(
+    getWaterLevelSeverity({ hasRefillKit: true, waterLevelMm: 0, waterRefillLevelMm: 10 }),
+    "plumbed"
+  );
+  assert.equal(
+    getWaterLevelSeverity({ isLiveConnected: true, waterLevelMm: undefined }),
+    "unknown"
+  );
+  assert.equal(
+    getWaterLevelSeverity({ isLiveConnected: true, waterLevelMm: 10, waterRefillLevelMm: 10 }),
+    "low"
+  );
+  // 12mm corrected = 316ml <= 261 + 150 (411ml) -> amber "soon"
+  assert.equal(
+    getWaterLevelSeverity({
+      isLiveConnected: true,
+      waterLevelMm: 12,
+      waterRefillLevelMm: 10,
+      warnSoonEnabled: true,
+      warnSoonMarginMl: 150,
+    }),
+    "soon"
+  );
+  // 18mm corrected = 481ml > 411ml -> "ok"
+  assert.equal(
+    getWaterLevelSeverity({
+      isLiveConnected: true,
+      waterLevelMm: 18,
+      waterRefillLevelMm: 10,
+      warnSoonEnabled: true,
+      warnSoonMarginMl: 150,
+    }),
+    "ok"
+  );
+  // Disabling warnSoonEnabled suppresses "soon" above cutoff
+  assert.equal(
+    getWaterLevelSeverity({
+      isLiveConnected: true,
+      waterLevelMm: 12,
+      waterRefillLevelMm: 10,
+      warnSoonEnabled: false,
+      warnSoonMarginMl: 150,
+    }),
+    "ok"
+  );
+
+  // Non-blocking invariant: GO button remains READY during "soon", blocked only on "low"
+  const soonGo = resolveGoButtonState("coffee", {}, {
+    isConnected: true,
+    machineState: "idle",
+    groupTemperature: 93,
+    targetGroupTemp: 93,
+    steamTemperature: 150,
+    targetSteamTemp: 150,
+    waterLevelMl: 316,
+    waterLevelMm: 12,
+    waterRefillLevelMm: 10,
+    isLiveConnected: true,
+    hasRefillKit: false,
+  });
+  assert.equal(soonGo.isReady, true, "GO button must stay ready during amber Refill Soon state");
+
+  const lowGo = resolveGoButtonState("coffee", {}, {
+    isConnected: true,
+    machineState: "idle",
+    groupTemperature: 93,
+    targetGroupTemp: 93,
+    steamTemperature: 150,
+    targetSteamTemp: 150,
+    waterLevelMl: 261,
+    waterLevelMm: 10,
+    waterRefillLevelMm: 10,
+    isLiveConnected: true,
+    hasRefillKit: false,
+  });
+  assert.equal(lowGo.isReady, false, "GO button must block when water is at/below hardware cutoff");
+});
+
+test("7. DecaidClient.setWaterRefillLevel (simulator & live POST) + settingsPersistence round-trip", async () => {
+  const client = new DecaidClient();
+  // Simulator mode updates local threshold cleanly
+  const simRes = await client.setWaterRefillLevel(2);
+  assert.equal(simRes.ok, true);
+  assert.equal(simRes.appliedRawMm, WATER_REFILL_MIN_RAW_MM);
+  assert.equal(client.getWaterRefillRawMm(), WATER_REFILL_MIN_RAW_MM);
+  assert.equal(client.getMachineInfo().waterRefillLevelMm, WATER_REFILL_MIN_RAW_MM + DE1_WATER_LEVEL_MM_CORRECTION);
+
+  // Live POST test
+  const prevFetch = globalThis.fetch;
+  const prevWindow = (globalThis as any).window;
+  const prevStorage = (globalThis as any).localStorage;
+  const prevWebSocket = (globalThis as any).WebSocket;
+  const store = new Map<string, string>();
+  const localStorageMock = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => store.set(k, v),
+    removeItem: (k: string) => store.delete(k),
+    clear: () => store.clear(),
+  };
+  (globalThis as any).localStorage = localStorageMock;
+  (globalThis as any).window = { localStorage: localStorageMock, setTimeout, clearTimeout, dispatchEvent: () => true };
+  (globalThis as any).WebSocket = class {
+    public readyState = 1;
+    public onopen: (() => void) | null = null;
+    public onmessage: ((ev: { data: string }) => void) | null = null;
+    public onclose: (() => void) | null = null;
+    public onerror: (() => void) | null = null;
+    close() {}
+    send() {}
+  };
+
+  const postedBodies: Array<{ url: string; body: string }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (init?.method === "POST" && url.endsWith("/api/v1/machine/waterLevels")) {
+      postedBodies.push({ url, body: String(init.body || "") });
+      return new Response(null, { status: 202 });
+    }
+    if (url.endsWith("/api/v1/machine/waterLevels")) {
+      return new Response(JSON.stringify({ currentLevel: 17.3, refillLevel: 15 }), { status: 200 });
+    }
+    if (url.endsWith("/api/v1/machine/info")) {
+      return new Response(JSON.stringify({ GHC: false, extra: { refillKit: false } }), { status: 200 });
+    }
+    if (url.endsWith("/api/v1/info")) {
+      return new Response(JSON.stringify({ version: "1.0.0", localIp: "192.168.1.50" }), { status: 200 });
+    }
+    if (url.endsWith("/api/v1/settings")) {
+      return new Response(JSON.stringify({ gatewayMode: "tracking" }), { status: 200 });
+    }
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    await client.connectLiveMachine("127.0.0.1", 8080);
+    const liveRes = await client.setWaterRefillLevel(5);
+    assert.equal(liveRes.ok, true);
+    assert.equal(liveRes.appliedRawMm, 5);
+    assert.equal(postedBodies.length, 1);
+    assert.deepEqual(JSON.parse(postedBodies[0].body), { refillLevel: 5 });
+    assert.equal(client.getMachineInfo().waterRefillLevelMm, 10);
+
+    // settingsPersistence round-trip
+    store.set(
+      "pantarhei_water_refill_prefs_v1",
+      JSON.stringify({ refillRawMm: 8, warnSoonEnabled: true, warnSoonMarginMl: 200 })
+    );
+    const bundle = collectLocalSettingsBundle();
+    assert.deepEqual(bundle.waterRefillPrefs, {
+      refillRawMm: 8,
+      warnSoonEnabled: true,
+      warnSoonMarginMl: 200,
+    });
+    store.clear();
+    applySettingsBundleToLocal(bundle);
+    assert.deepEqual(JSON.parse(store.get("pantarhei_water_refill_prefs_v1") || "{}"), {
+      refillRawMm: 8,
+      warnSoonEnabled: true,
+      warnSoonMarginMl: 200,
+    });
+  } finally {
     client.disconnectLiveMachine();
     (globalThis as any).window = prevWindow;
     (globalThis as any).localStorage = prevStorage;

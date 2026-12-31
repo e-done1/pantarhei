@@ -884,6 +884,7 @@ export function App() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<
     "appearance" | "png_card" | "baristas" | "customers" | "screensaver" | "pairing" | "plugins" | "ai" | "backup" | "equipment"
   >("appearance");
+  const [settingsFocusSection, setSettingsFocusSection] = useState<"water" | null>(null);
   const [aiConfig, setAiConfig] = useState<AiConfig>(() => loadAiConfig());
   const pendingVoiceTxRef = useRef<VoiceBatchTransaction | null>(null);
 
@@ -6565,6 +6566,11 @@ export function App() {
                     onUpdatePinnedRefRegistry={handleUpdatePinnedRefRegistry}
                     onOpenInComparator={handleOpenInMultiShotComparator}
                     isSimplicityMode={isSimplicityMode}
+                    onOpenWaterSettings={() => {
+                      setSettingsInitialTab("pairing");
+                      setSettingsFocusSection("water");
+                      setIsSettingsOpen(true);
+                    }}
                     footerControls={bottomQuickControls}
                   />
                 )
@@ -7106,7 +7112,11 @@ export function App() {
       {/* Settings Modal */}
       <SettingsModal
         isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
+        focusSection={settingsFocusSection}
+        onClose={() => {
+          setIsSettingsOpen(false);
+          setSettingsFocusSection(null);
+        }}
         theme={theme}
         onThemeChange={handleThemeChange}
         headerConfig={headerConfig}

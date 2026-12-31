@@ -81,6 +81,18 @@ import {
   type SettingsSnapshotEntry,
 } from "../services/backupManager.ts";
 import {
+  WATER_REFILL_MIN_RAW_MM,
+  WATER_REFILL_MAX_RAW_MM,
+  WATER_REFILL_PRESETS,
+  DE1_WATER_TANK_MAX_ML,
+  applyWaterLevelCorrection,
+  waterMmToMl,
+  clampRefillRawMm,
+  loadWaterRefillPrefs,
+  saveWaterRefillPrefs,
+  type WaterRefillPrefs,
+} from "../utils/waterLevel.ts";
+import {
   collectLocalSettingsBundle,
   applySettingsBundleToLocal,
   scheduleSettingsBundleSync,
@@ -312,6 +324,7 @@ interface SettingsModalProps {
   onSetGatewayMode?: (mode: "disabled" | "full" | "tracking") => Promise<{ ok: boolean; error?: string }>;
   activePluginSurfaceCount?: number;
   initialTab?: "appearance" | "png_card" | "baristas" | "customers" | "screensaver" | "pairing" | "plugins" | "ai" | "backup" | "equipment";
+  focusSection?: "water" | null;
   onImportData?: (data: any) => void;
   pngCardConfig?: PngCardConfig;
   onPngCardConfigChange?: (cfg: PngCardConfig) => void;
@@ -406,6 +419,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSetGatewayMode,
   activePluginSurfaceCount = 0,
   initialTab = "appearance",
+  focusSection = null,
   onImportData,
   pngCardConfig: propsPngCardConfig,
   onPngCardConfigChange,
@@ -805,6 +819,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [scaleReconnectFeedback, setScaleReconnectFeedback] = useState<string | null>(null);
   const [scalePowerMode, setScalePowerMode] = useState<ScalePowerMode>(() => decaid.getScalePowerMode());
   const [isSavingScalePowerMode, setIsSavingScalePowerMode] = useState(false);
+  const [waterRefillPrefs, setWaterRefillPrefs] = useState<WaterRefillPrefs>(() => loadWaterRefillPrefs());
+  const [waterRefillDraftMm, setWaterRefillDraftMm] = useState<number>(() => {
+    const liveRaw = decaid.getWaterRefillRawMm();
+    if (liveRaw !== null) return clampRefillRawMm(liveRaw);
+    const saved = loadWaterRefillPrefs();
+    return saved.refillRawMm ?? 5;
+  });
+  const [isSavingWaterRefill, setIsSavingWaterRefill] = useState(false);
+  const [waterRefillToast, setWaterRefillToast] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const waterRefillSectionRef = useRef<HTMLDivElement | null>(null);
   const [systemVersion, setSystemVersion] = useState<SystemVersionInfo>(() => decaid.getSystemVersion());
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
   const [isUpdatingFirmware, setIsUpdatingFirmware] = useState(false);
@@ -994,9 +1018,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
       setScalePowerMode(decaid.getScalePowerMode());
       setSystemVersion(decaid.getSystemVersion());
+      const liveRefillRaw = decaid.getWaterRefillRawMm();
+      if (liveRefillRaw !== null) {
+        setWaterRefillDraftMm((prev) => (isSavingWaterRefill ? prev : clampRefillRawMm(liveRefillRaw)));
+      }
     });
     return unsub;
-  }, []);
+  }, [isSavingWaterRefill]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const saved = loadWaterRefillPrefs();
+    setWaterRefillPrefs(saved);
+    const liveRefillRaw = decaid.getWaterRefillRawMm();
+    setWaterRefillDraftMm(liveRefillRaw !== null ? clampRefillRawMm(liveRefillRaw) : (saved.refillRawMm ?? 5));
+    setWaterRefillToast(null);
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (isOpen && activeTab === "pairing" && focusSection === "water") {
+      const t = window.setTimeout(() => {
+        waterRefillSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 150);
+      return () => window.clearTimeout(t);
+    }
+  }, [isOpen, activeTab, focusSection]);
+
+  const handleApplyWaterRefill = async (rawMm: number) => {
+    const clamped = clampRefillRawMm(rawMm);
+    setWaterRefillDraftMm(clamped);
+    setIsSavingWaterRefill(true);
+    setWaterRefillToast(null);
+    try {
+      const res = await decaid.setWaterRefillLevel(clamped);
+      const nextPrefs = saveWaterRefillPrefs({ ...waterRefillPrefs, refillRawMm: res.appliedRawMm });
+      setWaterRefillPrefs(nextPrefs);
+      const correctedMm = applyWaterLevelCorrection(res.appliedRawMm);
+      const ml = Math.round(waterMmToMl(correctedMm));
+      if (res.ok) {
+        setWaterRefillToast({
+          type: "success",
+          message: `Refill cutoff set to ${res.appliedRawMm} mm raw (${correctedMm} mm tank · ~${ml} ml).`,
+        });
+      } else {
+        setWaterRefillToast({
+          type: "error",
+          message: res.error || "Failed to send refill threshold to DE1.",
+        });
+      }
+    } finally {
+      setIsSavingWaterRefill(false);
+    }
+  };
 
   useEffect(() => {
     if (isOpen && activeTab === "pairing") {
@@ -3708,6 +3781,208 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
               </div>
             )}
+
+            {/* Water Tank & Refill Warning (DE1 Hardware Cutoff + 2-Stage Refill Soon) */}
+            <div
+              ref={waterRefillSectionRef}
+              className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center space-x-2">
+                  <Droplets className="w-4 h-4 text-sky-400" />
+                  <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                    Water Tank &amp; Refill Warning
+                  </h3>
+                </div>
+                {machineInfo.hasRefillKit ? (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                    PLUMBED IN
+                  </span>
+                ) : (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full font-mono font-bold bg-sky-500/15 text-sky-300 border border-sky-500/40">
+                    {waterRefillDraftMm} mm raw · ~{Math.round(waterMmToMl(applyWaterLevelCorrection(waterRefillDraftMm)))} ml
+                  </span>
+                )}
+              </div>
+
+              {machineInfo.hasRefillKit ? (
+                <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-200">
+                  Plumbed-in Refill Kit detected — low-water tank warnings are automatically disabled.
+                </div>
+              ) : (
+                <>
+                  {/* Visual Tank Level Bar */}
+                  {(() => {
+                    const currentMl =
+                      typeof machineInfo.waterLevelMm === "number"
+                        ? waterMmToMl(machineInfo.waterLevelMm)
+                        : (machineInfo.waterLevelMl ?? 0);
+                    const cutoffCorrectedMm = applyWaterLevelCorrection(waterRefillDraftMm);
+                    const cutoffMl = waterMmToMl(cutoffCorrectedMm);
+                    const soonMl = Math.min(DE1_WATER_TANK_MAX_ML, cutoffMl + waterRefillPrefs.warnSoonMarginMl);
+                    const currentPct = Math.max(0, Math.min(100, (currentMl / DE1_WATER_TANK_MAX_ML) * 100));
+                    const cutoffPct = Math.max(0, Math.min(100, (cutoffMl / DE1_WATER_TANK_MAX_ML) * 100));
+                    const soonPct = Math.max(cutoffPct, Math.min(100, (soonMl / DE1_WATER_TANK_MAX_ML) * 100));
+                    return (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-decent-muted">
+                            Current level:{" "}
+                            <span className="font-mono font-bold text-white">
+                              {typeof machineInfo.waterLevelMm === "number"
+                                ? `${Math.round(currentMl)} ml · ${Math.round(machineInfo.waterLevelMm)} mm`
+                                : `${Math.round(currentMl)} ml`}
+                            </span>
+                          </span>
+                          <span className="text-[10px] font-mono text-slate-400">0 – {DE1_WATER_TANK_MAX_ML} ml</span>
+                        </div>
+                        <div className="relative h-5 rounded-lg bg-slate-950 border border-slate-700/80 overflow-hidden">
+                          {/* Current Water Fill */}
+                          <div
+                            className="absolute inset-y-0 left-0 bg-gradient-to-r from-sky-600/80 to-cyan-400/75 transition-all duration-300"
+                            style={{ width: `${currentPct}%` }}
+                          />
+                          {/* Amber Refill Soon Zone */}
+                          {waterRefillPrefs.warnSoonEnabled && (
+                            <div
+                              className="absolute inset-y-0 bg-amber-400/25 border-r border-amber-400/60"
+                              style={{ left: `${cutoffPct}%`, width: `${soonPct - cutoffPct}%` }}
+                              title="Non-blocking amber Refill Soon heads-up zone"
+                            />
+                          )}
+                          {/* Red Hardware Cutoff Line (GHC Blue Lockout) */}
+                          <div
+                            className="absolute inset-y-0 w-0.5 bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.9)]"
+                            style={{ left: `${cutoffPct}%` }}
+                            title={`DE1 GHC Blue Lockout cutoff (~${Math.round(cutoffMl)} ml)`}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[10px] text-slate-400">
+                          <span className="text-rose-300">
+                            Red line: GHC Blue Lockout ({waterRefillDraftMm} mm raw / {cutoffCorrectedMm} mm tank ≈ {Math.round(cutoffMl)} ml)
+                          </span>
+                          {waterRefillPrefs.warnSoonEnabled && (
+                            <span className="text-amber-300">
+                              Amber: Refill Soon (≤ {Math.round(soonMl)} ml)
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Quick Presets */}
+                  <div className="grid grid-cols-3 gap-2">
+                    {WATER_REFILL_PRESETS.map((preset) => {
+                      const presetTankMm = applyWaterLevelCorrection(preset.rawMm);
+                      const presetMl = Math.round(waterMmToMl(presetTankMm));
+                      const active = waterRefillDraftMm === preset.rawMm;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          disabled={isSavingWaterRefill}
+                          onClick={() => void handleApplyWaterRefill(preset.rawMm)}
+                          className={`p-2 rounded-xl border text-left transition cursor-pointer disabled:opacity-50 ${
+                            active
+                              ? "bg-sky-500/20 border-sky-400/70 text-sky-200"
+                              : "bg-decent-dark/70 border-decent-border/60 text-slate-300 hover:border-slate-500"
+                          }`}
+                        >
+                          <div className="text-[11px] font-bold">{preset.label}</div>
+                          <div className="text-[10px] font-mono opacity-80">
+                            {preset.rawMm} mm raw · ~{presetMl} ml
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Fine-Tune Slider + Apply Button */}
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="range"
+                      min={WATER_REFILL_MIN_RAW_MM}
+                      max={WATER_REFILL_MAX_RAW_MM}
+                      step={1}
+                      value={waterRefillDraftMm}
+                      onChange={(e) => setWaterRefillDraftMm(clampRefillRawMm(Number(e.target.value)))}
+                      aria-label="DE1 water refill cutoff in raw millimeters"
+                      className="flex-1 accent-sky-400 cursor-pointer"
+                    />
+                    <button
+                      type="button"
+                      disabled={isSavingWaterRefill}
+                      onClick={() => void handleApplyWaterRefill(waterRefillDraftMm)}
+                      className="px-3 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs cursor-pointer shrink-0 disabled:opacity-50"
+                    >
+                      {isSavingWaterRefill ? "Saving..." : "Apply to DE1"}
+                    </button>
+                  </div>
+                  <p className="text-[10.5px] text-decent-muted leading-snug">
+                    Decaid retains this per machine and reapplies it automatically after every DE1 power cycle.
+                  </p>
+
+                  {waterRefillToast && (
+                    <div
+                      className={`p-2 rounded-xl text-[11px] border ${
+                        waterRefillToast.type === "success"
+                          ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                          : "bg-rose-500/15 border-rose-500/40 text-rose-300"
+                      }`}
+                    >
+                      {waterRefillToast.message}
+                    </div>
+                  )}
+
+                  {/* 2-Stage Non-Blocking Refill Soon Toggle & Margin */}
+                  <div className="pt-2.5 border-t border-decent-border/50 space-y-2">
+                    <label className="flex items-center justify-between gap-3 text-xs text-slate-200 cursor-pointer">
+                      <span>Show amber &ldquo;Refill Soon&rdquo; heads-up before GHC lockout</span>
+                      <input
+                        type="checkbox"
+                        checked={waterRefillPrefs.warnSoonEnabled}
+                        onChange={(e) => {
+                          const next = saveWaterRefillPrefs({
+                            ...waterRefillPrefs,
+                            warnSoonEnabled: e.target.checked,
+                          });
+                          setWaterRefillPrefs(next);
+                        }}
+                        className="accent-amber-400 rounded"
+                      />
+                    </label>
+                    {waterRefillPrefs.warnSoonEnabled && (
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-[11px] text-decent-muted">Heads-up margin above cutoff:</span>
+                        <div className="flex items-center gap-1.5">
+                          {[100, 150, 200, 250].map((ml) => (
+                            <button
+                              key={ml}
+                              type="button"
+                              onClick={() => {
+                                const next = saveWaterRefillPrefs({
+                                  ...waterRefillPrefs,
+                                  warnSoonMarginMl: ml,
+                                });
+                                setWaterRefillPrefs(next);
+                              }}
+                              className={`px-2 py-1 rounded-lg text-[10.5px] font-mono font-bold border cursor-pointer ${
+                                waterRefillPrefs.warnSoonMarginMl === ml
+                                  ? "bg-amber-500/20 border-amber-400/70 text-amber-200"
+                                  : "bg-decent-dark/70 border-decent-border/60 text-slate-300 hover:text-white"
+                              }`}
+                            >
+                              +{ml} ml
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
 
             {/* Machine Maintenance Section */}
             <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-4">

@@ -8,6 +8,35 @@
 
 export const DE1_WATER_LEVEL_MM_CORRECTION = 5;
 export const DE1_DEFAULT_REFILL_RAW_MM = 5;
+export const WATER_REFILL_MIN_RAW_MM = 3;
+export const WATER_REFILL_MAX_RAW_MM = 25;
+
+export interface WaterRefillPreset {
+  id: "de1app" | "balanced" | "conservative";
+  label: string;
+  rawMm: number;
+}
+
+export const WATER_REFILL_PRESETS: readonly WaterRefillPreset[] = [
+  { id: "de1app", label: "de1app Default", rawMm: 5 },
+  { id: "balanced", label: "Balanced", rawMm: 8 },
+  { id: "conservative", label: "Conservative", rawMm: 15 },
+];
+
+export const WATER_REFILL_PREFS_STORAGE_KEY = "pantarhei_water_refill_prefs_v1";
+
+export interface WaterRefillPrefs {
+  refillRawMm?: number;
+  warnSoonEnabled: boolean;
+  warnSoonMarginMl: number;
+}
+
+export const DEFAULT_WATER_REFILL_PREFS: WaterRefillPrefs = {
+  warnSoonEnabled: true,
+  warnSoonMarginMl: 150,
+};
+
+export type WaterLevelSeverity = "plumbed" | "unknown" | "ok" | "soon" | "low";
 
 export const DE1_WATER_TANK_MM_TO_ML: readonly number[] = [
   0, 16, 43, 70, 97, 124, 151, 179, 206, 233, 261, 288, 316, 343, 371, 398,
@@ -97,6 +126,63 @@ export function waterMlToPercent(ml: number): number {
   return Math.max(0, Math.min(100, pct));
 }
 
+export function clampRefillRawMm(rawMm: number): number {
+  if (!Number.isFinite(rawMm)) return DE1_DEFAULT_REFILL_RAW_MM;
+  return Math.max(WATER_REFILL_MIN_RAW_MM, Math.min(WATER_REFILL_MAX_RAW_MM, Math.round(rawMm)));
+}
+
+export function correctedMmToRawMm(correctedMm: number): number {
+  if (!Number.isFinite(correctedMm)) return 0;
+  return Math.max(0, correctedMm - DE1_WATER_LEVEL_MM_CORRECTION);
+}
+
+export function normalizeWaterRefillPrefs(raw: unknown): WaterRefillPrefs {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...DEFAULT_WATER_REFILL_PREFS };
+  }
+  const obj = raw as Record<string, unknown>;
+  const refillRawMm =
+    typeof obj.refillRawMm === "number" && Number.isFinite(obj.refillRawMm)
+      ? clampRefillRawMm(obj.refillRawMm)
+      : undefined;
+  const warnSoonEnabled =
+    typeof obj.warnSoonEnabled === "boolean"
+      ? obj.warnSoonEnabled
+      : DEFAULT_WATER_REFILL_PREFS.warnSoonEnabled;
+  const marginRaw =
+    typeof obj.warnSoonMarginMl === "number" && Number.isFinite(obj.warnSoonMarginMl)
+      ? obj.warnSoonMarginMl
+      : DEFAULT_WATER_REFILL_PREFS.warnSoonMarginMl;
+  const warnSoonMarginMl = Math.max(50, Math.min(400, Math.round(marginRaw)));
+  return {
+    ...(refillRawMm !== undefined ? { refillRawMm } : {}),
+    warnSoonEnabled,
+    warnSoonMarginMl,
+  };
+}
+
+export function loadWaterRefillPrefs(): WaterRefillPrefs {
+  if (typeof localStorage === "undefined") return { ...DEFAULT_WATER_REFILL_PREFS };
+  try {
+    const raw = localStorage.getItem(WATER_REFILL_PREFS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_WATER_REFILL_PREFS };
+    return normalizeWaterRefillPrefs(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_WATER_REFILL_PREFS };
+  }
+}
+
+export function saveWaterRefillPrefs(prefs: WaterRefillPrefs): WaterRefillPrefs {
+  const normalized = normalizeWaterRefillPrefs(prefs);
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(WATER_REFILL_PREFS_STORAGE_KEY, JSON.stringify(normalized));
+      scheduleSettingsBundleSync();
+    } catch {}
+  }
+  return normalized;
+}
+
 export function isWaterLevelLow(params: {
   hasRefillKit?: boolean;
   waterLevelMm?: number;
@@ -117,6 +203,43 @@ export function isWaterLevelLow(params: {
     return false;
   }
   return (params.waterLevelMl ?? 0) < (params.minWaterLevelMl ?? 250);
+}
+
+export function getWaterLevelSeverity(params: {
+  hasRefillKit?: boolean;
+  waterLevelMm?: number;
+  waterRefillLevelMm?: number;
+  waterLevelMl?: number;
+  isLiveConnected?: boolean;
+  minWaterLevelMl?: number;
+  warnSoonEnabled?: boolean;
+  warnSoonMarginMl?: number;
+}): WaterLevelSeverity {
+  if (params.hasRefillKit) return "plumbed";
+  if (params.isLiveConnected && typeof params.waterLevelMm !== "number") return "unknown";
+  if (isWaterLevelLow(params)) return "low";
+  if (params.warnSoonEnabled !== false) {
+    const marginMl =
+      typeof params.warnSoonMarginMl === "number" && Number.isFinite(params.warnSoonMarginMl)
+        ? Math.max(0, params.warnSoonMarginMl)
+        : DEFAULT_WATER_REFILL_PREFS.warnSoonMarginMl;
+    const currentMl =
+      typeof params.waterLevelMm === "number"
+        ? waterMmToMl(params.waterLevelMm)
+        : (params.waterLevelMl ?? 0);
+    const cutoffMl =
+      typeof params.waterLevelMm === "number"
+        ? waterMmToMl(
+            typeof params.waterRefillLevelMm === "number"
+              ? params.waterRefillLevelMm
+              : applyWaterLevelCorrection(DE1_DEFAULT_REFILL_RAW_MM)
+          )
+        : (params.minWaterLevelMl ?? 250);
+    if (currentMl <= cutoffMl + marginMl) {
+      return "soon";
+    }
+  }
+  return "ok";
 }
 
 export function formatWaterLevelLabel(params: {

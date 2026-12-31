@@ -29,6 +29,7 @@ const KEYS = {
   channelSensitivity: "pantarhei_channel_sensitivity",
   stepTriggers: "pantarhei_show_step_triggers_v1",
   waterUnit: "pantarhei_water_display_unit",
+  waterRefillPrefs: "pantarhei_water_refill_prefs_v1",
   stopPrediction: "pantarhei_stop_prediction_v1",
   dyeSettings: "pantarhei_dye_plugin_settings",
   visualizerSettings: "pantarhei_visualizer_settings",
@@ -69,6 +70,7 @@ export interface PersistedSettingsBundle {
   channelSensitivity?: string;
   stepTriggersVisible?: boolean;
   waterDisplayUnit?: string;
+  waterRefillPrefs?: Record<string, unknown>;
   stopPredictionStore?: Record<string, unknown>;
   dyeSettings?: Record<string, unknown>;
   visualizerPrefs?: VisualizerNonSecretPrefs;
@@ -178,6 +180,9 @@ export function collectLocalSettingsBundle(): PersistedSettingsBundle {
   if (wu && (wu === "mm" || wu === "percent" || wu === "ml")) {
     bundle.waterDisplayUnit = wu;
   }
+
+  const wrp = readJson<Record<string, unknown>>(KEYS.waterRefillPrefs);
+  if (wrp && typeof wrp === "object") bundle.waterRefillPrefs = wrp;
 
   const mb = readRaw(KEYS.madballEnabled);
   if (mb === "true" || mb === "false") {
@@ -295,6 +300,9 @@ export function applySettingsBundleToLocal(
     bundle.waterDisplayUnit === "ml"
   ) {
     writeRaw(KEYS.waterUnit, bundle.waterDisplayUnit);
+  }
+  if (bundle.waterRefillPrefs && typeof bundle.waterRefillPrefs === "object") {
+    writeRaw(KEYS.waterRefillPrefs, JSON.stringify(bundle.waterRefillPrefs));
   }
   if (typeof bundle.madballEnabled === "boolean") {
     writeRaw(KEYS.madballEnabled, bundle.madballEnabled ? "true" : "false");

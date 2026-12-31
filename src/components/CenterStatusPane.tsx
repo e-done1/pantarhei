@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useCanvasRepaintSignal } from "../hooks/useCanvasRepaintSignal.ts";
-import { SETTINGS_HYDRATED_EVENT } from "../services/settingsPersistence.ts";
+import { SETTINGS_HYDRATED_EVENT, SETTINGS_DIRTY_EVENT } from "../services/settingsPersistence.ts";
 import type { MachineSnapshot, TelemetryPoint } from "../services/telemetrySimulator.ts";
 import { decaid } from "../services/decaidConnection.ts";
 import { buildShotCardShareUrl } from "../services/shotCardShare.ts";
@@ -24,12 +24,14 @@ import {
 import { StepTriggerProgressionRail } from "./StepTriggerProgressionRail.tsx";
 import { getCanvasThemePalette, type AppTheme } from "../utils/themePalette.ts";
 import {
-  isWaterLevelLow,
+  getWaterLevelSeverity,
   formatWaterLevelLabel,
   loadWaterDisplayUnit,
   saveWaterDisplayUnit,
   nextWaterDisplayUnit,
+  loadWaterRefillPrefs,
   type WaterDisplayUnit,
+  type WaterRefillPrefs,
 } from "../utils/waterLevel.ts";
 import type { ProfileStep } from "../types/profile.ts";
 import {
@@ -111,6 +113,7 @@ interface CenterStatusPaneProps {
   onOpenInComparator?: (shotIds: string[]) => void;
   isSimplicityMode?: boolean;
   footerControls?: React.ReactNode;
+  onOpenWaterSettings?: () => void;
 }
 
 type SeriesVisibility = GraphSeriesVisibility;
@@ -138,20 +141,28 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   onOpenInComparator,
   isSimplicityMode = false,
   footerControls,
+  onOpenWaterSettings,
 }) => {
   const [showRefOverlay, setShowRefOverlay] = useState(false);
   const [activeRefAlert, setActiveRefAlert] = useState<ReferenceDeviationAlert | null>(null);
   const [showStepTriggers, setShowStepTriggers] = useState<boolean>(() => loadShowStepTriggers());
   const [selectedTrigger, setSelectedTrigger] = useState<StepTriggerEvent | null>(null);
   const [waterUnit, setWaterUnit] = useState<WaterDisplayUnit>(() => loadWaterDisplayUnit());
+  const [waterRefillPrefs, setWaterRefillPrefs] = useState<WaterRefillPrefs>(() =>
+    loadWaterRefillPrefs()
+  );
   const isPlumbed = Boolean(machine.hasRefillKit);
-  const isWaterLow = isWaterLevelLow({
+  const waterSeverity = getWaterLevelSeverity({
     hasRefillKit: isPlumbed,
     waterLevelMm: machine.waterLevelMm,
     waterRefillLevelMm: machine.waterRefillLevelMm,
     waterLevelMl: machine.waterLevelMl,
     isLiveConnected,
+    warnSoonEnabled: waterRefillPrefs.warnSoonEnabled,
+    warnSoonMarginMl: waterRefillPrefs.warnSoonMarginMl,
   });
+  const isWaterLow = waterSeverity === "low";
+  const isWaterSoon = waterSeverity === "soon";
   const waterLabel = formatWaterLevelLabel({
     hasRefillKit: isPlumbed,
     waterLevelMm: machine.waterLevelMm,
@@ -229,18 +240,27 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       if (!ev.key || ev.key.includes("water_display_unit")) {
         setWaterUnit(loadWaterDisplayUnit());
       }
+      if (!ev.key || ev.key.includes("water_refill_prefs")) {
+        setWaterRefillPrefs(loadWaterRefillPrefs());
+      }
     };
     const onHydrated = () => {
       setVisibility(loadGraphVisibility());
       setChannelSensitivity(loadChannelSensitivity());
       setShowStepTriggers(loadShowStepTriggers());
       setWaterUnit(loadWaterDisplayUnit());
+      setWaterRefillPrefs(loadWaterRefillPrefs());
+    };
+    const onDirty = () => {
+      setWaterRefillPrefs(loadWaterRefillPrefs());
     };
     window.addEventListener("storage", onStorage);
     window.addEventListener(SETTINGS_HYDRATED_EVENT, onHydrated);
+    window.addEventListener(SETTINGS_DIRTY_EVENT, onDirty);
     return () => {
       window.removeEventListener("storage", onStorage);
       window.removeEventListener(SETTINGS_HYDRATED_EVENT, onHydrated);
+      window.removeEventListener(SETTINGS_DIRTY_EVENT, onDirty);
     };
   }, []);
 
@@ -1013,34 +1033,60 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
           </span>
         </div>
 
-        {/* Right: Water Level (tap to cycle mm / % / ml, or Plumbed / waiting --) */}
-        <button
-          type="button"
-          onClick={handleCycleWaterUnit}
-          disabled={!canCycleWaterUnit}
-          title={
-            canCycleWaterUnit
-              ? "Tap to cycle water level unit (mm / % / ml)"
-              : isPlumbed
-              ? "Plumbed in (Refill Kit active)"
-              : "Waiting for DE1 water level sensor"
-          }
-          className={`flex items-center space-x-1 lg:space-x-1.5 px-2 py-0.5 lg:py-1 rounded-full border transition-all shrink-0 ${
-            canCycleWaterUnit ? "cursor-pointer hover:border-sky-400/70 active:scale-95" : "cursor-default"
-          } ${
-            isWaterLow
-              ? "bg-red-950/80 border-red-500/80 text-red-300 animate-pulse"
-              : "bg-slate-900 border-slate-700/80 text-sky-400 shadow-sm"
-          }`}
-        >
-          <div className={`w-1.5 h-1.5 lg:w-2 lg:h-2 rounded-full ${isWaterLow ? "bg-red-500" : "bg-sky-400"}`} />
-          <span className="text-[9px] sm:text-[10px] lg:text-[11px] font-semibold uppercase tracking-wider text-slate-300">
-            Water:
-          </span>
-          <span className="text-[9px] sm:text-[10px] lg:text-[11px] font-bold font-mono text-white">
-            {waterLabel}
-          </span>
-        </button>
+        {/* Right: Water Level (tap to cycle mm / % / ml, plus quick-tap refill warning badge) */}
+        <div className="flex items-center space-x-1 shrink-0">
+          {(isWaterLow || isWaterSoon) && onOpenWaterSettings && (
+            <button
+              type="button"
+              onClick={onOpenWaterSettings}
+              title={
+                isWaterLow
+                  ? "Water below DE1 cutoff — tap to adjust refill threshold"
+                  : "Water approaching DE1 cutoff (non-blocking) — tap to adjust threshold"
+              }
+              className={`px-2 py-0.5 lg:py-1 rounded-full border text-[9px] sm:text-[10px] font-bold uppercase tracking-wider cursor-pointer active:scale-95 transition-all shrink-0 ${
+                isWaterLow
+                  ? "bg-red-500/25 border-red-400/80 text-red-200 hover:bg-red-500/35"
+                  : "bg-amber-500/20 border-amber-400/75 text-amber-200 hover:bg-amber-500/30"
+              }`}
+            >
+              {isWaterLow ? "Refill ⚙" : "Refill Soon"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleCycleWaterUnit}
+            disabled={!canCycleWaterUnit}
+            title={
+              canCycleWaterUnit
+                ? "Tap to cycle water level unit (mm / % / ml)"
+                : isPlumbed
+                ? "Plumbed in (Refill Kit active)"
+                : "Waiting for DE1 water level sensor"
+            }
+            className={`flex items-center space-x-1 lg:space-x-1.5 px-2 py-0.5 lg:py-1 rounded-full border transition-all shrink-0 ${
+              canCycleWaterUnit ? "cursor-pointer hover:border-sky-400/70 active:scale-95" : "cursor-default"
+            } ${
+              isWaterLow
+                ? "bg-red-950/80 border-red-500/80 text-red-300 animate-pulse"
+                : isWaterSoon
+                ? "bg-amber-950/75 border-amber-500/75 text-amber-200"
+                : "bg-slate-900 border-slate-700/80 text-sky-400 shadow-sm"
+            }`}
+          >
+            <div
+              className={`w-1.5 h-1.5 lg:w-2 lg:h-2 rounded-full ${
+                isWaterLow ? "bg-red-500" : isWaterSoon ? "bg-amber-400" : "bg-sky-400"
+              }`}
+            />
+            <span className="text-[9px] sm:text-[10px] lg:text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+              Water:
+            </span>
+            <span className="text-[9px] sm:text-[10px] lg:text-[11px] font-bold font-mono text-white">
+              {waterLabel}
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* 2. Main Full-Height Previous Shot & Large Telemetry Graph Card */}
