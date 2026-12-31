@@ -6,6 +6,8 @@
 
 import { scheduleSettingsBundleSync } from "../services/settingsPersistence.ts";
 
+export type ScreensaverCafeBrandMode = "separate" | "combined" | "off";
+
 export interface ScreensaverConfig {
   enabled: boolean;
   idleTimeoutMinutes: number;           // 1, 2, 5, 10, 15, 30
@@ -17,6 +19,7 @@ export interface ScreensaverConfig {
   imageFit: "contain_blur" | "cover";
   antiBurnInDrift: boolean;             // Drifting clock across quadrants
   driftSpeed: "slow" | "medium" | "dynamic";
+  cafeBrandMode?: ScreensaverCafeBrandMode; // Show cafe title/subtitle/emblem as separate bubble, combined with clock, or off
   fontFamily: string;
   dateColor: string;
   hoursColor: string;
@@ -26,6 +29,17 @@ export interface ScreensaverConfig {
   holdToWake?: boolean;                 // Require 650ms hold to wake (prevents accidental screen-wipe taps)
   autoReturnDimMinutes?: number;        // 0 = off, 1 = auto-return to sleep screen after 1 min if DE1 still sleeping
   nativeAndroidScreensaver?: boolean;   // Hand off sleep screen to Android OS screensaver / photo frame
+}
+
+export function normalizeScreensaverCafeBrandMode(value: unknown): ScreensaverCafeBrandMode {
+  if (value === "combined" || value === "off" || value === "separate") {
+    return value;
+  }
+  return "separate";
+}
+
+export function resolveScreensaverBrandQuadrant(clockQuadrant: number): number {
+  return (((clockQuadrant % 4) + 4) + 2) % 4;
 }
 
 export const DEFAULT_SCREENSAVER_CONFIG: ScreensaverConfig = {
@@ -38,6 +52,7 @@ export const DEFAULT_SCREENSAVER_CONFIG: ScreensaverConfig = {
   imageFit: "contain_blur",
   antiBurnInDrift: true,
   driftSpeed: "slow",
+  cafeBrandMode: "separate",
   fontFamily: "ui-monospace, 'SF Mono', monospace",
   dateColor: "#94a3b8",
   hoursColor: "#38bdf8",
@@ -56,7 +71,12 @@ export function loadScreensaverConfigFromStorage(): ScreensaverConfig {
   try {
     const saved = localStorage.getItem(SCREENSAVER_STORAGE_KEY);
     if (saved) {
-      return { ...DEFAULT_SCREENSAVER_CONFIG, ...JSON.parse(saved) };
+      const parsed = JSON.parse(saved);
+      return {
+        ...DEFAULT_SCREENSAVER_CONFIG,
+        ...parsed,
+        cafeBrandMode: normalizeScreensaverCafeBrandMode(parsed?.cafeBrandMode),
+      };
     }
   } catch {}
   return DEFAULT_SCREENSAVER_CONFIG;

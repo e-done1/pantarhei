@@ -1,5 +1,11 @@
 import React, { useState, useEffect, useRef } from "react";
-import type { ScreensaverConfig } from "../types/screensaver.ts";
+import { Coffee } from "lucide-react";
+import type { CafeHeaderConfig } from "../types/header.ts";
+import {
+  normalizeScreensaverCafeBrandMode,
+  resolveScreensaverBrandQuadrant,
+  type ScreensaverConfig,
+} from "../types/screensaver.ts";
 import {
   loadScreensaverImages,
   DEFAULT_OFFLINE_SCREENSAVER_IMAGES,
@@ -8,6 +14,7 @@ import { dispatchCanvasRepaint } from "../hooks/useCanvasRepaintSignal.ts";
 
 interface ScreensaverOverlayProps {
   config: ScreensaverConfig;
+  cafeHeader?: CafeHeaderConfig;
   isMachineActive: boolean; // True if espresso, steam, or rinse is running
   isMachineSleeping?: boolean;
   manualTriggerCount?: number;
@@ -18,6 +25,7 @@ interface ScreensaverOverlayProps {
 
 export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
   config,
+  cafeHeader,
   isMachineActive,
   isMachineSleeping = false,
   manualTriggerCount = 0,
@@ -283,6 +291,95 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
     ? quadrantStyles[quadrant]
     : { top: "50%", left: "50%", transform: "translate(-50%, -50%)" };
 
+  const brandMode = normalizeScreensaverCafeBrandMode(config.cafeBrandMode);
+  const brandQuadrant = resolveScreensaverBrandQuadrant(quadrant);
+  const hasCustomTitle = Boolean(cafeHeader?.text?.trim());
+  const brandTitle = cafeHeader?.text?.trim() || "Panta Rhei";
+  const brandSubtitle =
+    cafeHeader?.subtitleText?.trim() || (hasCustomTitle ? "" : "Everything Flows");
+  const brandFontFamily = cafeHeader?.fontFamily || "inherit";
+  const brandColor = cafeHeader?.color || "#f8fafc";
+  const brandSubtitleColor = cafeHeader?.subtitleColor || "#fbbf24";
+  const brandLetterSpacing = cafeHeader?.letterSpacing ?? 1.5;
+
+  const brandContent = (inline: boolean) => (
+    <div
+      data-testid={inline ? "screensaver-brand-inline" : undefined}
+      className={`flex items-center gap-3.5 ${
+        inline ? "pb-3.5 mb-3.5 border-b border-white/10" : ""
+      }`}
+    >
+      <div className="w-11 h-11 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center shrink-0">
+        <Coffee className="w-5 h-5 text-amber-400" />
+      </div>
+      <div className="min-w-0">
+        <div
+          className={`${
+            inline ? "text-xl sm:text-2xl" : "text-2xl sm:text-3xl"
+          } font-bold leading-tight truncate`}
+          style={{
+            fontFamily: brandFontFamily,
+            color: brandColor,
+            letterSpacing: `${brandLetterSpacing}px`,
+          }}
+        >
+          {brandTitle}
+        </div>
+        {brandSubtitle && (
+          <div
+            className="text-xs uppercase tracking-[0.22em] font-semibold mt-1 truncate"
+            style={{ color: brandSubtitleColor }}
+          >
+            {brandSubtitle}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  const clockCardContent = (
+    <div
+      className="animate-screensaver-hover p-6 rounded-3xl bg-black/75 border border-white/10 shadow-2xl flex flex-col max-w-[82vw]"
+      style={{ fontFamily: config.fontFamily || "monospace" }}
+    >
+      {brandMode === "combined" && brandContent(true)}
+
+      {/* Date string */}
+      <div
+        className="text-base font-semibold tracking-wider uppercase mb-1"
+        style={{ color: config.dateColor || "#94a3b8" }}
+      >
+        {dateFormatted}
+      </div>
+
+      {/* Digital Time: Hours : Minutes : Seconds */}
+      <div className="text-6xl font-bold tracking-tight font-mono flex items-baseline space-x-1.5 leading-none">
+        <span style={{ color: config.hoursColor || "#38bdf8" }}>{hours}</span>
+        <span style={{ color: config.separatorsColor || "#64748b" }}>:</span>
+        <span style={{ color: config.minutesColor || "#fbbf24" }}>{minutes}</span>
+        <span style={{ color: config.separatorsColor || "#64748b" }}>:</span>
+        <span className="text-4xl" style={{ color: config.secondsColor || "#f43f5e" }}>
+          {seconds}
+        </span>
+      </div>
+
+      {/* Subtle Machine Status Indicator */}
+      <div className="flex items-center space-x-2 mt-3 text-xs text-slate-400 font-sans">
+        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+        <span>{isMachineSleeping ? "Decent DE1 · Sleeping" : "Decent DE1 · Standing by"}</span>
+      </div>
+    </div>
+  );
+
+  const separateBrandCardContent = (
+    <div
+      className="animate-screensaver-hover px-6 py-5 rounded-3xl bg-black/75 border border-white/10 shadow-2xl max-w-[42vw] min-w-[240px]"
+      style={{ animationDelay: "-3.5s" }}
+    >
+      {brandContent(false)}
+    </div>
+  );
+
   return (
     <div
       data-keep-dark="true"
@@ -313,39 +410,35 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
       {/* Subtle Ambient Vignette Overlay */}
       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-black/70 pointer-events-none" />
 
-      {/* Floating Anti-Burn-In Digital Clock */}
-      <div
-        className="absolute transition-all duration-1000 ease-in-out p-6 rounded-3xl bg-black/75 border border-white/10 shadow-2xl flex flex-col"
-        style={{
-          ...currentClockStyle,
-          fontFamily: config.fontFamily || "monospace",
-        }}
-      >
-        {/* Date string */}
+      {/* Floating Anti-Burn-In Bubbles */}
+      {brandMode === "separate" && !config.antiBurnInDrift ? (
         <div
-          className="text-base font-semibold tracking-wider uppercase mb-1"
-          style={{ color: config.dateColor || "#94a3b8" }}
+          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-5 max-w-[92vw]"
         >
-          {dateFormatted}
+          <div data-testid="screensaver-brand-bubble">{separateBrandCardContent}</div>
+          <div data-testid="screensaver-clock-bubble">{clockCardContent}</div>
         </div>
+      ) : (
+        <>
+          <div
+            data-testid="screensaver-clock-bubble"
+            className="absolute transition-all duration-1000 ease-in-out"
+            style={currentClockStyle}
+          >
+            {clockCardContent}
+          </div>
 
-        {/* Digital Time: Hours : Minutes : Seconds */}
-        <div className="text-6xl font-bold tracking-tight font-mono flex items-baseline space-x-1.5 leading-none">
-          <span style={{ color: config.hoursColor || "#38bdf8" }}>{hours}</span>
-          <span style={{ color: config.separatorsColor || "#64748b" }}>:</span>
-          <span style={{ color: config.minutesColor || "#fbbf24" }}>{minutes}</span>
-          <span style={{ color: config.separatorsColor || "#64748b" }}>:</span>
-          <span className="text-4xl" style={{ color: config.secondsColor || "#f43f5e" }}>
-            {seconds}
-          </span>
-        </div>
-
-        {/* Subtle Machine Status Indicator */}
-        <div className="flex items-center space-x-2 mt-3 text-xs text-slate-400 font-sans">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span>{isMachineSleeping ? "Decent DE1 · Sleeping" : "Decent DE1 · Standing by"}</span>
-        </div>
-      </div>
+          {brandMode === "separate" && (
+            <div
+              data-testid="screensaver-brand-bubble"
+              className="absolute transition-all duration-1000 ease-in-out"
+              style={quadrantStyles[brandQuadrant]}
+            >
+              {separateBrandCardContent}
+            </div>
+          )}
+        </>
+      )}
 
       {/* Bottom Dismiss Hint */}
       <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-none">

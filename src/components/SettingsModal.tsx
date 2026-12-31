@@ -11,10 +11,12 @@ import type {
   DiscoveredScale,
 } from "../types/device.ts";
 import { SUPPORTED_SCALE_MODELS } from "../types/device.ts";
-import type { ScreensaverConfig } from "../types/screensaver.ts";
 import {
   loadScreensaverConfigFromStorage,
+  normalizeScreensaverCafeBrandMode,
   saveScreensaverConfigToStorage,
+  type ScreensaverCafeBrandMode,
+  type ScreensaverConfig,
 } from "../types/screensaver.ts";
 import type { DecaidPluginManifest } from "../types/plugin.ts";
 import {
@@ -3353,19 +3355,116 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                {/* Clock Preview */}
-                <div className="p-4 rounded-xl bg-black/90 border border-decent-border/60 flex flex-col items-center justify-center">
-                  <div className="text-[11px] font-semibold tracking-wider uppercase mb-1" style={{ color: screensaver.dateColor }}>
-                    Monday, Nov 16
-                  </div>
-                  <div className="text-3xl font-bold font-mono flex items-baseline space-x-1">
-                    <span style={{ color: screensaver.hoursColor }}>14</span>
-                    <span style={{ color: screensaver.separatorsColor }}>:</span>
-                    <span style={{ color: screensaver.minutesColor }}>28</span>
-                    <span style={{ color: screensaver.separatorsColor }}>:</span>
-                    <span className="text-2xl" style={{ color: screensaver.secondsColor }}>42</span>
-                  </div>
-                </div>
+                {/* Cafe Title & Emblem Display Mode */}
+                {(() => {
+                  const brandMode = normalizeScreensaverCafeBrandMode(screensaver.cafeBrandMode);
+                  const previewTitle = headerConfig.text?.trim() || "Panta Rhei";
+                  const previewSubtitle =
+                    headerConfig.subtitleText?.trim() ||
+                    (headerConfig.text?.trim() ? "" : "Everything Flows");
+                  const modeOptions: Array<{ id: ScreensaverCafeBrandMode; label: string }> = [
+                    { id: "separate", label: "Separate Bubble" },
+                    { id: "combined", label: "With Clock" },
+                    { id: "off", label: "Off" },
+                  ];
+                  return (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div>
+                          <div className="text-xs font-semibold text-white">Cafe Title &amp; Emblem</div>
+                          <div className="text-[10.5px] text-decent-muted">
+                            Hover your Home Cafe name and subtitle on the screensaver
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {modeOptions.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => updateScreensaver({ cafeBrandMode: opt.id })}
+                              className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition-all cursor-pointer ${
+                                brandMode === opt.id
+                                  ? "bg-amber-500/25 border-amber-400 text-amber-200 font-bold"
+                                  : "bg-decent-dark border-decent-border text-decent-muted hover:text-white"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Clock & Cafe Brand Preview */}
+                      <div className="p-4 rounded-xl bg-black/90 border border-decent-border/60 flex flex-wrap items-center justify-center gap-4">
+                        {brandMode === "separate" && (
+                          <div className="px-3.5 py-2.5 rounded-2xl bg-black/75 border border-white/10 flex items-center gap-2.5">
+                            <div className="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center shrink-0">
+                              <Coffee className="w-4 h-4 text-amber-400" />
+                            </div>
+                            <div className="min-w-0">
+                              <div
+                                className="text-sm font-bold leading-tight truncate max-w-[160px]"
+                                style={{
+                                  fontFamily: headerConfig.fontFamily || "inherit",
+                                  color: headerConfig.color || "#f8fafc",
+                                }}
+                              >
+                                {previewTitle}
+                              </div>
+                              {previewSubtitle && (
+                                <div
+                                  className="text-[9px] uppercase tracking-[0.18em] font-semibold truncate max-w-[160px]"
+                                  style={{ color: headerConfig.subtitleColor || "#fbbf24" }}
+                                >
+                                  {previewSubtitle}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="px-4 py-3 rounded-2xl bg-black/75 border border-white/10 flex flex-col items-center justify-center">
+                          {brandMode === "combined" && (
+                            <div className="flex items-center gap-2 pb-2 mb-2 border-b border-white/10">
+                              <div className="w-7 h-7 rounded-lg bg-amber-500/15 border border-amber-400/35 flex items-center justify-center shrink-0">
+                                <Coffee className="w-3.5 h-3.5 text-amber-400" />
+                              </div>
+                              <div className="min-w-0 text-left">
+                                <div
+                                  className="text-xs font-bold leading-tight truncate max-w-[160px]"
+                                  style={{
+                                    fontFamily: headerConfig.fontFamily || "inherit",
+                                    color: headerConfig.color || "#f8fafc",
+                                  }}
+                                >
+                                  {previewTitle}
+                                </div>
+                                {previewSubtitle && (
+                                  <div
+                                    className="text-[8.5px] uppercase tracking-[0.18em] font-semibold truncate max-w-[160px]"
+                                    style={{ color: headerConfig.subtitleColor || "#fbbf24" }}
+                                  >
+                                    {previewSubtitle}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                          <div className="text-[11px] font-semibold tracking-wider uppercase mb-1" style={{ color: screensaver.dateColor }}>
+                            Monday, Nov 16
+                          </div>
+                          <div className="text-3xl font-bold font-mono flex items-baseline space-x-1">
+                            <span style={{ color: screensaver.hoursColor }}>14</span>
+                            <span style={{ color: screensaver.separatorsColor }}>:</span>
+                            <span style={{ color: screensaver.minutesColor }}>28</span>
+                            <span style={{ color: screensaver.separatorsColor }}>:</span>
+                            <span className="text-2xl" style={{ color: screensaver.secondsColor }}>42</span>
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
 
                 {/* Sleep Behavior & Bar Safety Options */}
                 <div className="p-3 rounded-xl bg-decent-dark/70 border border-decent-border/60 space-y-2">

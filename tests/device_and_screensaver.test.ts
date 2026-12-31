@@ -5,6 +5,8 @@ import { test } from "node:test";
 import {
   DEFAULT_SCREENSAVER_CONFIG,
   loadScreensaverConfigFromStorage,
+  normalizeScreensaverCafeBrandMode,
+  resolveScreensaverBrandQuadrant,
   saveScreensaverConfigToStorage,
   type ScreensaverConfig,
 } from "../src/types/screensaver.ts";
@@ -841,7 +843,24 @@ test("Canvas Repaint Recovery: dispatches wake signal and is wired into all 6 gr
     "ScreensaverOverlay must dispatch repaint on wake"
   );
   assert.ok(!ss.includes("backdrop-blur-md"), "ScreensaverOverlay clock card should avoid heavy backdrop-blur-md");
+  assert.equal(DEFAULT_SCREENSAVER_CONFIG.cafeBrandMode, "separate");
+  assert.equal(normalizeScreensaverCafeBrandMode("combined"), "combined");
+  assert.equal(normalizeScreensaverCafeBrandMode("off"), "off");
+  assert.equal(normalizeScreensaverCafeBrandMode("invalid"), "separate");
+  assert.equal(resolveScreensaverBrandQuadrant(0), 2);
+  assert.equal(resolveScreensaverBrandQuadrant(1), 3);
+  assert.equal(resolveScreensaverBrandQuadrant(2), 0);
+  assert.equal(resolveScreensaverBrandQuadrant(3), 1);
+  for (let q = 0; q < 4; q++) {
+    assert.notEqual(resolveScreensaverBrandQuadrant(q), q);
+  }
+  assert.ok(ss.includes("screensaver-brand-bubble"), "ScreensaverOverlay must render separate cafe brand bubble");
+  assert.ok(ss.includes("screensaver-brand-inline"), "ScreensaverOverlay must support combined cafe brand mode");
   const app = fs.readFileSync(path.join(root, "src/App.tsx"), "utf8");
+  assert.ok(
+    app.includes("cafeHeader={headerConfig}"),
+    "App must pass cafeHeader={headerConfig} to ScreensaverOverlay"
+  );
   assert.ok(
     app.includes('dispatchCanvasRepaint("screensaver-wake")'),
     "App.handleScreensaverWake must dispatch repaint on wake"

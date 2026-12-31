@@ -7618,6 +7618,7 @@ export function App() {
       {/* Ambient Screensaver Overlay */}
       <ScreensaverOverlay
         config={screensaverConfig}
+        cafeHeader={headerConfig}
         isMachineActive={isMachineActive || isFirmwareFlashing || machineActivity.kind === "fwUpgrade"}
         isMachineSleeping={machineActivity.kind === "sleeping" && !isFirmwareFlashing}
         manualTriggerCount={manualScreensaverCount}

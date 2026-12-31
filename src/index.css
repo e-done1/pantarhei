@@ -281,3 +281,16 @@ html[data-theme="light"] .bg-red-600 * {
 .animate-race-stop {
   animation: stopButtonPulse 1.4s infinite ease-in-out;
 }
+
+@keyframes screensaverHover {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0);
+  }
+}
+
+.animate-screensaver-hover {
+  animation: screensaverHover 7s ease-in-out infinite;
+}
