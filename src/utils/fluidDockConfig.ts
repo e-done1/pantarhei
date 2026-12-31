@@ -16,12 +16,17 @@ export const FLUID_DOCK_OPACITY_OPTIONS: readonly FluidDockOpacityPercent[] = [1
 export interface FluidDockConfig {
   sizePercent: FluidDockSizePercent;
   opacityPercent: FluidDockOpacityPercent;
+  collapsed?: boolean;
 }
 
 export const DEFAULT_FLUID_DOCK_CONFIG: FluidDockConfig = {
   sizePercent: 18,
   opacityPercent: 45,
 };
+
+export function isFluidDockCollapsed(config: FluidDockConfig): boolean {
+  return Boolean(config.collapsed);
+}
 
 function isValidSize(value: unknown): value is FluidDockSizePercent {
   return value === 0 || value === 8 || value === 10 || value === 18;
@@ -42,6 +47,9 @@ export function normalizeFluidDockConfig(raw: unknown): FluidDockConfig {
   const opacityPercent: FluidDockOpacityPercent = isValidOpacity(obj.opacityPercent)
     ? obj.opacityPercent
     : DEFAULT_FLUID_DOCK_CONFIG.opacityPercent;
+  if (obj.collapsed === true) {
+    return { sizePercent, opacityPercent, collapsed: true };
+  }
   return { sizePercent, opacityPercent };
 }
 

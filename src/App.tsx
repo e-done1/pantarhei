@@ -869,6 +869,11 @@ export function App() {
     },
     []
   );
+  const handleToggleFluidDockCollapsed = useCallback(() => {
+    setFluidDockConfig((prev) =>
+      saveFluidDockConfig({ ...prev, collapsed: !prev.collapsed })
+    );
+  }, []);
 
   // Drawers & Main Pane Embedded Views
   type MainPaneView = "graph" | "beans" | "profiles" | "equipment" | "history";
@@ -6243,6 +6248,8 @@ export function App() {
           theme={theme}
           sizePercent={fluidDockConfig.sizePercent}
           opacityPercent={fluidDockConfig.opacityPercent}
+          isCollapsed={Boolean(fluidDockConfig.collapsed)}
+          onToggleCollapsed={handleToggleFluidDockCollapsed}
         />
       )}
 

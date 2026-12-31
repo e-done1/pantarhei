@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from "react";
+import { ChevronDown, ChevronUp, Droplets } from "lucide-react";
 import type { AppTheme } from "../utils/themePalette.ts";
 import type {
   FluidDockOpacityPercent,
@@ -10,6 +11,8 @@ interface FluidBackgroundProps {
   theme?: AppTheme;
   sizePercent?: FluidDockSizePercent;
   opacityPercent?: FluidDockOpacityPercent;
+  isCollapsed?: boolean;
+  onToggleCollapsed?: () => void;
 }
 
 const TAU = Math.PI * 2;
@@ -65,6 +68,8 @@ export const FluidBackground: React.FC<FluidBackgroundProps> = ({
   theme = "dark",
   sizePercent = 18,
   opacityPercent = 45,
+  isCollapsed = false,
+  onToggleCollapsed,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -75,7 +80,7 @@ export const FluidBackground: React.FC<FluidBackgroundProps> = ({
   opacityRef.current = Math.max(0.05, Math.min(1, opacityPercent / 100));
 
   useEffect(() => {
-    if (sizePercent <= 0) return;
+    if (sizePercent <= 0 || isCollapsed) return;
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
@@ -393,18 +398,54 @@ export const FluidBackground: React.FC<FluidBackgroundProps> = ({
       window.removeEventListener("pointercancel", onPointerUp);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [isExtractionActive, sizePercent]);
+  }, [isExtractionActive, sizePercent, isCollapsed]);
 
   if (sizePercent <= 0) return null;
 
   return (
-    <div
-      ref={containerRef}
-      style={{ height: `calc(${sizePercent}vh + 20px)` }}
-      className="fixed left-0 right-0 bottom-0 z-[25] pointer-events-none overflow-hidden select-none"
-      aria-hidden="true"
-    >
-      <canvas ref={canvasRef} className="w-full h-full block" />
-    </div>
+    <>
+      <div
+        ref={containerRef}
+        style={{ height: `calc(${sizePercent}vh + 20px)` }}
+        className={`fixed left-0 right-0 bottom-0 z-[25] pointer-events-none overflow-hidden select-none transition-[transform,opacity] duration-300 ease-out ${
+          isCollapsed ? "translate-y-full opacity-0" : "translate-y-0 opacity-100"
+        }`}
+        aria-hidden="true"
+      >
+        <canvas ref={canvasRef} className="w-full h-full block" />
+      </div>
+
+      {onToggleCollapsed && (
+        <div
+          style={{ bottom: isCollapsed ? "0px" : `calc(${sizePercent}vh - 4px)` }}
+          className="fixed left-0 right-0 z-[26] pointer-events-none flex justify-center transition-[bottom] duration-300 ease-out"
+        >
+          <button
+            type="button"
+            data-testid="fluid-dock-drawer-toggle"
+            onClick={onToggleCollapsed}
+            aria-expanded={!isCollapsed}
+            aria-label={isCollapsed ? "Show water dock effect" : "Hide water dock effect"}
+            title={isCollapsed ? "Show Aquatic Water Dock" : "Hide Aquatic Water Dock"}
+            className={`pointer-events-auto cursor-pointer select-none flex items-center justify-center gap-1.5 backdrop-blur-md transition-all active:scale-95 ${
+              isCollapsed
+                ? "h-[22px] px-4 rounded-t-xl border border-b-0"
+                : "h-6 px-3.5 rounded-full border"
+            } ${
+              theme === "light"
+                ? "bg-white/90 hover:bg-sky-50/95 border-sky-500/55 hover:border-sky-600/80 text-sky-700 hover:text-sky-900 shadow-[0_2px_10px_rgba(14,116,144,0.2)]"
+                : "bg-slate-900/90 hover:bg-slate-800/95 border-sky-400/55 hover:border-sky-300/80 text-sky-300 hover:text-sky-100 shadow-[0_2px_10px_rgba(2,6,23,0.65)]"
+            }`}
+          >
+            <Droplets className="w-3 h-3 shrink-0" />
+            {isCollapsed ? (
+              <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+            )}
+          </button>
+        </div>
+      )}
+    </>
   );
 };

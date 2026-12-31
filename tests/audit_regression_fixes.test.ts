@@ -8,6 +8,7 @@ import {
   DEFAULT_FLUID_DOCK_CONFIG,
   normalizeFluidDockConfig,
   resolveEffectiveFluidSize,
+  isFluidDockCollapsed,
   FLUID_DOCK_CONFIG_STORAGE_KEY,
 } from "../src/utils/fluidDockConfig.ts";
 import {
@@ -170,6 +171,18 @@ assert.deepEqual(normalizeFluidDockConfig({ sizePercent: 42, opacityPercent: 99 
 assert.equal(resolveEffectiveFluidSize(false, { sizePercent: 18, opacityPercent: 60 }), 0);
 assert.equal(resolveEffectiveFluidSize(true, { sizePercent: 0, opacityPercent: 60 }), 0);
 assert.equal(resolveEffectiveFluidSize(true, { sizePercent: 8, opacityPercent: 30 }), 8);
+assert.deepEqual(normalizeFluidDockConfig({ sizePercent: 18, opacityPercent: 45, collapsed: true }), {
+  sizePercent: 18,
+  opacityPercent: 45,
+  collapsed: true,
+});
+assert.deepEqual(normalizeFluidDockConfig({ sizePercent: 18, opacityPercent: 45, collapsed: false }), {
+  sizePercent: 18,
+  opacityPercent: 45,
+});
+assert.equal(isFluidDockCollapsed({ sizePercent: 18, opacityPercent: 45 }), false);
+assert.equal(isFluidDockCollapsed({ sizePercent: 18, opacityPercent: 45, collapsed: false }), false);
+assert.equal(isFluidDockCollapsed({ sizePercent: 18, opacityPercent: 45, collapsed: true }), true);
 
 const prevLs = (globalThis as any).localStorage;
 const mockMap = new Map<string, string>();
@@ -180,14 +193,15 @@ const mockMap = new Map<string, string>();
   clear: () => mockMap.clear(),
 };
 try {
-  mockMap.set(FLUID_DOCK_CONFIG_STORAGE_KEY, JSON.stringify({ sizePercent: 10, opacityPercent: 75 }));
+  mockMap.set(FLUID_DOCK_CONFIG_STORAGE_KEY, JSON.stringify({ sizePercent: 10, opacityPercent: 75, collapsed: true }));
   const bundle = collectLocalSettingsBundle();
-  assert.deepEqual(bundle.fluidDockConfig, { sizePercent: 10, opacityPercent: 75 });
+  assert.deepEqual(bundle.fluidDockConfig, { sizePercent: 10, opacityPercent: 75, collapsed: true });
   mockMap.clear();
   applySettingsBundleToLocal(bundle);
   assert.deepEqual(JSON.parse(mockMap.get(FLUID_DOCK_CONFIG_STORAGE_KEY) || "{}"), {
     sizePercent: 10,
     opacityPercent: 75,
+    collapsed: true,
   });
 } finally {
   (globalThis as any).localStorage = prevLs;
@@ -198,6 +212,9 @@ assert.ok(fluidSrc.includes("pointer-events-none"), "FluidBackground must stay p
 assert.ok(fluidSrc.includes('getContext("2d"'), "FluidBackground must use pure 2D canvas (WebView safe)");
 assert.ok(fluidSrc.includes("0.075 * lap"), "FluidBackground must use calm c^2=0.075 wave propagation");
 assert.ok(fluidSrc.includes("causticPattern"), "FluidBackground must include sunlit caustics rendering");
+assert.ok(fluidSrc.includes("fluid-dock-drawer-toggle"), "FluidBackground must render drawer toggle button");
+assert.ok(fluidSrc.includes("onToggleCollapsed"), "FluidBackground must accept onToggleCollapsed callback");
+assert.ok(fluidSrc.includes("aria-expanded"), "FluidBackground drawer toggle must expose aria-expanded");
 
 const repaintSrc = fs.readFileSync(path.resolve(process.cwd(), "src/hooks/useCanvasRepaintSignal.ts"), "utf8");
 assert.ok(repaintSrc.includes('"data-theme"'), "useCanvasRepaintSignal must observe data-theme attribute changes");

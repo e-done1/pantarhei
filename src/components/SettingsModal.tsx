@@ -2510,7 +2510,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               const curFluidCfg: FluidDockConfig = fluidDockConfig || DEFAULT_FLUID_DOCK_CONFIG;
               const effSize = resolveEffectiveFluidSize(fluidEnabled, curFluidCfg);
               const updateFluidCfg = (partial: Partial<FluidDockConfig>) => {
-                const next: FluidDockConfig = { ...curFluidCfg, ...partial };
+                const nextRaw: FluidDockConfig = { ...curFluidCfg, ...partial };
+                const next: FluidDockConfig =
+                  nextRaw.sizePercent > 0 ? { ...nextRaw, collapsed: false } : nextRaw;
                 if (onFluidDockConfigChange) {
                   onFluidDockConfigChange(next);
                 } else {
@@ -2524,9 +2526,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <Droplets className="w-5 h-5 text-sky-400" />
                     </div>
                     <div>
-                      <h4 className="text-xs font-bold text-white uppercase tracking-wider">
-                        Aquatic Water Dock
-                      </h4>
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                          Aquatic Water Dock
+                        </h4>
+                        {effSize > 0 && curFluidCfg.collapsed && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 border border-amber-400/40 text-amber-300">
+                            Hidden via drawer
+                          </span>
+                        )}
+                      </div>
                       <p className="text-[11px] text-decent-muted">
                         Calm sunlit caustics and touch-reactive optical ripples along the bottom dock (pauses during extraction).
                       </p>
