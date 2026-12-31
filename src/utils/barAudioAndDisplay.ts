@@ -149,3 +149,91 @@ export function selectBagShortcuts(
 
   return sorted.slice(0, limit);
 }
+
+export interface FullscreenEnvSnapshot {
+  fullscreenElement?: unknown;
+  webkitFullscreenElement?: unknown;
+  displayModeFullscreen?: boolean;
+  displayModeStandalone?: boolean;
+  navigatorStandalone?: boolean;
+  userAgent?: string;
+  hasNativeAppBridge?: boolean;
+  innerWidth?: number;
+  innerHeight?: number;
+  outerHeight?: number;
+  screenWidth?: number;
+  screenHeight?: number;
+  availWidth?: number;
+  availHeight?: number;
+}
+
+/**
+ * Detects whether the skin is already occupying a fullscreen / chromeless viewport
+ * (DOM fullscreen, standalone PWA, Decaid Android WebView, F11, or edge-to-edge tablet).
+ */
+export function isViewportAlreadyFullscreen(env?: FullscreenEnvSnapshot): boolean {
+  const doc = typeof document !== "undefined" ? (document as any) : undefined;
+  const win = typeof window !== "undefined" ? (window as any) : undefined;
+  const nav = typeof navigator !== "undefined" ? (navigator as any) : undefined;
+
+  const fullscreenElement = env ? env.fullscreenElement : doc?.fullscreenElement;
+  const webkitFullscreenElement = env
+    ? env.webkitFullscreenElement
+    : doc?.webkitFullscreenElement;
+  if (fullscreenElement || webkitFullscreenElement) return true;
+
+  const displayModeFullscreen =
+    env?.displayModeFullscreen ?? Boolean(win?.matchMedia?.("(display-mode: fullscreen)")?.matches);
+  const displayModeStandalone =
+    env?.displayModeStandalone ?? Boolean(win?.matchMedia?.("(display-mode: standalone)")?.matches);
+  const navigatorStandalone = env?.navigatorStandalone ?? Boolean(nav?.standalone);
+  if (displayModeFullscreen || displayModeStandalone || navigatorStandalone) return true;
+
+  const userAgent = env?.userAgent ?? String(nav?.userAgent || "");
+  const hasNativeAppBridge =
+    env?.hasNativeAppBridge ??
+    Boolean(win?.decentApp || win?.flutter_inappwebview || win?.PantaRheiAndroid);
+  if (hasNativeAppBridge || /\bwv\b|;\s*wv\)/i.test(userAgent)) return true;
+
+  const innerWidth = env?.innerWidth ?? Number(win?.innerWidth || 0);
+  const innerHeight = env?.innerHeight ?? Number(win?.innerHeight || 0);
+  const outerHeight = env?.outerHeight ?? Number(win?.outerHeight || 0);
+  const screenHeight = env?.screenHeight ?? Number(win?.screen?.height || 0);
+  const availWidth = env?.availWidth ?? Number(win?.screen?.availWidth || 0);
+  const availHeight = env?.availHeight ?? Number(win?.screen?.availHeight || 0);
+
+  if (innerWidth > 0 && innerHeight > 0) {
+    if (
+      availHeight > 0 &&
+      innerHeight >= availHeight - 24 &&
+      (availWidth <= 0 || innerWidth >= availWidth - 24)
+    ) {
+      return true;
+    }
+    if (screenHeight > 0 && innerHeight >= screenHeight - 24) {
+      return true;
+    }
+  }
+
+  if (outerHeight > 0 && innerHeight > 0 && outerHeight - innerHeight <= 24) {
+    return true;
+  }
+
+  return false;
+}
+
+export function shouldShowFullscreenPrompt(opts: {
+  prefEnabled: boolean;
+  dismissed: boolean;
+  fullscreenEnabled: boolean;
+  innerWidth: number;
+  alreadyFullscreen: boolean;
+}): boolean {
+  return (
+    opts.prefEnabled &&
+    !opts.dismissed &&
+    opts.fullscreenEnabled &&
+    opts.innerWidth <= 1400 &&
+    !opts.alreadyFullscreen
+  );
+}

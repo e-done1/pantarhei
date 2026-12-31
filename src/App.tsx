@@ -43,6 +43,8 @@ import {
   applyUiScalePercent,
   playBarCue,
   selectBagShortcuts,
+  isViewportAlreadyFullscreen,
+  shouldShowFullscreenPrompt,
   type BarDisplayPrefs,
 } from "./utils/barAudioAndDisplay.ts";
 import {
@@ -1288,6 +1290,23 @@ export function App() {
   const [gatewayMode, setGatewayMode] = useState<"disabled" | "full" | "tracking" | null>(null);
   const [pluginSurfaces, setPluginSurfaces] = useState<PluginSurfaceItem[]>([]);
   const [fullscreenDismissed, setFullscreenDismissed] = useState(false);
+  const [isViewportFullscreen, setIsViewportFullscreen] = useState<boolean>(() =>
+    isViewportAlreadyFullscreen()
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof document === "undefined") return;
+    const syncFullscreen = () => setIsViewportFullscreen(isViewportAlreadyFullscreen());
+    syncFullscreen();
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    document.addEventListener("webkitfullscreenchange", syncFullscreen);
+    window.addEventListener("resize", syncFullscreen);
+    return () => {
+      document.removeEventListener("fullscreenchange", syncFullscreen);
+      document.removeEventListener("webkitfullscreenchange", syncFullscreen);
+      window.removeEventListener("resize", syncFullscreen);
+    };
+  }, []);
 
   const handleSetGatewayMode = useCallback(async (mode: "disabled" | "full" | "tracking") => {
     const res = await decaid.setDecaidGatewayMode(mode);
@@ -6109,20 +6128,25 @@ export function App() {
             onPluginSurfaceAction={handlePluginSurfaceAction}
           />
 
-          {/* Optional dismissible fullscreen prompt for legacy Android WebView / touch tablets */}
-          {barDisplayPrefs.showFullscreenPrompt &&
-            !fullscreenDismissed &&
-            typeof document !== "undefined" &&
-            Boolean(document.fullscreenEnabled) &&
-            !document.fullscreenElement &&
-            typeof window !== "undefined" &&
-            window.innerWidth <= 1400 && (
+          {/* Optional dismissible fullscreen prompt (only when actually windowed with browser chrome) */}
+          {shouldShowFullscreenPrompt({
+            prefEnabled: barDisplayPrefs.showFullscreenPrompt,
+            dismissed: fullscreenDismissed,
+            fullscreenEnabled: typeof document !== "undefined" && Boolean(document.fullscreenEnabled),
+            innerWidth: typeof window !== "undefined" ? window.innerWidth : 0,
+            alreadyFullscreen: isViewportFullscreen,
+          }) && (
               <div className="mx-3 mt-1 px-3 py-1 rounded-xl bg-sky-950/70 border border-sky-500/40 text-sky-200 text-[11px] flex items-center justify-between gap-2 shrink-0">
                 <span>Tip: Switch to fullscreen for edge-to-edge tablet view.</span>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => void document.documentElement.requestFullscreen?.().catch(() => {})}
+                    onClick={() =>
+                      void document.documentElement
+                        .requestFullscreen?.()
+                        .catch(() => {})
+                        .finally(() => setIsViewportFullscreen(isViewportAlreadyFullscreen()))
+                    }
                     className="px-2.5 py-0.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-[10.5px] cursor-pointer"
                   >
                     Enter Fullscreen

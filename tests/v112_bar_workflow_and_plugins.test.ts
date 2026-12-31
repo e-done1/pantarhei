@@ -3,7 +3,9 @@ import {
   MAX_BAG_SHORTCUT_PILLS,
   calculateSteamSecondsFromMilkWeight,
   clampUiScalePercent,
+  isViewportAlreadyFullscreen,
   selectBagShortcuts,
+  shouldShowFullscreenPrompt,
 } from "../src/utils/barAudioAndDisplay.ts";
 import {
   DEFAULT_STEAM_CONFIG,
@@ -167,8 +169,89 @@ function testPluginSurfacesValidationAndSecurity() {
   assert.equal(parseSkinAnswer("", { version: 1, surfaces: [] }), null);
 }
 
+function testFullscreenPromptSuppression() {
+  // Decaid Android WebView / native bridge
+  assert.equal(
+    isViewportAlreadyFullscreen({ hasNativeAppBridge: true, innerWidth: 1280, innerHeight: 700, outerHeight: 800 }),
+    true
+  );
+  assert.equal(
+    isViewportAlreadyFullscreen({
+      userAgent: "Mozilla/5.0 (Linux; Android 16; P30T Build/BP2A; wv) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
+      innerWidth: 1280,
+      innerHeight: 680,
+      outerHeight: 800,
+    }),
+    true
+  );
+  // Standalone PWA / fullscreen display mode
+  assert.equal(isViewportAlreadyFullscreen({ displayModeStandalone: true, innerWidth: 1200, innerHeight: 700 }), true);
+  assert.equal(isViewportAlreadyFullscreen({ displayModeFullscreen: true, innerWidth: 1200, innerHeight: 700 }), true);
+  // Edge-to-edge tablet viewport
+  assert.equal(
+    isViewportAlreadyFullscreen({
+      innerWidth: 1340,
+      innerHeight: 800,
+      outerHeight: 800,
+      screenWidth: 1340,
+      screenHeight: 800,
+      availWidth: 1340,
+      availHeight: 800,
+    }),
+    true
+  );
+  // Zero-chrome F11 browser
+  assert.equal(
+    isViewportAlreadyFullscreen({
+      userAgent: "Mozilla/5.0 Chrome/131.0 Safari/537.36",
+      innerWidth: 1280,
+      innerHeight: 720,
+      outerHeight: 720,
+      screenHeight: 900,
+      availHeight: 860,
+    }),
+    true
+  );
+  // Genuine windowed browser with address/tab bar chrome -> prompt allowed
+  assert.equal(
+    isViewportAlreadyFullscreen({
+      userAgent: "Mozilla/5.0 Chrome/131.0 Safari/537.36",
+      innerWidth: 1280,
+      innerHeight: 680,
+      outerHeight: 800,
+      screenWidth: 1340,
+      screenHeight: 800,
+      availWidth: 1340,
+      availHeight: 760,
+    }),
+    false
+  );
+
+  assert.equal(
+    shouldShowFullscreenPrompt({
+      prefEnabled: true,
+      dismissed: false,
+      fullscreenEnabled: true,
+      innerWidth: 1280,
+      alreadyFullscreen: true,
+    }),
+    false
+  );
+  assert.equal(
+    shouldShowFullscreenPrompt({
+      prefEnabled: true,
+      dismissed: false,
+      fullscreenEnabled: true,
+      innerWidth: 1280,
+      alreadyFullscreen: false,
+    }),
+    true
+  );
+}
+
 testBagShortcutsAndUiScale();
 testSmartSteamAndMilkWeightTimer();
 testVisualizerInputAndStepDiffs();
 testPluginSurfacesValidationAndSecurity();
+testFullscreenPromptSuppression();
 console.log("v112_bar_workflow_and_plugins.test.ts: ALL TESTS PASSED");
