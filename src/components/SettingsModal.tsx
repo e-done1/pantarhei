@@ -4648,10 +4648,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               qrToken: b.qrToken,
                             });
                           }}
-                          title="Generate one-time link code for phone, APK, or Safari"
-                          className="p-1.5 rounded-xl bg-cyan-950/50 hover:bg-cyan-900/60 border border-cyan-500/40 text-cyan-300 cursor-pointer"
+                          title="Generate one-time 6-digit code & QR for phone, APK, or Safari"
+                          className="px-2.5 py-1.5 rounded-xl bg-cyan-950/50 hover:bg-cyan-900/60 border border-cyan-500/40 text-cyan-200 font-semibold cursor-pointer inline-flex items-center space-x-1"
                         >
                           <Smartphone className="w-3.5 h-3.5" />
+                          <span>Link Phone</span>
                         </button>
                         <button
                           type="button"
@@ -4812,10 +4813,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               qrToken: c.qrToken,
                             });
                           }}
-                          title="Generate one-time link code for phone, APK, or Safari"
-                          className="p-1.5 rounded-xl bg-cyan-950/50 hover:bg-cyan-900/60 border border-cyan-500/40 text-cyan-300 cursor-pointer"
+                          title="Generate one-time 6-digit code & QR for phone, APK, or Safari"
+                          className="px-2.5 py-1.5 rounded-xl bg-cyan-950/50 hover:bg-cyan-900/60 border border-cyan-500/40 text-cyan-200 font-semibold cursor-pointer inline-flex items-center space-x-1"
                         >
                           <Smartphone className="w-3.5 h-3.5" />
+                          <span>Link Phone</span>
                         </button>
                         <button
                           type="button"

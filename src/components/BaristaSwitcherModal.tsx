@@ -16,13 +16,16 @@ import {
   verifyBaristaPin,
   type BaristaAccount,
 } from "../types/barista.ts";
+import type { CustomerProfile } from "../types/customer.ts";
 import { BaristaAvatarBadge } from "./BaristaAvatarBadge.tsx";
+import { DeviceLinkCodeModal, type DeviceLinkTarget } from "./DeviceLinkCodeModal.tsx";
 import { decaid } from "../services/decaidConnection.ts";
 import { buildCompanionShareUrl, ensureCompanionSession } from "../services/companionBridge.ts";
 
 interface BaristaSwitcherModalProps {
   isOpen: boolean;
   baristas: BaristaAccount[];
+  customers?: CustomerProfile[];
   activeBaristaId: string | null;
   isMachineBusy?: boolean;
   onClose: () => void;
@@ -36,6 +39,7 @@ interface BaristaSwitcherModalProps {
 export const BaristaSwitcherModal: React.FC<BaristaSwitcherModalProps> = ({
   isOpen,
   baristas,
+  customers = [],
   activeBaristaId,
   isMachineBusy = false,
   onClose,
@@ -50,6 +54,7 @@ export const BaristaSwitcherModal: React.FC<BaristaSwitcherModalProps> = ({
   const [pinTarget, setPinTarget] = useState<BaristaAccount | null>(null);
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
+  const [linkTarget, setLinkTarget] = useState<DeviceLinkTarget | null>(null);
 
   const sortedBaristas = useMemo(() => sortBaristasByFrequency(baristas), [baristas]);
   const topFive = sortedBaristas.slice(0, 5);
@@ -168,16 +173,40 @@ export const BaristaSwitcherModal: React.FC<BaristaSwitcherModalProps> = ({
           </div>
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            onClose();
-            onOpenEditBarista(b);
-          }}
-          className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 cursor-pointer shrink-0"
-        >
-          Edit
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              const linkedCust = b.personId
+                ? customers.find((c) => c.personId === b.personId)
+                : undefined;
+              setLinkTarget({
+                role: linkedCust ? "both" : "barista",
+                entityId: b.id,
+                baristaId: b.id,
+                ...(linkedCust ? { customerId: linkedCust.id } : {}),
+                ...(b.personId ? { personId: b.personId } : {}),
+                name: b.name,
+                qrToken: b.qrToken,
+              });
+            }}
+            title="Generate one-time 6-digit code & QR to link phone APK or browser"
+            className="px-2 py-1.5 rounded-xl bg-cyan-950/60 hover:bg-cyan-900/70 border border-cyan-500/40 text-[11px] font-semibold text-cyan-200 inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Smartphone className="w-3 h-3" />
+            <span>Link Phone</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenEditBarista(b);
+            }}
+            className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 cursor-pointer"
+          >
+            Edit
+          </button>
+        </div>
       </div>
     );
   };
@@ -359,6 +388,11 @@ export const BaristaSwitcherModal: React.FC<BaristaSwitcherModalProps> = ({
           )}
         </div>
       </div>
+      <DeviceLinkCodeModal
+        isOpen={Boolean(linkTarget)}
+        target={linkTarget}
+        onClose={() => setLinkTarget(null)}
+      />
     </div>
   );
 };

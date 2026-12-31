@@ -24,6 +24,8 @@ import {
 } from "../services/companionBridge.ts";
 import { buildCustomerSummaryData } from "../utils/customerSummary.ts";
 import { CustomerSummaryPanel } from "./CustomerSummaryPanel.tsx";
+import { DeviceLinkCodeModal, type DeviceLinkTarget } from "./DeviceLinkCodeModal.tsx";
+import type { BaristaAccount } from "../types/barista.ts";
 
 export type CustomerSummaryContextMode = "registered" | "checked_in" | "profile";
 
@@ -31,6 +33,7 @@ interface CustomerSummaryModalProps {
   isOpen: boolean;
   customer: CustomerProfile | null;
   customers?: CustomerProfile[];
+  baristas?: BaristaAccount[];
   contextMode: CustomerSummaryContextMode;
   beans: PantaBean[];
   profiles: ProfileItem[];
@@ -56,6 +59,7 @@ export const CustomerSummaryModal: React.FC<CustomerSummaryModalProps> = ({
   isOpen,
   customer,
   customers = [],
+  baristas = [],
   contextMode,
   beans,
   profiles,
@@ -72,6 +76,7 @@ export const CustomerSummaryModal: React.FC<CustomerSummaryModalProps> = ({
 }) => {
   const [showCompanionQr, setShowCompanionQr] = useState(false);
   const [companionQrUrl, setCompanionQrUrl] = useState("");
+  const [linkTarget, setLinkTarget] = useState<DeviceLinkTarget | null>(null);
 
   useEffect(() => {
     if (!isOpen) {
@@ -295,6 +300,28 @@ export const CustomerSummaryModal: React.FC<CustomerSummaryModalProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() => {
+                const linkedBar = customer.personId
+                  ? baristas.find((b) => b.personId === customer.personId)
+                  : undefined;
+                setLinkTarget({
+                  role: linkedBar ? "both" : "customer",
+                  entityId: customer.id,
+                  ...(linkedBar ? { baristaId: linkedBar.id } : {}),
+                  customerId: customer.id,
+                  ...(customer.personId ? { personId: customer.personId } : {}),
+                  name: customer.fullName,
+                  qrToken: customer.qrToken,
+                });
+              }}
+              title="Generate one-time 6-digit code & QR to link phone APK or browser"
+              className="px-3 py-2 rounded-xl bg-cyan-950/60 hover:bg-cyan-900/70 border border-cyan-500/40 text-cyan-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>Link Phone</span>
+            </button>
+            <button
+              type="button"
               onClick={onOpenScanQr}
               className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
             >
@@ -348,6 +375,11 @@ export const CustomerSummaryModal: React.FC<CustomerSummaryModalProps> = ({
           </div>
         </div>
       </div>
+      <DeviceLinkCodeModal
+        isOpen={Boolean(linkTarget)}
+        target={linkTarget}
+        onClose={() => setLinkTarget(null)}
+      />
     </div>
   );
 };

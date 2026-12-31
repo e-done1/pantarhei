@@ -12,6 +12,8 @@ import {
   Move,
   Volume2,
   Play,
+  Copy,
+  RefreshCw,
 } from "lucide-react";
 import {
   SOUND_PACKS,
@@ -28,6 +30,7 @@ import type {
 } from "../types/barista.ts";
 import type { PantaBean } from "../types/bean.ts";
 import type { ProfileItem } from "../types/profile.ts";
+import type { CustomerProfile } from "../types/customer.ts";
 import {
   BARISTA_CARTOON_PRESETS,
   buildIdentityQrFilename,
@@ -38,7 +41,12 @@ import {
 } from "../utils/baristaAvatars.ts";
 import { BaristaAvatarBadge, resolveBaristaAvatarDataUrl } from "./BaristaAvatarBadge.tsx";
 import { decaid } from "../services/decaidConnection.ts";
-import { buildCompanionShareUrl, ensureCompanionSession } from "../services/companionBridge.ts";
+import {
+  buildCompanionShareUrl,
+  createDeviceLinkCode,
+  ensureCompanionSession,
+  type CompanionLinkCodeRecord,
+} from "../services/companionBridge.ts";
 
 export interface BaristaEditorSavePayload {
   id?: string;
@@ -60,6 +68,7 @@ interface BaristaEditorModalProps {
   isOpen: boolean;
   editingBarista?: BaristaAccount | null;
   existingBaristas: BaristaAccount[];
+  customers?: CustomerProfile[];
   profiles: ProfileItem[];
   beans: PantaBean[];
   onClose: () => void;
@@ -67,10 +76,13 @@ interface BaristaEditorModalProps {
   onLinkBaristaAsCustomer?: (barista: BaristaAccount) => void;
 }
 
+type BaristaQrMode = "link_device" | "id_badge" | "companion_setup";
+
 export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
   isOpen,
   editingBarista,
   existingBaristas,
+  customers = [],
   profiles,
   beans,
   onClose,
@@ -108,6 +120,12 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
   const [badgeQrUrl, setBadgeQrUrl] = useState<string>("");
   const [companionQrUrl, setCompanionQrUrl] = useState<string>("");
   const [savedAccount, setSavedAccount] = useState<BaristaAccount | null>(null);
+  const [qrMode, setQrMode] = useState<BaristaQrMode>("link_device");
+  const [linkRecord, setLinkRecord] = useState<CompanionLinkCodeRecord | null>(null);
+  const [linkQrUrl, setLinkQrUrl] = useState<string>("");
+  const [isGeneratingLink, setIsGeneratingLink] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [linkNowMs, setLinkNowMs] = useState(() => Date.now());
 
   useEffect(() => {
     if (!isOpen) return;
@@ -122,6 +140,7 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
     if (editingBarista) {
       const latest = existingBaristas.find((b) => b.id === editingBarista.id) || editingBarista;
       setSavedAccount(latest);
+      setQrMode("link_device");
       setName(latest.name);
       if (latest.avatar.kind === "image") {
         setAvatarMode("image");
@@ -152,6 +171,7 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
       setSoundVolume(ov?.volume ?? 70);
     } else {
       setSavedAccount(null);
+      setQrMode("companion_setup");
       setName("");
       const nextPreset = ((existingBaristas.length % 20) + 1) as BaristaCartoonPresetId;
       setAvatarMode("cartoon");
@@ -189,8 +209,9 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
           nonce: session.nonce,
         });
         const qr = await QRCode.toDataURL(companionUrl, {
-          margin: 1,
-          width: 140,
+          margin: 2,
+          width: 320,
+          errorCorrectionLevel: "L",
           color: { dark: "#000000", light: "#ffffff" },
         });
         if (!cancelled) setCompanionQrUrl(qr);
@@ -198,8 +219,9 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
         const activeToken = savedAccount?.qrToken;
         if (activeToken) {
           const idQr = await QRCode.toDataURL(activeToken, {
-            margin: 1,
-            width: 130,
+            margin: 2,
+            width: 320,
+            errorCorrectionLevel: "L",
             color: { dark: "#000000", light: "#ffffff" },
           });
           if (!cancelled) setBadgeQrUrl(idQr);
@@ -213,6 +235,70 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
       cancelled = true;
     };
   }, [isOpen, savedAccount?.qrToken]);
+
+  const generateBaristaLinkCode = async (acct: BaristaAccount) => {
+    setIsGeneratingLink(true);
+    setLinkCopied(false);
+    try {
+      const linkedCust = acct.personId
+        ? customers.find((c) => c.personId === acct.personId)
+        : undefined;
+      const next = await createDeviceLinkCode({
+        role: linkedCust ? "both" : "barista",
+        entityId: acct.id,
+        baristaId: acct.id,
+        ...(linkedCust ? { customerId: linkedCust.id } : {}),
+        ...(acct.personId ? { personId: acct.personId } : {}),
+        name: acct.name,
+        qrToken: acct.qrToken,
+      });
+      setLinkRecord(next);
+      setLinkNowMs(Date.now());
+      try {
+        const session = await ensureCompanionSession();
+        const baseUrl = buildCompanionShareUrl({
+          hostIp:
+            decaid.getGatewayLocalIp() ||
+            (typeof window !== "undefined" ? window.location.hostname : "localhost"),
+          protocol: typeof window !== "undefined" ? window.location.protocol : "http:",
+          fallbackHostname:
+            typeof window !== "undefined" ? window.location.hostname : "localhost",
+          webPort: typeof window !== "undefined" ? window.location.port : "27828",
+          basePath: typeof window !== "undefined" ? window.location.pathname : "/",
+          gatewayPort: decaid.getPort(),
+          mode: "barista",
+          nonce: session.nonce,
+          tab: "checkin",
+        });
+        const qr = await QRCode.toDataURL(`${baseUrl}&lc=${encodeURIComponent(next.code)}`, {
+          margin: 2,
+          width: 320,
+          errorCorrectionLevel: "L",
+          color: { dark: "#000000", light: "#ffffff" },
+        });
+        setLinkQrUrl(qr);
+      } catch {}
+    } finally {
+      setIsGeneratingLink(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen) {
+      setLinkRecord(null);
+      setLinkQrUrl("");
+      return;
+    }
+    if (qrMode === "link_device" && savedAccount && !linkRecord) {
+      void generateBaristaLinkCode(savedAccount);
+    }
+  }, [isOpen, qrMode, savedAccount?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!isOpen || !linkRecord) return;
+    const timer = window.setInterval(() => setLinkNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [isOpen, linkRecord]);
 
   if (!isOpen) return null;
 
@@ -788,67 +874,190 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
             </div>
           </div>
 
-          {/* Right Col: 2-Way QR (Companion Registration + Downloadable ID Badge PNG) */}
+          {/* Right Col: Unified Single QR Card + 3-Option Mode Selector */}
           <div className="space-y-3">
-            <div className="p-3 rounded-2xl bg-decent-card border border-decent-border/70 flex flex-col items-center text-center space-y-2">
-              <div className="flex items-center space-x-1.5 text-[11px] font-bold text-sky-300 uppercase tracking-wider">
-                <Smartphone className="w-3.5 h-3.5" />
-                <span>Phone Companion Setup</span>
-              </div>
-              <p className="text-[10px] text-decent-muted leading-snug">
-                Scan with phone camera to enter name, crop photo &amp; register via Mobile Companion.
-              </p>
-              <div className="w-32 h-32 rounded-xl bg-white p-1.5 flex items-center justify-center">
-                {companionQrUrl ? (
-                  <img src={companionQrUrl} alt="Companion QR" className="w-full h-full" />
-                ) : (
-                  <span className="text-[10px] text-slate-500">Generating…</span>
-                )}
-              </div>
-            </div>
+            {(() => {
+              const linkRemSec = linkRecord
+                ? Math.max(0, Math.floor((linkRecord.expiresAt - linkNowMs) / 1000))
+                : 0;
+              const linkExpired = Boolean(linkRecord && linkRemSec === 0);
+              const linkMm = String(Math.floor(linkRemSec / 60)).padStart(2, "0");
+              const linkSs = String(linkRemSec % 60).padStart(2, "0");
+              const formattedLinkCode = linkRecord
+                ? `${linkRecord.code.slice(0, 3)} ${linkRecord.code.slice(3)}`
+                : "··· ···";
 
-            <div className="p-3 rounded-2xl bg-decent-card border border-decent-border/70 flex flex-col items-center text-center space-y-2">
-              <div className="flex items-center space-x-1.5 text-[11px] font-bold text-amber-300 uppercase tracking-wider">
-                <QrCode className="w-3.5 h-3.5" />
-                <span>Barista ID Badge QR</span>
-              </div>
-              {badgeQrUrl ? (
-                <div className="w-28 h-28 rounded-xl bg-white p-1.5 flex items-center justify-center">
-                  <img src={badgeQrUrl} alt="Barista ID QR" className="w-full h-full" />
-                </div>
-              ) : (
-                <div className="text-[10px] text-decent-muted py-3">
-                  Save barista to generate downloadable QR badge (
-                  <code>{buildIdentityQrFilename(name || "barista")}</code>)
-                </div>
-              )}
+              const activeMeta =
+                qrMode === "link_device"
+                  ? {
+                      title: "Link Existing Account (APK / Browser)",
+                      badge: "Scan with Phone or Enter Code",
+                      accent: "text-cyan-300",
+                      where:
+                        "Use in PantaRhei Android APK, Chrome, or Safari → Check-In to link this exact profile without creating a duplicate ID (single-use, 10 min).",
+                      qrSrc: !linkExpired ? linkQrUrl : "",
+                    }
+                  : qrMode === "id_badge"
+                  ? {
+                      title: "Barista ID Badge (Tablet Check-In)",
+                      badge: "Scan at Tablet Camera",
+                      accent: "text-amber-300",
+                      where:
+                        "Print this badge or show it on your phone, then scan it with the DE1 tablet's QR scanner to switch baristas instantly.",
+                      qrSrc: badgeQrUrl,
+                    }
+                  : {
+                      title: "New User Registration (Phone Companion)",
+                      badge: "Scan with Phone Camera",
+                      accent: "text-sky-300",
+                      where:
+                        "Scan with any phone camera to open the LAN Mobile Companion and create a brand-new Barista or Drinker account.",
+                      qrSrc: companionQrUrl,
+                    };
 
+              return (
+                <div className="p-3.5 rounded-2xl bg-decent-card border border-decent-border/70 flex flex-col items-center text-center space-y-2.5">
+                  <div className={`flex items-center space-x-1.5 text-[11px] font-bold uppercase tracking-wider ${activeMeta.accent}`}>
+                    {qrMode === "id_badge" ? (
+                      <QrCode className="w-3.5 h-3.5" />
+                    ) : (
+                      <Smartphone className="w-3.5 h-3.5" />
+                    )}
+                    <span>{activeMeta.title}</span>
+                  </div>
+
+                  <span className="text-[9.5px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-decent-dark border border-decent-border text-slate-300">
+                    {activeMeta.badge}
+                  </span>
+
+                  {/* Single Large Scannable QR Display */}
+                  {qrMode === "link_device" && !savedAccount ? (
+                    <div className="text-[10.5px] text-decent-muted py-6 px-2">
+                      Save barista first to generate a one-time 6-digit link code &amp; QR.
+                    </div>
+                  ) : qrMode === "id_badge" && !badgeQrUrl ? (
+                    <div className="text-[10.5px] text-decent-muted py-6 px-2">
+                      Save barista first to generate printable ID badge (
+                      <code>{buildIdentityQrFilename(name || "barista")}</code>).
+                    </div>
+                  ) : (
+                    <div className="w-40 h-40 rounded-2xl bg-white p-2 flex items-center justify-center shadow-md">
+                      {activeMeta.qrSrc ? (
+                        <img
+                          src={activeMeta.qrSrc}
+                          alt={activeMeta.title}
+                          style={{ imageRendering: "pixelated" }}
+                          className="w-full h-full"
+                        />
+                      ) : (
+                        <span className="text-[10px] text-slate-500">
+                          {qrMode === "link_device" && linkExpired ? "Code expired" : "Generating…"}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 6-Digit One-Time Code Block (when Link Device mode is selected) */}
+                  {qrMode === "link_device" && savedAccount && (
+                    <div className="w-full p-2.5 rounded-xl bg-slate-950 border border-cyan-500/30 space-y-1.5">
+                      <div className="flex items-center justify-between text-[9.5px] font-mono text-slate-400">
+                        <span>6-DIGIT LINK CODE</span>
+                        <span className={linkExpired ? "text-rose-400 font-bold" : "text-cyan-300"}>
+                          {linkExpired ? "Expired" : `${linkMm}:${linkSs}`}
+                        </span>
+                      </div>
+                      <div className="text-xl font-mono font-extrabold tracking-[0.2em] text-amber-300 select-all">
+                        {isGeneratingLink ? "··· ···" : formattedLinkCode}
+                      </div>
+                      <div className="flex items-center justify-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={!linkRecord || linkExpired}
+                          onClick={async () => {
+                            if (!linkRecord) return;
+                            try {
+                              await navigator.clipboard?.writeText(linkRecord.code);
+                              setLinkCopied(true);
+                              window.setTimeout(() => setLinkCopied(false), 2000);
+                            } catch {}
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                        >
+                          {linkCopied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                          <span>{linkCopied ? "Copied" : "Copy"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isGeneratingLink}
+                          onClick={() => void generateBaristaLinkCode(savedAccount)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                        >
+                          <RefreshCw className={`w-3 h-3 ${isGeneratingLink ? "animate-spin" : ""}`} />
+                          <span>New Code</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Printable Badge Download (when ID Badge mode is selected) */}
+                  {qrMode === "id_badge" && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadIdPng()}
+                      className="w-full py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center justify-center space-x-1.5 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download {buildIdentityQrFilename(name || "barista")}</span>
+                    </button>
+                  )}
+
+                  {/* Clear Functionality & Where-to-Use Explanation */}
+                  <p className="text-[10.5px] text-decent-muted leading-snug">
+                    {activeMeta.where}
+                  </p>
+
+                  {/* QR Mode Dropdown Selector (3 Options) */}
+                  <div className="w-full pt-2 border-t border-decent-border/60 text-left space-y-1">
+                    <label className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 block">
+                      Choose QR Purpose
+                    </label>
+                    <select
+                      aria-label="Choose QR Purpose"
+                      value={qrMode}
+                      onChange={(e) => {
+                        const nextMode = e.target.value as BaristaQrMode;
+                        setQrMode(nextMode);
+                        if (nextMode === "link_device" && savedAccount && !linkRecord) {
+                          void generateBaristaLinkCode(savedAccount);
+                        }
+                      }}
+                      className="w-full px-2.5 py-2 rounded-xl bg-decent-dark border border-decent-border text-xs font-semibold text-white cursor-pointer focus:outline-none focus:border-cyan-400"
+                    >
+                      <option value="link_device">1. Link Existing Account → APK / Browser (Code + QR)</option>
+                      <option value="id_badge">2. Barista ID Badge → Scan at Tablet Camera</option>
+                      <option value="companion_setup">3. New User Setup → Phone Companion Registration</option>
+                    </select>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {(savedAccount?.personId || editingBarista?.personId) ? (
+              <div className="text-[10px] font-mono text-center text-sky-300 bg-sky-950/50 border border-sky-500/40 rounded-xl px-2.5 py-1.5">
+                Shared Person QR Linked (Barista + Drinker)
+              </div>
+            ) : onLinkBaristaAsCustomer && (savedAccount || editingBarista) ? (
               <button
                 type="button"
-                onClick={() => void handleDownloadIdPng()}
-                className="w-full py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center justify-center space-x-1.5 cursor-pointer"
+                onClick={() => {
+                  const target = savedAccount || editingBarista;
+                  if (target) onLinkBaristaAsCustomer(target);
+                }}
+                className="w-full py-2 px-3 rounded-xl bg-sky-900/50 hover:bg-sky-800/70 border border-sky-500/40 text-sky-200 font-bold text-[11px] cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download {buildIdentityQrFilename(name || "barista")}</span>
+                Also Link as Drinker (Shared QR)
               </button>
-
-              {(savedAccount?.personId || editingBarista?.personId) ? (
-                <div className="text-[10px] font-mono text-sky-300 bg-sky-950/50 border border-sky-500/40 rounded-lg px-2 py-1">
-                  Shared Person QR Linked (Barista + Drinker)
-                </div>
-              ) : onLinkBaristaAsCustomer && (savedAccount || editingBarista) ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = savedAccount || editingBarista;
-                    if (target) onLinkBaristaAsCustomer(target);
-                  }}
-                  className="w-full py-1.5 px-2.5 rounded-xl bg-sky-900/50 hover:bg-sky-800/70 border border-sky-500/40 text-sky-200 font-bold text-[11px] cursor-pointer"
-                >
-                  Also Link as Drinker (Shared QR)
-                </button>
-              ) : null}
-            </div>
+            ) : null}
           </div>
         </div>
 

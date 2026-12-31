@@ -118,7 +118,17 @@ test("Companion & identity modals include install banner, clear Transfer input, 
   const settingsSrc = fs.readFileSync(path.join(root, "src/components/SettingsModal.tsx"), "utf8");
   assert.equal(settingsSrc.includes("Add Drinker"), true);
   assert.equal(settingsSrc.includes("DeviceLinkCodeModal"), true);
+  assert.equal(settingsSrc.includes("Link Phone"), true);
   assert.equal(compSrc.includes("redeemDeviceLinkCode"), true);
+
+  // Unified single QR card with 3-option dropdown in BaristaEditorModal + Link Phone in bottom menus
+  const editorSrc = fs.readFileSync(path.join(root, "src/components/BaristaEditorModal.tsx"), "utf8");
+  assert.equal(editorSrc.includes("Choose QR Purpose"), true);
+  assert.equal(editorSrc.includes("Link Existing Account"), true);
+  assert.equal(editorSrc.includes("Barista ID Badge"), true);
+  assert.equal(editorSrc.includes("New User Registration"), true);
+  assert.equal(baristaSrc.includes("Link Phone"), true);
+  assert.equal(summaryModalSrc.includes("Link Phone"), true);
 });
 
 test("One-time device link code is single-use, role-locked, and enforces expiry", async () => {

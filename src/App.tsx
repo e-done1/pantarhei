@@ -7238,6 +7238,7 @@ export function App() {
       <BaristaSwitcherModal
         isOpen={isBaristaSwitcherOpen}
         baristas={baristas}
+        customers={customers}
         activeBaristaId={activeBaristaId}
         isMachineBusy={isMachineActive}
         onClose={() => setIsBaristaSwitcherOpen(false)}
@@ -7286,6 +7287,7 @@ export function App() {
         isOpen={editingBaristaState.isOpen}
         editingBarista={editingBaristaState.barista}
         existingBaristas={baristas}
+        customers={customers}
         profiles={allAvailableProfiles}
         beans={beans}
         onClose={() => setEditingBaristaState({ isOpen: false, barista: null })}
@@ -7361,6 +7363,7 @@ export function App() {
               isOpen={customerSummaryModal.isOpen}
               customer={summaryTargetCustomer}
               customers={customers}
+              baristas={baristas}
               contextMode={customerSummaryModal.mode}
               beans={beans}
               profiles={allAvailableProfiles}
