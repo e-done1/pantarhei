@@ -21,6 +21,7 @@ import {
   type CustomerProfile,
 } from "../types/customer.ts";
 import { CustomerSummaryPanel } from "./CustomerSummaryPanel.tsx";
+import { DeviceLinkCodeModal, type DeviceLinkTarget } from "./DeviceLinkCodeModal.tsx";
 import type { PantaBean } from "../types/bean.ts";
 import type { ProfileItem } from "../types/profile.ts";
 import type { ShotRecord } from "../types/shot.ts";
@@ -96,6 +97,7 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
   const [isEditing, setIsEditing] = useState(false);
   const [showCompanionQr, setShowCompanionQr] = useState(false);
   const [companionQrUrl, setCompanionQrUrl] = useState("");
+  const [linkTarget, setLinkTarget] = useState<DeviceLinkTarget | null>(null);
   const [customerIdQrUrl, setCustomerIdQrUrl] = useState("");
 
   // Form state
@@ -666,6 +668,25 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
                     ) : null}
                     <button
                       type="button"
+                      onClick={() =>
+                        setLinkTarget({
+                          role: selectedCustomer.personId ? "both" : "customer",
+                          entityId: selectedCustomer.id,
+                          customerId: selectedCustomer.id,
+                          ...(selectedCustomer.personId
+                            ? { personId: selectedCustomer.personId }
+                            : {}),
+                          name: selectedCustomer.fullName,
+                          qrToken: selectedCustomer.qrToken,
+                        })
+                      }
+                      title="Generate one-time link code for phone, APK, or Safari"
+                      className="px-2.5 py-1.5 rounded-xl bg-cyan-950/50 hover:bg-cyan-900/60 border border-cyan-500/40 text-cyan-300 font-semibold cursor-pointer"
+                    >
+                      Link Code
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => openEditForm(selectedCustomer)}
                       className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer"
                     >
@@ -766,6 +787,11 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
           </div>
         </div>
       </div>
+      <DeviceLinkCodeModal
+        isOpen={Boolean(linkTarget)}
+        target={linkTarget}
+        onClose={() => setLinkTarget(null)}
+      />
     </div>
   );
 };

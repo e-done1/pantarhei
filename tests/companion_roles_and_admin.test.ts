@@ -3,9 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { resolveCompanionRoleAccess } from "../src/utils/companionRoles.ts";
-import type {
-  CompanionCatalogSnapshot,
-  CompanionIdentityRecord,
+import {
+  createDeviceLinkCode,
+  redeemDeviceLinkCode,
+  type CompanionCatalogSnapshot,
+  type CompanionIdentityRecord,
 } from "../src/services/companionBridge.ts";
 
 const makeCatalog = (adminId = "b-admin"): CompanionCatalogSnapshot => ({
@@ -109,4 +111,72 @@ test("Companion & identity modals include install banner, clear Transfer input, 
   assert.equal(baristaSrc.includes("w-40 h-40"), true);
   assert.equal(summaryModalSrc.includes("w-40 h-40"), true);
   assert.equal(drawerSrc.includes("w-40 h-40"), true);
+
+  // Naming consistency & Settings Add Drinker button
+  assert.equal(compSrc.includes("Badge Avatar"), true);
+  assert.equal(compSrc.includes("Dojo Badge"), false);
+  const settingsSrc = fs.readFileSync(path.join(root, "src/components/SettingsModal.tsx"), "utf8");
+  assert.equal(settingsSrc.includes("Add Drinker"), true);
+  assert.equal(settingsSrc.includes("DeviceLinkCodeModal"), true);
+  assert.equal(compSrc.includes("redeemDeviceLinkCode"), true);
+});
+
+test("One-time device link code is single-use, role-locked, and enforces expiry", async () => {
+  const store = new Map<string, string>();
+  const origLs = (globalThis as any).localStorage;
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => store.set(k, String(v)),
+    removeItem: (k: string) => store.delete(k),
+  };
+  try {
+    const rec = await createDeviceLinkCode(
+      {
+        role: "both",
+        entityId: "b-idan",
+        baristaId: "b-idan",
+        customerId: "c-idan",
+        personId: "p-idan",
+        name: "Idan Gafni",
+        qrToken: "pr:p:p-idan",
+      },
+      { ttlMs: 10_000 }
+    );
+    assert.equal(rec.code.length, 6);
+    assert.match(rec.code, /^\d{6}$/, "Link code must be 6 digits");
+
+    const first = await redeemDeviceLinkCode(rec.code, "dev-apk-1", {
+      nowMs: rec.createdAt + 1000,
+    });
+    assert.equal(first.ok, true);
+    if (first.ok) {
+      assert.equal(first.identity.entityId, "b-idan");
+      assert.equal(first.identity.role, "both");
+      assert.equal(first.identity.deviceId, "dev-apk-1");
+    }
+
+    // Second redemption of same code must fail
+    const second = await redeemDeviceLinkCode(rec.code, "dev-apk-2", {
+      nowMs: rec.createdAt + 2000,
+    });
+    assert.equal(second.ok, false);
+
+    // Expired code must fail
+    const recExp = await createDeviceLinkCode(
+      {
+        role: "customer",
+        entityId: "c-guest",
+        customerId: "c-guest",
+        name: "John",
+        qrToken: "pr:c:john",
+      },
+      { ttlMs: 5_000 }
+    );
+    const expired = await redeemDeviceLinkCode(recExp.code, "dev-safari-1", {
+      nowMs: recExp.createdAt + 6_000,
+    });
+    assert.equal(expired.ok, false);
+  } finally {
+    (globalThis as any).localStorage = origLs;
+  }
 });

@@ -20,6 +20,8 @@ export const COMPANION_ACK_KEY = "companion_ack";
 export const COMPANION_CATALOG_KEY = "companion_catalog";
 export const COMPANION_LIVE_KEY = "companion_live";
 export const COMPANION_TRANSFER_PREFIX = "companion_transfer_";
+export const COMPANION_LINK_PREFIX = "companion_link_";
+export const COMPANION_LINK_TTL_MS = 10 * 60_000;
 
 export const COMPANION_DEVICE_COOKIE = "pr_companion_id";
 export const COMPANION_IDENTITY_STORAGE_KEY = "pantarhei_companion_identity_v1";
@@ -28,6 +30,21 @@ export const COMPANION_LOCAL_ACK_KEY = "pantarhei_companion_local_ack";
 export const COMPANION_LOCAL_CATALOG_KEY = "pantarhei_companion_local_catalog";
 export const COMPANION_LOCAL_LIVE_KEY = "pantarhei_companion_local_live";
 export const COMPANION_LOCAL_TRANSFER_PREFIX = "pantarhei_companion_local_transfer_";
+export const COMPANION_LOCAL_LINK_PREFIX = "pantarhei_companion_local_link_";
+
+export interface CompanionLinkCodeRecord {
+  code: string;
+  role: CompanionMode;
+  entityId: string;
+  baristaId?: string;
+  customerId?: string;
+  personId?: string;
+  name: string;
+  qrToken: string;
+  createdAt: number;
+  expiresAt: number;
+  used: boolean;
+}
 
 export type CompanionMode = "barista" | "customer" | "both";
 export type CompanionTab = "checkin" | "history" | "planner" | "live" | "beans" | "transfer" | "admin";
@@ -561,6 +578,7 @@ export function parseCompanionSearchParams(search: string): {
   gwPort: number;
   tab?: CompanionTab;
   transferId?: string;
+  linkCode?: string;
 } {
   const params = new URLSearchParams(search || "");
   const rawM = params.get("m");
@@ -574,7 +592,15 @@ export function parseCompanionSearchParams(search: string): {
   const validTabs: CompanionTab[] = ["checkin", "history", "planner", "live", "beans", "transfer", "admin"];
   const tab = validTabs.includes(rawTab as CompanionTab) ? (rawTab as CompanionTab) : undefined;
   const tx = (params.get("tx") || "").trim() || undefined;
-  return { mode: m, nonce, gwPort, ...(tab ? { tab } : {}), ...(tx ? { transferId: tx } : {}) };
+  const linkCode = (params.get("lc") || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "") || undefined;
+  return {
+    mode: m,
+    nonce,
+    gwPort,
+    ...(tab ? { tab } : {}),
+    ...(tx ? { transferId: tx } : {}),
+    ...(linkCode ? { linkCode } : {}),
+  };
 }
 
 /**
@@ -897,4 +923,129 @@ export async function compressImageToJpegBase64(
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
+}
+
+const LINK_CODE_ALPHABET = "0123456789";
+
+export function normalizeDeviceLinkCode(raw: string): string {
+  return String(raw || "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, 8);
+}
+
+export function generateDeviceLinkCode(length = 6): string {
+  const bytes = new Uint8Array(length);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  let code = "";
+  for (let i = 0; i < length; i++) {
+    code += LINK_CODE_ALPHABET[bytes[i] % LINK_CODE_ALPHABET.length];
+  }
+  return code;
+}
+
+export async function createDeviceLinkCode(
+  input: Omit<CompanionLinkCodeRecord, "code" | "createdAt" | "expiresAt" | "used">,
+  options?: { ttlMs?: number; gatewayOrigin?: string }
+): Promise<CompanionLinkCodeRecord> {
+  const now = Date.now();
+  const code = generateDeviceLinkCode(6);
+  const record: CompanionLinkCodeRecord = {
+    ...input,
+    code,
+    createdAt: now,
+    expiresAt: now + (options?.ttlMs ?? COMPANION_LINK_TTL_MS),
+    used: false,
+  };
+  const key = `${COMPANION_LINK_PREFIX}${code}`;
+  const localKey = `${COMPANION_LOCAL_LINK_PREFIX}${code}`;
+  const client = createClientForOrigin(options?.gatewayOrigin);
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(localKey, JSON.stringify(record));
+    }
+  } catch {}
+  try {
+    await client.set(key, record);
+  } catch {}
+  return record;
+}
+
+export async function redeemDeviceLinkCode(
+  rawCode: string,
+  deviceId: string,
+  options?: { gatewayOrigin?: string; nowMs?: number }
+): Promise<
+  | { ok: true; identity: CompanionIdentityRecord }
+  | { ok: false; error: string }
+> {
+  const code = normalizeDeviceLinkCode(rawCode);
+  if (code.length !== 6) {
+    return { ok: false, error: "Enter the 6-character code generated on the tablet." };
+  }
+  const now = options?.nowMs ?? Date.now();
+  const key = `${COMPANION_LINK_PREFIX}${code}`;
+  const localKey = `${COMPANION_LOCAL_LINK_PREFIX}${code}`;
+  const client = createClientForOrigin(options?.gatewayOrigin);
+
+  let record: CompanionLinkCodeRecord | null = null;
+  try {
+    const remote = await client.get<CompanionLinkCodeRecord>(key, {
+      nullOnNotFound: true,
+    });
+    if (remote && typeof remote === "object" && remote.code === code) {
+      record = remote;
+    }
+  } catch {}
+  if (!record) {
+    try {
+      const raw = typeof localStorage !== "undefined" ? localStorage.getItem(localKey) : null;
+      if (raw) {
+        const parsed = JSON.parse(raw) as CompanionLinkCodeRecord;
+        if (parsed && parsed.code === code) record = parsed;
+      }
+    } catch {}
+  }
+
+  if (!record) {
+    return { ok: false, error: "Invalid or already used link code. Generate a fresh code on the tablet." };
+  }
+  if (record.used) {
+    return { ok: false, error: "This link code has already been used. Generate a new code on the tablet." };
+  }
+  if (now > record.expiresAt) {
+    try {
+      await client.remove(key);
+    } catch {}
+    try {
+      if (typeof localStorage !== "undefined") localStorage.removeItem(localKey);
+    } catch {}
+    return { ok: false, error: "This link code expired. Generate a new code on the tablet." };
+  }
+
+  // Consume code immediately (single-use)
+  try {
+    await client.remove(key);
+  } catch {}
+  try {
+    if (typeof localStorage !== "undefined") localStorage.removeItem(localKey);
+  } catch {}
+
+  const identity: CompanionIdentityRecord = {
+    deviceId,
+    role: record.role,
+    entityId: record.entityId,
+    ...(record.baristaId ? { baristaId: record.baristaId } : {}),
+    ...(record.customerId ? { customerId: record.customerId } : {}),
+    ...(record.personId ? { personId: record.personId } : {}),
+    name: record.name,
+    qrToken: record.qrToken,
+    updatedAt: now,
+  };
+  saveCompanionIdentity(identity);
+  return { ok: true, identity };
 }

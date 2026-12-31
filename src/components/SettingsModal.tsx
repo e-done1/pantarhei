@@ -216,6 +216,7 @@ import type { BarDisplayPrefs } from "../utils/barAudioAndDisplay.ts";
 import type { StopPredictionStore } from "../utils/stopPrediction.ts";
 import { normalizeAppTheme, type AppTheme } from "../utils/themePalette.ts";
 import { BaristaAvatarBadge, resolveBaristaAvatarDataUrl } from "./BaristaAvatarBadge.tsx";
+import { DeviceLinkCodeModal, type DeviceLinkTarget } from "./DeviceLinkCodeModal.tsx";
 import { generateShotCardBlob } from "../services/shotCardGenerator.ts";
 import { CustomerSearchIndex } from "../services/customerSearch.ts";
 import {
@@ -251,11 +252,7 @@ import {
   listMadballDevices,
   type MadballDeviceSummary,
 } from "../services/madballDoser.ts";
-import {
-  buildIdentityQrFilename,
-  downloadDataUrlPng,
-  generateIdentityQrPng,
-} from "../utils/baristaAvatars.ts";
+import { buildIdentityQrFilename, downloadDataUrlPng, generateIdentityQrPng } from "../utils/baristaAvatars.ts";
 import type { ChannelSensitivity, GraphSeriesVisibility } from "../utils/graphAnalytics.ts";
 import {
   REF_PRESET_THRESHOLDS,
@@ -337,6 +334,7 @@ interface SettingsModalProps {
   activeCustomerId?: string | null;
   onCustomersChange?: (customers: CustomerProfile[]) => void;
   onSelectCustomer?: (customerId: string | null) => void;
+  onOpenAddCustomer?: () => void;
   decaidGrinders?: DecaidGrinder[];
   connectedGrinderName?: string | null;
   onSyncDecaidGrinders?: () => Promise<void>;
@@ -426,6 +424,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   activeCustomerId,
   onCustomersChange,
   onSelectCustomer,
+  onOpenAddCustomer,
   decaidGrinders = [],
   connectedGrinderName,
   onSyncDecaidGrinders,
@@ -920,6 +919,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [md1Devices, setMd1Devices] = useState<MadballDeviceSummary[]>([]);
   const [md1Installing, setMd1Installing] = useState<boolean>(false);
   const [md1StatusMsg, setMd1StatusMsg] = useState<string | null>(null);
+  const [deviceLinkTarget, setDeviceLinkTarget] = useState<DeviceLinkTarget | null>(null);
 
   // AI & Voice Configuration State (strictly on-tablet)
   const aiConfig = propsAiConfig || DEFAULT_AI_CONFIG;
@@ -4634,6 +4634,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         )}
                         <button
                           type="button"
+                          onClick={() => {
+                            const linkedCust = b.personId
+                              ? customers.find((x) => x.personId === b.personId)
+                              : undefined;
+                            setDeviceLinkTarget({
+                              role: linkedCust ? "both" : "barista",
+                              entityId: b.id,
+                              baristaId: b.id,
+                              ...(linkedCust ? { customerId: linkedCust.id } : {}),
+                              ...(b.personId ? { personId: b.personId } : {}),
+                              name: b.name,
+                              qrToken: b.qrToken,
+                            });
+                          }}
+                          title="Generate one-time link code for phone, APK, or Safari"
+                          className="p-1.5 rounded-xl bg-cyan-950/50 hover:bg-cyan-900/60 border border-cyan-500/40 text-cyan-300 cursor-pointer"
+                        >
+                          <Smartphone className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={async () => {
                             const qr = await generateIdentityQrPng({
                               role: "barista",
@@ -4691,15 +4712,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Search by phone number or full name. Phone numbers are never shared on PNG Shot Cards or QR exports.
                 </p>
               </div>
-              <div className="relative w-60">
-                <Search className="w-3.5 h-3.5 text-decent-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={customerSearchQuery}
-                  onChange={(e) => setCustomerSearchQuery(e.target.value)}
-                  placeholder="Phone or full name..."
-                  className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-white text-xs focus:outline-none focus:border-emerald-400"
-                />
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="relative w-52">
+                  <Search className="w-3.5 h-3.5 text-decent-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={customerSearchQuery}
+                    onChange={(e) => setCustomerSearchQuery(e.target.value)}
+                    placeholder="Phone or full name..."
+                    className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-white text-xs focus:outline-none focus:border-emerald-400"
+                  />
+                </div>
+                {onOpenAddCustomer && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenAddCustomer();
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center space-x-1 cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Drinker</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -4760,6 +4796,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             {isServing ? "Clear" : "Serve"}
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const linkedBar = c.personId
+                              ? baristas.find((x) => x.personId === c.personId)
+                              : undefined;
+                            setDeviceLinkTarget({
+                              role: linkedBar ? "both" : "customer",
+                              entityId: c.id,
+                              ...(linkedBar ? { baristaId: linkedBar.id } : {}),
+                              customerId: c.id,
+                              ...(c.personId ? { personId: c.personId } : {}),
+                              name: c.fullName,
+                              qrToken: c.qrToken,
+                            });
+                          }}
+                          title="Generate one-time link code for phone, APK, or Safari"
+                          className="p-1.5 rounded-xl bg-cyan-950/50 hover:bg-cyan-900/60 border border-cyan-500/40 text-cyan-300 cursor-pointer"
+                        >
+                          <Smartphone className="w-3.5 h-3.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={async () => {
@@ -6704,6 +6761,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
       )}
+      <DeviceLinkCodeModal
+        isOpen={Boolean(deviceLinkTarget)}
+        target={deviceLinkTarget}
+        onClose={() => setDeviceLinkTarget(null)}
+      />
     </div>
   );
 };

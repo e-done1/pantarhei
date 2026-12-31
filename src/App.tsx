@@ -7072,6 +7072,10 @@ export function App() {
         activeCustomerId={activeCustomerId}
         onCustomersChange={persistCustomers}
         onSelectCustomer={persistActiveCustomerId}
+        onOpenAddCustomer={() => {
+          setCustomerDrawerInitialMode("new");
+          setIsCustomerDrawerOpen(true);
+        }}
         decaidGrinders={decaidGrinders}
         connectedGrinderName={connectedRuntimeGrinder?.name}
         onSyncDecaidGrinders={handleSyncDecaidGrinders}

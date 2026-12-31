@@ -33,6 +33,7 @@ import {
   Shield,
   History,
   Phone,
+  QrCode,
   RefreshCw,
   Edit3,
   X,
@@ -78,6 +79,7 @@ import {
   readCompanionCatalogSnapshot,
   readCompanionLiveSnapshot,
   readCompanionTransferPackage,
+  redeemDeviceLinkCode,
   renderSquareBagAvatar,
   saveCompanionIdentity,
   scrubCompanionUrlAddressBar,
@@ -325,6 +327,81 @@ export const MobileCompanionView: React.FC = () => {
   const [shotQuery, setShotQuery] = useState("");
   const [expandedShotId, setExpandedShotId] = useState<string | null>(null);
   const [manualTxCode, setManualTxCode] = useState(initialParamsRef.current.transferId || "");
+
+  // One-time tablet link code state (sync existing ID into APK / Chrome / Safari without exposing users)
+  const [linkCodeInput, setLinkCodeInput] = useState(initialParamsRef.current.linkCode || "");
+  const [isRedeemingLinkCode, setIsRedeemingLinkCode] = useState(false);
+
+  const handleRedeemLinkCode = async (overrideCode?: string) => {
+    const raw = (overrideCode ?? linkCodeInput).trim();
+    if (!raw) {
+      setErrorMessage("Enter the 6-character code generated on the tablet.");
+      return;
+    }
+    setIsRedeemingLinkCode(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const res = await redeemDeviceLinkCode(raw, deviceId, {
+        gatewayOrigin: internalOriginRef.current,
+      });
+      if (!res.ok) {
+        setErrorMessage(res.error);
+        return;
+      }
+      setIdentity(res.identity);
+      setLinkCodeInput("");
+      setStatusMessage(`Linked as ${res.identity.name}!`);
+      try {
+        const event =
+          res.identity.role === "both"
+            ? {
+                eventId: generateUUID(),
+                nonce: initialParamsRef.current.nonce,
+                deviceId,
+                createdAt: Date.now(),
+                type: "dual_checkin" as const,
+                payload: {
+                  qrToken: res.identity.qrToken,
+                  role: "both" as const,
+                },
+              }
+            : res.identity.role === "barista"
+            ? {
+                eventId: generateUUID(),
+                nonce: initialParamsRef.current.nonce,
+                deviceId,
+                createdAt: Date.now(),
+                type: "barista_checkin" as const,
+                payload: {
+                  baristaId: res.identity.baristaId || res.identity.entityId,
+                  qrToken: res.identity.qrToken,
+                },
+              }
+            : {
+                eventId: generateUUID(),
+                nonce: initialParamsRef.current.nonce,
+                deviceId,
+                createdAt: Date.now(),
+                type: "customer_checkin" as const,
+                payload: {
+                  customerId: res.identity.customerId || res.identity.entityId,
+                  qrToken: res.identity.qrToken,
+                },
+              };
+        await submitCompanionEvent(event, internalOriginRef.current);
+      } catch {}
+    } finally {
+      setIsRedeemingLinkCode(false);
+    }
+  };
+
+  useEffect(() => {
+    const lc = initialParamsRef.current.linkCode;
+    if (lc && !identity) {
+      void handleRedeemLinkCode(lc);
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Android Install App (PWA beforeinstallprompt / APK / Add to Home Screen)
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
@@ -1926,7 +2003,55 @@ export const MobileCompanionView: React.FC = () => {
                 )}
               </div>
             ) : (
-              <form onSubmit={(e) => void handleRegisterPerson(e)} className="space-y-3 text-xs">
+              <div className="space-y-3 text-xs">
+                {/* One-time code linking (APK / Chrome / Safari) — zero user directory exposed */}
+                <div className="p-3 rounded-2xl bg-cyan-950/30 border border-cyan-500/40 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-cyan-200 flex items-center gap-1.5">
+                      <Shield className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>Already registered? Link with code</span>
+                    </span>
+                  </div>
+                  <p className="text-[10.5px] text-slate-300 leading-snug">
+                    On the tablet, open your profile and tap <span className="font-semibold text-white">Link Code</span> to get a single-use 6-digit code or QR for this APK or browser.
+                  </p>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      maxLength={8}
+                      value={linkCodeInput}
+                      onChange={(e) =>
+                        setLinkCodeInput(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))
+                      }
+                      inputMode="numeric"
+                      placeholder="e.g. 482917"
+                      autoCapitalize="characters"
+                      autoCorrect="off"
+                      className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-cyan-500/40 text-white font-mono text-sm tracking-widest uppercase text-center focus:outline-none focus:border-cyan-300"
+                    />
+                    <button
+                      type="button"
+                      disabled={isRedeemingLinkCode || linkCodeInput.trim().length < 6}
+                      onClick={() => void handleRedeemLinkCode()}
+                      className="px-3.5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold cursor-pointer disabled:opacity-40 shrink-0"
+                    >
+                      {isRedeemingLinkCode ? "Linking…" : "Link"}
+                    </button>
+                    {isAndroidWrapper && window.PantaRheiAndroid?.scanPairingQr && (
+                      <button
+                        type="button"
+                        onClick={() => window.PantaRheiAndroid?.scanPairingQr?.()}
+                        title="Scan one-time link QR from the tablet"
+                        className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-cyan-500/40 text-cyan-300 font-bold cursor-pointer shrink-0 inline-flex items-center gap-1"
+                      >
+                        <QrCode className="w-4 h-4" />
+                        <span>QR</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <form onSubmit={(e) => void handleRegisterPerson(e)} className="space-y-3 text-xs">
                 <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800">
                   {(
                     [
@@ -1979,7 +2104,7 @@ export const MobileCompanionView: React.FC = () => {
                     </div>
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
-                        <span className="text-slate-400">Dojo Badge</span>
+                        <span className="text-slate-400">Badge Avatar</span>
                         <label className="px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 text-[10px] text-amber-300 cursor-pointer flex items-center space-x-1">
                           <Upload className="w-3 h-3" />
                           <span>Photo</span>
@@ -2181,6 +2306,7 @@ export const MobileCompanionView: React.FC = () => {
                     : "Register Drinker & Check In"}
                 </button>
               </form>
+              </div>
             )}
           </>
         )}
