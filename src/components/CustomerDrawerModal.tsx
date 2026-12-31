@@ -212,7 +212,7 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
     setFormError(null);
     setFullName(cust.fullName);
     setNickname(cust.nickname || "");
-    setPhone(cust.phone || "");
+    setPhone(canViewPrivateDetails ? cust.phone || "" : "");
     setNotes(cust.notes || "");
     setDrinkStyle(cust.defaultDrinkStyle);
     setMilkPref(cust.milkPreference);
@@ -248,11 +248,17 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
       .map((s) => s.trim())
       .filter(Boolean);
 
+    const existingCustomer = selectedId ? customers.find((c) => c.id === selectedId) : undefined;
+    const resolvedPhone =
+      !canViewPrivateDetails && existingCustomer && !phone.trim()
+        ? existingCustomer.phone
+        : phone.trim() || undefined;
+
     const saved = onSaveCustomer({
       id: selectedId || undefined,
       fullName: fullName.trim(),
       nickname: nickname.trim() || undefined,
-      phone: phone.trim() || undefined,
+      phone: resolvedPhone,
       notes: notes.trim() || undefined,
       defaultDrinkStyle: drinkStyle,
       milkPreference: milkPref,
@@ -481,12 +487,18 @@ export const CustomerDrawerModal: React.FC<CustomerDrawerModalProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] text-decent-muted block mb-1">Phone Number</label>
+                    <label className="text-[11px] text-decent-muted block mb-1">
+                      Phone Number{!canViewPrivateDetails && selectedId ? " (hidden · admin only)" : ""}
+                    </label>
                     <input
                       type="tel"
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
-                      placeholder="054-123-4567"
+                      placeholder={
+                        !canViewPrivateDetails && selectedId
+                          ? "Leave blank to keep existing"
+                          : "054-123-4567"
+                      }
                       className="w-full px-3 py-2 rounded-xl bg-decent-dark border border-decent-border text-white"
                     />
                   </div>

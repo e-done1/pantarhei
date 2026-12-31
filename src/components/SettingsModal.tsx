@@ -358,6 +358,7 @@ interface SettingsModalProps {
   onMadballEnabledChange?: (enabled: boolean) => void;
   onOpenMadballDoser?: () => void;
   onMadballPluginStatusChange?: (installed: boolean) => void;
+  canViewPrivateDetails?: boolean;
 }
 
 const FONT_OPTIONS = [
@@ -448,6 +449,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onMadballEnabledChange,
   onOpenMadballDoser,
   onMadballPluginStatusChange,
+  canViewPrivateDetails = false,
 }) => {
   // Navigation: 2-row tabs (Appearance, Shot Card PNG, Baristas, Customers, Screensaver / Equipment, Pairing, Plugins, AI & Voice, Backup)
   const [activeTab, setActiveTab] = useState<
@@ -709,6 +711,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [screensaver, setScreensaver] = useState<ScreensaverConfig>(() => {
     return propsScreensaverConfig || loadScreensaverConfigFromStorage();
   });
+
+  useEffect(() => {
+    if (propsScreensaverConfig) {
+      setScreensaver(propsScreensaverConfig);
+    }
+  }, [propsScreensaverConfig]);
 
   const updateScreensaver = (partial: Partial<ScreensaverConfig>) => {
     const updated = { ...screensaver, ...partial };
@@ -992,8 +1000,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     if (isOpen && activeTab === "pairing") {
-      void decaid.fetchScalePowerMode().then((mode) => setScalePowerMode(mode));
       let cancelled = false;
+      void decaid.fetchScalePowerMode().then((mode) => {
+        if (!cancelled) setScalePowerMode(mode);
+      });
       const baseUrl = decaid.getBaseUrl();
       void (async () => {
         const status = await checkMadballPluginStatus(baseUrl);
@@ -1216,10 +1226,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setAutoBackups(getAutoBackups());
       setCurrentCustomProfiles(loadCustomProfilesFromStorage());
       if (activeTab === "backup") {
+        let cancelled = false;
         setIsLoadingSnapshots(true);
         void loadSettingsSnapshotsFromDecaid()
-          .then((list) => setServerSnapshots(list))
-          .finally(() => setIsLoadingSnapshots(false));
+          .then((list) => {
+            if (!cancelled) setServerSnapshots(list);
+          })
+          .finally(() => {
+            if (!cancelled) setIsLoadingSnapshots(false);
+          });
+        return () => {
+          cancelled = true;
+        };
       }
     }
   }, [isOpen, activeTab]);
@@ -1384,7 +1402,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       dyeConfig,
     });
 
-  const applyRestoredSettingsToApp = (s: PantaRheiSettingsPayload) => {
+  const applyRestoredSettingsToApp = (
+    s: PantaRheiSettingsPayload,
+    options?: { skipIdentityMerge?: boolean }
+  ) => {
     if (s.settingsBundle) {
       const hydrated = applySettingsBundleToLocal(s.settingsBundle);
       if (hydrated) {
@@ -1489,7 +1510,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setVisualizerConfig(restoredVis);
       saveVisualizerSettings(restoredVis);
     }
-    if (Array.isArray(s.baristas) && s.baristas.length > 0) {
+    if (!options?.skipIdentityMerge && Array.isArray(s.baristas) && s.baristas.length > 0) {
       const mergedBaristas = ensureSingleAdminBarista(
         mergeBaristasList(
           baristas.length > 0 ? baristas : loadBaristasFromStorage(),
@@ -1500,7 +1521,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       saveBaristasToStorage(mergedBaristas);
       onBaristasChange?.(mergedBaristas);
     }
-    if (Array.isArray(s.customers) && s.customers.length > 0) {
+    if (!options?.skipIdentityMerge && Array.isArray(s.customers) && s.customers.length > 0) {
       const mergedCustomers = mergeCustomersList(
         customers.length > 0 ? customers : loadCustomersFromStorage(),
         s.customers,
@@ -1683,6 +1704,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         });
         if (!res.deferred) {
           onReloadFromDecaidKv?.();
+          void onSyncDecaidGrinders?.();
+          try {
+            const synced = await syncFromDecaidGateway(decaid.getBaseUrl(), 100);
+            if (synced) {
+              setDecaidSyncResult(synced);
+              onImportData?.(synced);
+            }
+          } catch {}
           const refreshed = await loadSettingsSnapshotsFromDecaid();
           setServerSnapshots(refreshed);
         }
@@ -1809,7 +1838,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
 
       if (result.restoredSettings) {
-        applyRestoredSettingsToApp(result.restoredSettings);
+        applyRestoredSettingsToApp(result.restoredSettings, {
+          skipIdentityMerge: parsedImportEnvelope.type !== "settings",
+        });
       }
 
       setImportToast({ success: true, message: result.message });
@@ -1825,7 +1856,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setIsSyncingMigrationGateway(true);
     setMigrationToast(null);
     try {
-      const gatewayUrl = `http://${decaid.getHost()}:${decaid.getPort()}`;
+      const gatewayUrl = decaid.getBaseUrl();
       const data = await syncFromDecaidGateway(gatewayUrl, 100);
 
       // 1. Merge and save profiles
@@ -4652,7 +4683,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             Switch
                           </button>
                         )}
-                        {!b.isAdmin && onSetAdminBarista && (
+                        {!b.isAdmin && onSetAdminBarista && canViewPrivateDetails && (
                           <button
                             type="button"
                             onClick={() => onSetAdminBarista(b.id)}
@@ -4713,7 +4744,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             Edit
                           </button>
                         )}
-                        {onDeleteBarista && (
+                        {onDeleteBarista && canViewPrivateDetails && (
                           <button
                             type="button"
                             onClick={() => onDeleteBarista(b.id)}
@@ -4802,7 +4833,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           )}
                         </div>
                         <div className="text-[10.5px] text-decent-muted mt-0.5 flex items-center space-x-2">
-                          <span>{c.phone || "No phone"}</span>
+                          <span>{canViewPrivateDetails ? c.phone || "No phone" : "Phone hidden"}</span>
                           <span>·</span>
                           <span>{c.totalDrinksServed} cups</span>
                           {cadence && (

@@ -137,7 +137,8 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
   const [cfgSlowDown, setCfgSlowDown] = useState("1.5");
   const [cfgTg1, setCfgTg1] = useState("18.0");
   const [cfgTg2, setCfgTg2] = useState("20.0");
-  const [cfgTargetMode, setCfgTargetMode] = useState<number>(0);
+  const [cfgTargetMode, setCfgTargetMode] = useState<number>(1);
+  const [cfgErrorDir, setCfgErrorDir] = useState<number>(0);
   const [cfgOffset, setCfgOffset] = useState("0.0");
   const [cfgOffSec, setCfgOffSec] = useState("120");
   const [cfgFnKey, setCfgFnKey] = useState(0);
@@ -151,7 +152,8 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
     setCfgSlowDown(snap.slowDownWeight.toFixed(1));
     setCfgTg1(snap.targetWeight1.toFixed(1));
     setCfgTg2(snap.targetWeight2.toFixed(1));
-    setCfgTargetMode(snap.targetMode);
+    setCfgTargetMode(snap.targetMode === 2 ? 2 : 1);
+    setCfgErrorDir(snap.errorDirection === 1 ? 1 : 0);
     setCfgOffset(snap.manualOffset.toFixed(2));
     setCfgOffSec(String(snap.autoOffSeconds));
     setCfgFnKey(snap.fnKeyFunction);
@@ -330,6 +332,9 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
     setTargetDose(clamped);
     setTargetDoseStr(clamped.toFixed(1));
     commitSession((prev) => setSessionTargetDose(prev, clamped));
+    if (isReady && snapshotRef.current.autoMode) {
+      void runCmd("setConfig", { targetWeight1: clamped });
+    }
   };
 
   const isLiveConnected = !isDemoMode && activeDevice?.state === "connected";
@@ -463,7 +468,7 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
   const handleToggleAutoMode = async () => {
     const enabling = !snapshot.autoMode;
     const payload: Record<string, unknown> = enabling
-      ? { autoMode: true, targetMode: 0, targetWeight1: targetDose }
+      ? { autoMode: true, targetMode: 1, targetWeight1: targetDose }
       : { autoMode: false };
     await runCmd("setConfig", payload);
   };
@@ -502,7 +507,7 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
     }
 
     // Batch count or Full bag: enable Auto Mode with preset TG1 = targetDose
-    await runCmd("setConfig", { autoMode: true, targetMode: 0, targetWeight1: targetDose });
+    await runCmd("setConfig", { autoMode: true, targetMode: 1, targetWeight1: targetDose });
     if (snapshotRef.current.cupPresent && snapshotRef.current.taskState === "stopped") {
       await runCmd("start", { weight: targetDose });
     } else {
@@ -561,16 +566,22 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
   const handleSaveSettings = async () => {
     const payload: Record<string, unknown> = {
       brightness: cfgBrightness,
-      slowDownWeight: Number.parseFloat(cfgSlowDown),
-      targetWeight1: Number.parseFloat(cfgTg1),
-      targetWeight2: Number.parseFloat(cfgTg2),
-      targetMode: cfgTargetMode,
-      manualOffset: Number.parseFloat(cfgOffset),
-      autoOffSeconds: Number.parseInt(cfgOffSec, 10),
+      targetMode: cfgTargetMode === 2 ? 2 : 1,
+      errorDirection: cfgErrorDir === 1 ? 1 : 0,
       fnKeyFunction: cfgFnKey,
       buzzer: cfgBuzzer,
       servoReverse: cfgServoRev,
     };
+    const slowDown = Number.parseFloat(cfgSlowDown);
+    if (Number.isFinite(slowDown)) payload.slowDownWeight = slowDown;
+    const tg1 = Number.parseFloat(cfgTg1);
+    if (Number.isFinite(tg1) && tg1 > 0) payload.targetWeight1 = tg1;
+    const tg2 = Number.parseFloat(cfgTg2);
+    if (Number.isFinite(tg2) && tg2 > 0) payload.targetWeight2 = tg2;
+    const offset = Number.parseFloat(cfgOffset);
+    if (Number.isFinite(offset)) payload.manualOffset = offset;
+    const offSec = Number.parseInt(cfgOffSec, 10);
+    if (Number.isFinite(offSec)) payload.autoOffSeconds = offSec;
     const trimmedName = cfgDeviceName.trim();
     if (trimmedName) payload.deviceName = trimmedName;
     await runCmd("setConfig", payload);
@@ -1084,7 +1095,12 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
                 ) : (
                   <button
                     type="button"
-                    disabled={!isReady || isBusy || snapshot.taskState === "running"}
+                    disabled={
+                      !isReady ||
+                      isBusy ||
+                      snapshot.taskState === "running" ||
+                      (dosingMode === "count" && summary.isTargetReached)
+                    }
                     onClick={() => void handleStartForMode()}
                     className="col-span-2 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
                   >
@@ -1093,7 +1109,9 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
                       {dosingMode === "single"
                         ? `Dose 1 Tube (${targetDose.toFixed(1)}g)`
                         : dosingMode === "count"
-                        ? summary.completedCount > 0 && !summary.isTargetReached
+                        ? summary.isTargetReached
+                          ? `Batch Complete (${summary.completedCount}/${targetTubeCount})`
+                          : summary.completedCount > 0
                           ? `Continue Auto (${summary.completedCount}/${targetTubeCount})`
                           : `Start Auto Batch (0/${targetTubeCount})`
                         : "Start Full Bag (Auto)"}
@@ -1148,11 +1166,16 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
                 <button
                   type="button"
                   disabled={!isReady || isBusy}
-                  onClick={() => void runCmd("clear")}
-                  className="py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
+                  onClick={() => void runCmd(snapshot.clearing ? "stop" : "clear")}
+                  title="Send CLR to start clearing hopper; send STP to stop clearing (BLE_Protocol_en.md)"
+                  className={`py-2 rounded-xl border font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 ${
+                    snapshot.clearing
+                      ? "bg-rose-950/50 hover:bg-rose-900/60 border-rose-500/60 text-rose-200"
+                      : "bg-slate-800 hover:bg-slate-700 border-slate-700 text-amber-200"
+                  }`}
                 >
-                  <RefreshCw className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Clear Hopper</span>
+                  <RefreshCw className={`w-3.5 h-3.5 ${snapshot.clearing ? "animate-spin" : ""}`} />
+                  <span>{snapshot.clearing ? "Stop Clear (STP)" : "Clear Hopper"}</span>
                 </button>
 
                 <button
@@ -1160,22 +1183,17 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
                   disabled={!isReady || isBusy}
                   onClick={() =>
                     void runCmd("setConfig", {
-                      errorDirection: snapshot.errorDirection === 1 || snapshot.clearing ? 0 : 1,
+                      errorDirection: snapshot.errorDirection === 1 ? 0 : 1,
                     })
                   }
-                  title="Send EDR1 to start clearing; send EDR0 to stop (MD1 decides internally when done)"
+                  title="EDR0 (±0.1g bidirectional, default) vs EDR1 (+ positive-only, never under-dispense)"
                   className={`py-2 rounded-xl border font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 ${
-                    snapshot.errorDirection === 1 || snapshot.clearing
-                      ? "bg-rose-950/50 hover:bg-rose-900/60 border-rose-500/60 text-rose-200"
-                      : "bg-slate-800 hover:bg-slate-700 border-slate-700 text-amber-200"
+                    snapshot.errorDirection === 1
+                      ? "bg-cyan-950/60 border-cyan-500/60 text-cyan-200"
+                      : "bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200"
                   }`}
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${snapshot.errorDirection === 1 || snapshot.clearing ? "animate-spin" : ""}`} />
-                  <span>
-                    {snapshot.errorDirection === 1 || snapshot.clearing
-                      ? "Stop Clear (EDR0)"
-                      : "Clear (EDR1)"}
-                  </span>
+                  <span>{snapshot.errorDirection === 1 ? "Stop: +Only (EDR1)" : "Stop: ±0.1g (EDR0)"}</span>
                 </button>
 
                 <button
@@ -1519,8 +1537,20 @@ export const MadballDoserModal: React.FC<MadballDoserModalProps> = ({
                     onChange={(e) => setCfgTargetMode(Number(e.target.value))}
                     className="px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white"
                   >
-                    <option value={0}>Preset 1 (TG1)</option>
-                    <option value={1}>Preset 2 (TG2)</option>
+                    <option value={1}>Preset 1 (TG1)</option>
+                    <option value={2}>Preset 2 (TG2)</option>
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1 text-[10px] text-slate-400 uppercase font-semibold">
+                  <span>Error Direction (EDR)</span>
+                  <select
+                    value={cfgErrorDir}
+                    onChange={(e) => setCfgErrorDir(Number(e.target.value))}
+                    className="px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white"
+                  >
+                    <option value={0}>± Bidirectional (−0.1g tolerance, default)</option>
+                    <option value={1}>+ Positive-only (≥ target)</option>
                   </select>
                 </label>
 

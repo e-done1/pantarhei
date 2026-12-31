@@ -147,9 +147,7 @@ export const FLOW_ONLY_VISIBILITY: CompareChannelVisibility = {
   channelFlags: false,
 };
 
-function safeNum(v: unknown, fallback = 0): number {
-  return typeof v === "number" && Number.isFinite(v) ? v : fallback;
-}
+import { safeNum } from "./math.ts";
 
 export function findPeakPressureTime(telemetry: TelemetryPoint[]): number {
   if (!Array.isArray(telemetry) || telemetry.length === 0) return 0;
@@ -174,10 +172,18 @@ export function findProfileStepStartTime(
   const target = (stepName || "").trim().toLowerCase();
   if (!target) return 0;
 
+  // Prefer exact step-name match before substring fallback so "Pre-Decline" cannot shadow "Decline"
   for (const pt of telemetry) {
     if (pt.phase === "idle") continue;
     const nm = (pt.stepName || "").trim().toLowerCase();
-    if (nm && (nm === target || nm.includes(target))) {
+    if (nm === target) {
+      return Math.max(0, safeNum(pt.timeSeconds));
+    }
+  }
+  for (const pt of telemetry) {
+    if (pt.phase === "idle") continue;
+    const nm = (pt.stepName || "").trim().toLowerCase();
+    if (nm && nm.includes(target)) {
       return Math.max(0, safeNum(pt.timeSeconds));
     }
   }
@@ -497,8 +503,9 @@ export function computeShotDiffRows(
   ): ShotDiffRow => {
     const baseNum = getNum ? getNum(base) : null;
     const rawTexts = shots.map((s) => getVal(s));
-    const uniqueNonEmpty = new Set(rawTexts.map((t) => t.trim()).filter((t) => t && t !== "—"));
-    const hasDiff = uniqueNonEmpty.size > 1;
+    const trimmed = rawTexts.map((t) => t.trim());
+    const hasAnyValue = trimmed.some((t) => t.length > 0 && t !== "—");
+    const hasDiff = hasAnyValue && new Set(trimmed).size > 1;
 
     const cells: ShotDiffCell[] = shots.map((s, idx) => {
       const text = rawTexts[idx];

@@ -647,12 +647,24 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
   );
   const inspectDeviationAlerts = useMemo(() => {
     if (!effectiveRefConfig.enabled || !selectedShot?.telemetry?.length) return [];
-    return detectReferenceDeviations(selectedShot.telemetry, inspectRefEnvelope, effectiveRefConfig);
-  }, [effectiveRefConfig, selectedShot?.telemetry, inspectRefEnvelope]);
+    const alerts = detectReferenceDeviations(selectedShot.telemetry, inspectRefEnvelope, effectiveRefConfig);
+    return alerts.filter((a) =>
+      a.metric === "pressure" ? inspectVisibility.pressure : inspectVisibility.waterFlow
+    );
+  }, [effectiveRefConfig, selectedShot?.telemetry, inspectRefEnvelope, inspectVisibility.pressure, inspectVisibility.waterFlow]);
   const showInspectTunnel = useMemo(
     () => shouldRenderReferenceTunnel(inspectRefEnvelope, effectiveRefConfig, "static"),
     [inspectRefEnvelope, effectiveRefConfig]
   );
+
+  useEffect(() => {
+    if (!isOpen || embedded) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, embedded, onClose]);
 
   useEffect(() => {
     setActiveRefAlert(null);
@@ -709,11 +721,11 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     setEditWaterTemp(shot.waterTemperature || 93.0);
     setEditActualDose(shot.actualDose);
     setEditActualYield(shot.actualYield);
-    const initialTds = shot.tds ?? 9.4;
+    const initialTds = shot.tds ?? 0;
     setEditTds(initialTds);
     const initialEy =
       shot.ey ??
-      (shot.actualDose > 0
+      (shot.actualDose > 0 && initialTds > 0
         ? Math.round(((shot.actualYield * initialTds) / shot.actualDose) * 100) / 100
         : 0);
     setEditEy(initialEy);
@@ -776,8 +788,8 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
         editActualDose > 0
           ? Math.round((editActualYield / editActualDose) * 100) / 100
           : editingShot.ratio,
-      tds: editTds,
-      ey: editEy,
+      tds: editTds > 0 ? editTds : undefined,
+      ey: editTds > 0 ? editEy : 0,
       rating: editRating,
       tags: editTags,
       baristaNotes: editBaristaNotes.trim() || undefined,
@@ -786,18 +798,10 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
         burrs: editBurrs.trim() || undefined,
         basket: editBasket.trim() || undefined,
         scale: editScale.trim() || undefined,
-        tampers: editTampers
-          ? editTampers.split(",").map((s) => s.trim()).filter(Boolean)
-          : editingShot.equipment?.tampers || [],
-        distributors: editDistributors
-          ? editDistributors.split(",").map((s) => s.trim()).filter(Boolean)
-          : editingShot.equipment?.distributors || [],
-        wdt: editWdt
-          ? editWdt.split(",").map((s) => s.trim()).filter(Boolean)
-          : editingShot.equipment?.wdt || [],
-        rdt: editRdt
-          ? editRdt.split(",").map((s) => s.trim()).filter(Boolean)
-          : editingShot.equipment?.rdt || [],
+        tampers: editTampers.split(",").map((s) => s.trim()).filter(Boolean),
+        distributors: editDistributors.split(",").map((s) => s.trim()).filter(Boolean),
+        wdt: editWdt.split(",").map((s) => s.trim()).filter(Boolean),
+        rdt: editRdt.split(",").map((s) => s.trim()).filter(Boolean),
       },
     };
     onUpdateShot?.(updated);
@@ -2752,7 +2756,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
                       <button
                         type="button"
                         onClick={() => handleCompareVsGolden(selectedShot)}
-                        disabled={shots.length < 2}
+                        disabled={shots.length < 2 || (selectedShot.telemetry?.length || 0) < 2}
                         className="px-2.5 py-1 rounded-lg border bg-sky-500/15 border-sky-500/45 text-sky-500 hover:bg-sky-500/25 text-[11px] font-semibold cursor-pointer disabled:opacity-40"
                       >
                         vs Golden ★
@@ -2838,8 +2842,13 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
   if (embedded) return drawerContent;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-start bg-black/75 backdrop-blur-sm select-none animate-in fade-in duration-150">
-      {drawerContent}
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex justify-start bg-black/75 backdrop-blur-sm select-none animate-in fade-in duration-150"
+    >
+      <div onClick={(e) => e.stopPropagation()} className="h-full flex">
+        {drawerContent}
+      </div>
     </div>
   );
 };

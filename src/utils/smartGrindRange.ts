@@ -44,11 +44,7 @@ function parseNumericGrind(raw: unknown): number | null {
   return Number.isFinite(num) && num >= 0 && num <= 5000 ? num : null;
 }
 
-function medianOf(sorted: number[]): number {
-  if (sorted.length === 0) return 0;
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
+import { medianOf } from "./math.ts";
 
 function getScaleProfile(referenceVal: number, hasDecimals: boolean): {
   clusterGap: number;

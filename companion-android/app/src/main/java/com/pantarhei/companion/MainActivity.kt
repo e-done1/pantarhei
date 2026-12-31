@@ -306,12 +306,32 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    private fun stripTransientParams(raw: String): String {
+        return try {
+            val uri = Uri.parse(raw)
+            val queryNames = uri.queryParameterNames
+            if (queryNames.isEmpty()) return raw
+            val transient = setOf("lc", "t", "tx")
+            if (queryNames.none { it in transient }) return raw
+            val builder = uri.buildUpon().clearQuery()
+            for (name in queryNames) {
+                if (name in transient) continue
+                for (value in uri.getQueryParameters(name)) {
+                    builder.appendQueryParameter(name, value)
+                }
+            }
+            builder.build().toString()
+        } catch (_: Exception) {
+            raw
+        }
+    }
+
     private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
         val raw = result.contents?.trim() ?: return@registerForActivityResult
         if (isAllowedCompanionUrl(raw)) {
             getSharedPreferences(prefsName, MODE_PRIVATE)
                 .edit()
-                .putString(keyCompanionUrl, raw)
+                .putString(keyCompanionUrl, stripTransientParams(raw))
                 .apply()
             loadPairedCompanion(raw)
         } else {
@@ -416,7 +436,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun applySystemBarInsets(rootView: android.view.View) {
         ViewCompat.setOnApplyWindowInsetsListener(rootView) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
+            )
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
@@ -447,6 +469,12 @@ class MainActivity : AppCompatActivity() {
             .getString(keyCompanionUrl, null)
             ?.takeIf { isAllowedCompanionUrl(it) }
         val launchDataUrl = intent?.data?.toString()?.takeIf { isAllowedCompanionUrl(it) }
+        if (!launchDataUrl.isNullOrBlank()) {
+            getSharedPreferences(prefsName, MODE_PRIVATE)
+                .edit()
+                .putString(keyCompanionUrl, stripTransientParams(launchDataUrl))
+                .apply()
+        }
 
         val initialUrl = launchDataUrl ?: savedUrl
         if (!initialUrl.isNullOrBlank()) {

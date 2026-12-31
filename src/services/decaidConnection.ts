@@ -629,8 +629,14 @@ export class DecaidClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    const prevHost = this.host;
+    const prevPort = this.port;
     if (targetHost) this.host = targetHost;
     if (targetPort) this.port = targetPort;
+    if (this.host !== prevHost || this.port !== prevPort) {
+      this.clearWsTimers();
+      this.closeAllSockets();
+    }
     this.baseUrl = `http://${this.host}:${this.port}`;
 
     if (typeof window !== "undefined") {
@@ -694,7 +700,11 @@ export class DecaidClient {
             if (gen === this.connectGeneration && gwRes.ok) {
               const gwInfo = await gwRes.json();
               if (gwInfo.localIp) this.gatewayLocalIp = String(gwInfo.localIp);
-              if (gwInfo.version) this.machineInfo.softwareVersion = String(gwInfo.version);
+              if (gwInfo.version) {
+                const v = String(gwInfo.version);
+                this.machineInfo.softwareVersion = v;
+                this.systemVersion.softwareVersion = v;
+              }
             }
           } catch {}
           if (gen === this.connectGeneration) {
@@ -802,7 +812,11 @@ export class DecaidClient {
           if (gwRes.ok) {
             const gwInfo = await gwRes.json();
             if (gwInfo.localIp) this.gatewayLocalIp = String(gwInfo.localIp);
-            if (gwInfo.version) this.machineInfo.softwareVersion = String(gwInfo.version);
+            if (gwInfo.version) {
+              const v = String(gwInfo.version);
+              this.machineInfo.softwareVersion = v;
+              this.systemVersion.softwareVersion = v;
+            }
           }
         } catch {}
 
@@ -855,6 +869,10 @@ export class DecaidClient {
       this.isGatewayConnected ||
       this.isLiveMachineConnected ||
       this.machineStatus !== "disconnected";
+    if (changed) {
+      this.clearWsTimers();
+      this.closeAllSockets();
+    }
     this.isGatewayConnected = false;
     this.isLiveMachineConnected = false;
     this.machineStatus = "disconnected";
@@ -3090,24 +3108,26 @@ export class DecaidClient {
   public async resolveCompletedShotId(
     shotStartTimeMs: number,
     maxWaitMs = 6000,
-    pollIntervalMs = 1000
+    pollIntervalMs = 1000,
+    excludeIds?: ReadonlySet<string>
   ): Promise<string | null> {
     if (!this.isLiveMachineConnected) return null;
-    if (this.latestShotId) return this.latestShotId;
+    if (this.latestShotId && !excludeIds?.has(this.latestShotId)) return this.latestShotId;
 
     const deadlineStart = Date.now();
     while (true) {
-      if (this.latestShotId) return this.latestShotId;
+      if (this.latestShotId && !excludeIds?.has(this.latestShotId)) return this.latestShotId;
       try {
         const res = await fetch(`${this.baseUrl}/api/v1/shots/latest`, {
           signal: createTimeoutSignal(4000),
         });
         if (res.ok) {
           const shot = await res.json();
-          if (shot?.id && shot?.timestamp) {
+          const candId = shot?.id ? String(shot.id) : "";
+          if (candId && shot?.timestamp && !excludeIds?.has(candId)) {
             const shotTs = Date.parse(String(shot.timestamp));
-            if (Number.isFinite(shotTs) && shotTs >= shotStartTimeMs - 15000) {
-              this.latestShotId = String(shot.id);
+            if (Number.isFinite(shotTs) && shotTs >= shotStartTimeMs - 2000) {
+              this.latestShotId = candId;
               return this.latestShotId;
             }
           }
@@ -3297,6 +3317,17 @@ export class DecaidClient {
           if (machData.version) {
             fw = String(machData.version);
             latestFw = fw;
+          }
+          if (machData.model) this.machineInfo.model = String(machData.model);
+          if (machData.serialNumber) this.machineInfo.serialNumber = String(machData.serialNumber);
+          if (typeof machData.GHC === "boolean") this.machineInfo.ghcInstalled = machData.GHC;
+          if (machData.extra && typeof machData.extra === "object") {
+            if (typeof machData.extra.refillKit === "boolean") {
+              this.machineInfo.hasRefillKit = machData.extra.refillKit;
+            }
+            if (machData.extra.voltage !== undefined) {
+              this.machineInfo.voltage = Number(machData.extra.voltage) || this.machineInfo.voltage;
+            }
           }
         }
 

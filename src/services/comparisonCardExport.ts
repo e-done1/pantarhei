@@ -175,6 +175,12 @@ export function renderComparisonCardCanvas(params: ComparisonCardExportParams): 
       ctx.font = "11px ui-monospace, monospace";
       ctx.fillText(`${Math.round(wVal)}g`, plotX + plotW + 8, yW(wVal) + 4);
     }
+  } else if (visibility.temperature) {
+    for (const tp of [60, 70, 80, 90, 100]) {
+      ctx.fillStyle = isLight ? "#c2410c" : "#fb923c";
+      ctx.font = "11px ui-monospace, monospace";
+      ctx.fillText(`${tp}°`, plotX + plotW + 8, yTemp(tp) + 4);
+    }
   }
 
   // Zero alignment vertical guide

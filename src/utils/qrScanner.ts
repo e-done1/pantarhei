@@ -368,7 +368,10 @@ export async function startLiveQrScan(params: {
               if (Array.isArray(codes) && codes.length > 0 && codes[0]?.rawValue) {
                 const rawVal = String(codes[0].rawValue).trim();
                 const shouldStop = params.onDetected(rawVal, parsePantaRheiQrPayload(rawVal)) !== false;
-                if (shouldStop) return;
+                if (shouldStop) {
+                  stop();
+                  return;
+                }
                 nextDelayMs = 950;
               }
             } catch {}
@@ -387,7 +390,10 @@ export async function startLiveQrScan(params: {
             const decoded = decodeQrFromImageData(imgData.data, cw, ch);
             if (decoded) {
               const shouldStop = params.onDetected(decoded, parsePantaRheiQrPayload(decoded)) !== false;
-              if (shouldStop) return;
+              if (shouldStop) {
+                stop();
+                return;
+              }
               nextDelayMs = 950;
             }
           }

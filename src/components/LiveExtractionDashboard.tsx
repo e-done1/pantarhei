@@ -211,8 +211,10 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
   );
   const liveDeviationAlerts: ReferenceDeviationAlert[] = useMemo(() => {
     if (isSimplicityMode || !effectiveRefConfig.enabled) return [];
-    return detectReferenceDeviations(history, refEnvelope, effectiveRefConfig);
-  }, [isSimplicityMode, effectiveRefConfig, history, refEnvelope]);
+    return detectReferenceDeviations(history, refEnvelope, effectiveRefConfig).filter((a) =>
+      a.metric === "pressure" ? visibility.pressure : visibility.waterFlow
+    );
+  }, [isSimplicityMode, effectiveRefConfig, history, refEnvelope, visibility.pressure, visibility.waterFlow]);
   const liveTunnelActive = useMemo(
     () => !isSimplicityMode && shouldRenderReferenceTunnel(refEnvelope, effectiveRefConfig, "live"),
     [isSimplicityMode, refEnvelope, effectiveRefConfig]
@@ -998,7 +1000,10 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
               </button>
             )}
 
-            {!isSimplicityMode && refResolution.refShots.length > 0 && (
+            {!isSimplicityMode &&
+              (refResolution.mode === "pinned"
+                ? refResolution.refShots.length >= 1
+                : refResolution.refShots.length >= 2) && (
               <button
                 type="button"
                 onClick={() => {

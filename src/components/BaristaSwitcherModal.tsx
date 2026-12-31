@@ -70,16 +70,15 @@ export const BaristaSwitcherModal: React.FC<BaristaSwitcherModalProps> = ({
     const loadQr = async () => {
       try {
         const session = await ensureCompanionSession();
-        const port =
-          typeof window !== "undefined"
-            ? window.location.port || String(decaid.getPort())
-            : "27828";
         const url = buildCompanionShareUrl({
-          hostIp: decaid.getGatewayLocalIp(),
+          hostIp:
+            decaid.getGatewayLocalIp() ||
+            (typeof window !== "undefined" ? window.location.hostname : "localhost"),
           protocol: typeof window !== "undefined" ? window.location.protocol : "http:",
           fallbackHostname:
             typeof window !== "undefined" ? window.location.hostname : "localhost",
-          webPort: port,
+          webPort: typeof window !== "undefined" ? window.location.port : "27828",
+          basePath: typeof window !== "undefined" ? window.location.pathname : "/",
           gatewayPort: decaid.getPort(),
           mode: "barista",
           nonce: session.nonce,

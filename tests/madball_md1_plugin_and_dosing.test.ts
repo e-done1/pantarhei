@@ -58,7 +58,7 @@ function createFakeGattSession(opts: {
   const published: any[] = [];
   let disconnectCb: (() => void) | null = null;
   let configAscii = opts.configRead ??
-    "CFGS,UID1234,NAMMD1-Pro,HDV1.2,FMV2.4,BRT75,MOD0,TGM0,TG118.0,TG220.5,OFF120,BUZ1,MIS0,CUP1,CLR0,ADJ-0.10,KWN100.0,SLW1.5,FNK1,EDR0,";
+    "CFGS,UID1234,NAMMD1-Pro,HDV1.2,FMV2.4,BRT75,MOD0,TGM1,TG118.0,TG220.5,OFF120,BUZ1,MIS0,CUP1,CLR0,ADJ-0.10,KWN100.0,SLW1.5,FNK1,EDR0,";
   let weightAscii = opts.weightRead ?? "0.0";
 
   const gatt = {
@@ -188,7 +188,9 @@ async function runTests() {
   assert.deepEqual(pluginMod.parseStatusNotification("MIS2"), { taskState: "paused" });
   assert.deepEqual(pluginMod.parseStatusNotification("CUP0"), { cupPresent: false });
   assert.deepEqual(pluginMod.parseStatusNotification("CLR1"), { clearing: true });
-  assert.deepEqual(pluginMod.parseStatusNotification("MOD1\nTGM0"), { autoMode: true, targetMode: 0 });
+  assert.deepEqual(pluginMod.parseStatusNotification("MOD1\nTGM2"), { autoMode: true, targetMode: 2 });
+  assert.throws(() => pluginMod.buildConfigCommand({ targetWeight1: null }));
+  assert.throws(() => pluginMod.buildConfigCommand({ brightness: "" }));
 
   assert.equal(pluginMod.buildControlCommand("start", { weight: 18.5 }), "STA18.5");
   assert.equal(pluginMod.buildControlCommand("start", {}), "STA");
@@ -236,6 +238,15 @@ async function runTests() {
 
   await fake1.notifyWeight("12.3");
   assert.equal(fake1.published[fake1.published.length - 1].weight, 12.3);
+
+  await fake1.notifyConfig("MIS2");
+  assert.equal(fake1.published[fake1.published.length - 1].taskState, "paused");
+  // Official BLE_Protocol_en.md: CFGS reports MIS0 while paused & CUP1 as placeholder
+  await fake1.notifyConfig("CUP0");
+  assert.equal(fake1.published[fake1.published.length - 1].cupPresent, false);
+  await handler1.execute({ commandId: "refreshConfig", params: {} });
+  assert.equal(fake1.published[fake1.published.length - 1].taskState, "paused");
+  assert.equal(fake1.published[fake1.published.length - 1].cupPresent, false);
 
   await fake1.notifyConfig("MIS1");
   assert.equal(fake1.published[fake1.published.length - 1].taskState, "running");
@@ -404,6 +415,19 @@ async function runTests() {
     }
   }
 
+  // Extra stop after Set # Tubes target is reached must NOT over-log beyond targetTubeCount
+  const overCap = processMadballSnapshotForSession(
+    processMadballSnapshotForSession(
+      processMadballSnapshotForSession(sCount, { ...baseSnap, cupPresent: false, taskState: "stopped", weight: 0 }, 49000).session,
+      { ...baseSnap, cupPresent: true, taskState: "running", weight: 18.0 },
+      49500
+    ).session,
+    { ...baseSnap, cupPresent: true, taskState: "stopped", weight: 18.0 },
+    50000
+  );
+  assert.equal(overCap.loggedRecord, null, "Completed count batch must not auto-log extra tubes");
+  assert.equal(overCap.session.records.length, 3);
+
   // Increasing target tube count resets isCompleted cleanly
   const sCountMore = setSessionDosingMode(sCount, "count", 5);
   assert.equal(sCountMore.isCompleted, false);
@@ -444,16 +468,45 @@ async function runTests() {
 
   assert.equal(pluginMod.buildConfigCommand({ errorDirection: 1 }), "EDR1");
   assert.equal(pluginMod.buildConfigCommand({ errorDirection: 0 }), "EDR0");
+  assert.equal(pluginMod.buildConfigCommand({ targetMode: 2 }), "TGM2");
+  assert.equal(pluginMod.buildConfigCommand({ targetMode: 1 }), "TGM1");
+
+  // EDR0/EDR1 is strictly Error Direction (NOT hopper clear); CLR starts clear, STP stops clear
+  const edrRes = await (async () => {
+    const plugin2 = pluginMod.createPlugin(host);
+    await plugin2.onLoad();
+    const h = boundFactory.create({ id: "AA:BB:CC:00:00:09", name: "MD1-EDR", advertisement: {} });
+    const f = createFakeGattSession({
+      configRead:
+        "CFGS,UID1234,NAMMD1-EDR,HDV1.2,FMV2.4,BRT75,MOD0,TGM1,TG118.0,TG220.5,OFF120,BUZ1,MIS0,CUP1,CLR0,ADJ-0.10,KWN100.0,SLW1.5,FNK1,EDR0,",
+    });
+    await h.connect(f.session);
+    f.setConfigAscii(
+      "CFGS,UID1234,NAMMD1-EDR,HDV1.2,FMV2.4,BRT75,MOD0,TGM1,TG118.0,TG220.5,OFF120,BUZ1,MIS0,CUP1,CLR0,ADJ-0.10,KWN100.0,SLW1.5,FNK1,EDR1,"
+    );
+    await h.execute({ commandId: "setConfig", params: { errorDirection: 1 } });
+    const afterEdr1 = f.published[f.published.length - 1];
+    assert.equal(afterEdr1.errorDirection, 1);
+    assert.equal(afterEdr1.clearing, false, "EDR1 must NOT set clearing=true");
+    await h.execute({ commandId: "clear", params: {} });
+    assert.equal(f.published[f.published.length - 1].clearing, true);
+    await h.execute({ commandId: "stop", params: {} });
+    assert.equal(f.published[f.published.length - 1].clearing, false, "STP must reset clearing=false");
+    h.disconnect();
+    return true;
+  })();
+  assert.equal(edrRes, true);
 
   const modalSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/MadballDoserModal.tsx"), "utf8");
-  assert.equal(modalSrc.includes("Target Bias / Error Dir"), false, "EDR must not be labeled as weight/bias setting");
-  assert.ok(modalSrc.includes("Clear (EDR1)"), "EDR1 start clear button missing");
-  assert.ok(modalSrc.includes("Stop Clear (EDR0)"), "EDR0 stop clear button missing");
+  assert.ok(modalSrc.includes("Error Direction (EDR)"), "EDR must be labeled as Error Direction");
+  assert.ok(modalSrc.includes("Stop Clear (STP)"), "STP stop clear button missing");
+  assert.ok(modalSrc.includes("Stop: +Only (EDR1)"), "EDR1 quick toggle button missing");
+  assert.ok(modalSrc.includes("Stop: ±0.1g (EDR0)"), "EDR0 quick toggle button missing");
 
   const settingsSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/SettingsModal.tsx"), "utf8");
   assert.ok(settingsSrc.includes("Madball MD1 Single Doser (BLE)"), "Settings Pairing MD1 card missing");
 
-  console.log("PASS: madball_md1_plugin_and_dosing.test.ts (manifest, codecs, fake GATT, HTTP/skin, multi-device isolation, dose tracker, 3 modes, gating & EDR clear command)");
+  console.log("PASS: madball_md1_plugin_and_dosing.test.ts (manifest, codecs, fake GATT, HTTP/skin, multi-device isolation, dose tracker, 3 modes, gating & official BLE_Protocol_en.md EDR/CLR/STP/TGM rules)");
 }
 
 runTests().catch((err) => {

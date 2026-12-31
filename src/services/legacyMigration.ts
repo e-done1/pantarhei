@@ -24,24 +24,7 @@ import {
 import type { TelemetryPoint } from "./telemetrySimulator.ts";
 import { computePuckResistance } from "../utils/graphAnalytics.ts";
 import { normalizeShotKey } from "../types/backup.ts";
-
-function createTimeoutSignal(ms: number): AbortSignal | undefined {
-  if (typeof AbortSignal !== "undefined" && typeof (AbortSignal as any).timeout === "function") {
-    return (AbortSignal as any).timeout(ms);
-  }
-  if (typeof AbortController !== "undefined") {
-    const controller = new AbortController();
-    setTimeout(() => {
-      try {
-        controller.abort();
-      } catch {
-        // ignore
-      }
-    }, ms);
-    return controller.signal;
-  }
-  return undefined;
-}
+import { createTimeoutSignal } from "../utils/timeoutSignal.ts";
 
 export interface ProfileDeduplicationResult {
   uniqueProfiles: ProfileItem[];

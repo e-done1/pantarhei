@@ -71,6 +71,7 @@ interface BaristaEditorModalProps {
   customers?: CustomerProfile[];
   profiles: ProfileItem[];
   beans: PantaBean[];
+  canManageAdmin?: boolean;
   onClose: () => void;
   onSave: (payload: BaristaEditorSavePayload) => BaristaAccount;
   onLinkBaristaAsCustomer?: (barista: BaristaAccount) => void;
@@ -85,6 +86,7 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
   customers = [],
   profiles,
   beans,
+  canManageAdmin = true,
   onClose,
   onSave,
   onLinkBaristaAsCustomer,
@@ -292,7 +294,7 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
     if (qrMode === "link_device" && savedAccount && !linkRecord) {
       void generateBaristaLinkCode(savedAccount);
     }
-  }, [isOpen, qrMode, savedAccount?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isOpen, qrMode, savedAccount?.id, savedAccount?.qrToken, savedAccount?.personId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!isOpen || !linkRecord) return;
@@ -781,7 +783,7 @@ export const BaristaEditorModal: React.FC<BaristaEditorModalProps> = ({
                 </div>
               </div>
 
-              {existingBaristas.length > 0 && (
+              {existingBaristas.length > 0 && canManageAdmin && (
                 <label className="flex items-center space-x-2 text-[11px] text-amber-300 cursor-pointer pt-1">
                   <input
                     type="checkbox"

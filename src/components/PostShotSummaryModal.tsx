@@ -40,6 +40,7 @@ import {
 import QRCode from "qrcode";
 import { Check, Star, Download, ArrowRight, Smartphone, Copy, Layers } from "lucide-react";
 import { TactileRulerSlider } from "./TactileRulerSlider.tsx";
+import { copyTextToClipboard, downloadDataUrl } from "../utils/domActions.ts";
 
 interface PostShotSummaryModalProps {
   history: TelemetryPoint[];
@@ -128,6 +129,9 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   const [downloadUrl, setDownloadUrl] = useState<string>("");
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const [canvasSize, setCanvasSize] = useState({ width: 760, height: 150 });
+  const copyTimerRef = useRef<number | null>(null);
+  const flushTimerRef = useRef<number | null>(null);
   const [cardDataUrl, setCardDataUrl] = useState<string>("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [openRulerKey, setOpenRulerKey] = useState<"tds" | "rating" | null>(null);
@@ -250,6 +254,10 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   );
 
   const handleClose = () => {
+    if (flushTimerRef.current !== null) {
+      window.clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
     if (onUpdateShot && isDirty) {
       onUpdateShot({
         tds,
@@ -257,9 +265,57 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
         rating,
         tags: selectedTags,
       });
+      setIsDirty(false);
     }
     onClose();
   };
+
+  // Debounce-flush sensory edits so QR scans, Golden toggle & sudden GHC starts never lose them
+  useEffect(() => {
+    if (!onUpdateShot || !isDirty) return;
+    if (flushTimerRef.current !== null) {
+      window.clearTimeout(flushTimerRef.current);
+    }
+    flushTimerRef.current = window.setTimeout(() => {
+      flushTimerRef.current = null;
+      onUpdateShot({
+        tds,
+        ey: parseFloat(calculatedEy) || 0,
+        rating,
+        tags: selectedTags,
+      });
+      setIsDirty(false);
+    }, 400);
+    return () => {
+      if (flushTimerRef.current !== null) {
+        window.clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+    };
+  }, [isDirty, tds, rating, selectedTags, calculatedEy, onUpdateShot]);
+
+  // Observe preview canvas resize for crisp DPR rendering & trigger rail width
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const r = entries[0]?.contentRect;
+      if (r && r.width > 0 && r.height > 0) {
+        setCanvasSize({ width: r.width, height: r.height });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const toggleTag = (tag: string) => {
     setIsDirty(true);
@@ -425,7 +481,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
       else ctx.lineTo(x, y);
     });
     ctx.stroke();
-  }, [history, extractionTime, finalYield, theme, showRefOverlay, showStaticTunnel, effectiveRefConfig, refEnvelope, activeRefAlert, selectedTrigger, canvasRepaintTick]);
+  }, [history, extractionTime, finalYield, theme, showRefOverlay, showStaticTunnel, effectiveRefConfig, refEnvelope, activeRefAlert, selectedTrigger, canvasSize, canvasRepaintTick]);
 
   // Generate the 1200x675 Card and Scannable QR Code pointing directly to latest_shot.png
   useEffect(() => {
@@ -561,30 +617,24 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
 
   const handleDownloadDirectly = () => {
     if (!cardDataUrl) return;
-    const link = document.createElement("a");
-    link.href = cardDataUrl;
-    link.download = shotCardFilename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadDataUrl(cardDataUrl, shotCardFilename);
   };
 
   const handleCopyLink = async () => {
     if (!downloadUrl) return;
-    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
-      setCopied(false);
-      setCopyError("Clipboard unavailable — select link to copy");
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(downloadUrl);
-      setCopyError(null);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
+    const ok = await copyTextToClipboard(downloadUrl);
+    if (!ok) {
       setCopied(false);
       setCopyError("Clipboard blocked — select link to copy");
+      return;
     }
+    setCopyError(null);
+    setCopied(true);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopied(false);
+    }, 2000);
   };
 
   return (
@@ -797,7 +847,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
               maxSeconds={summaryMaxSeconds}
               padLeftPx={0}
               padRightPx={0}
-              containerWidthPx={760}
+              containerWidthPx={Math.max(240, Math.round(canvasSize.width))}
               selectedTriggerId={selectedTrigger?.id ?? null}
               onSelectTrigger={setSelectedTrigger}
               theme={theme}

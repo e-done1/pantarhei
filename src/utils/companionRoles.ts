@@ -30,17 +30,20 @@ export function resolveCompanionRoleAccess(
     };
   }
 
-  const matchedBaristaRole = (catalog?.baristaRoles || []).find(
+  const baristaRoles = Array.isArray(catalog?.baristaRoles) ? catalog.baristaRoles : [];
+  const matchedBaristaRole = baristaRoles.find(
     (r) =>
       (identity.baristaId && r.id === identity.baristaId) ||
       r.id === identity.entityId ||
-      (identity.personId && r.personId && r.personId === identity.personId) ||
-      (identity.qrToken && r.qrToken && r.qrToken === identity.qrToken)
+      (identity.personId && r.personId && r.personId === identity.personId)
   );
 
-  const isBarista = Boolean(
-    identity.role === "barista" || identity.role === "both" || matchedBaristaRole
-  );
+  // When the tablet has published a non-empty barista role directory, revoke stale Barista access
+  // for accounts that have been deleted/demoted on the tablet.
+  const isBarista =
+    baristaRoles.length > 0
+      ? Boolean(matchedBaristaRole)
+      : Boolean(identity.role === "barista" || identity.role === "both" || matchedBaristaRole);
   const isDrinker = Boolean(
     identity.role === "customer" || identity.role === "both" || Boolean(identity.customerId)
   );

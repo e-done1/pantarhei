@@ -2528,9 +2528,7 @@ export function App() {
         profileId: nextProf?.id || nextProf?.title || coffeeConfig.profileId,
       };
       setCoffeeConfig(nextCoffeeCfg);
-      try {
-        localStorage.setItem("pantarhei_coffee_config", JSON.stringify(nextCoffeeCfg));
-      } catch {}
+      persistCoffeeConfig(nextCoffeeCfg);
       if (nextProf) {
         setActiveProfile(nextProf);
         setActiveProfileTitle(nextProf.title);
@@ -2798,7 +2796,7 @@ export function App() {
   const wasExtractingRef = useRef(false);
   const wasMachineActiveRef = useRef(false);
 
-  // Immediately close Post-Shot Summary & open identity/system overlays when a new shot/operation starts (e.g. GHC press)
+  // Immediately close Post-Shot Summary & open overlays when a new shot/operation starts (e.g. GHC press)
   useEffect(() => {
     if (!wasMachineActiveRef.current && isMachineActive) {
       setShowSummaryModal(false);
@@ -2807,6 +2805,12 @@ export function App() {
       setIsBaristaSwitcherOpen(false);
       setIsCustomerDrawerOpen(false);
       setIsSystemDrawerOpen(false);
+      setIsSettingsOpen(false);
+      setMaintenanceModalState((prev) => ({ ...prev, isOpen: false }));
+      setEditingBaristaState({ isOpen: false, barista: null });
+      setIsMadballDoserOpen(false);
+      setEditingPresetSlot(null);
+      setScalePreShotWarning(null);
       setQrScannerState((prev) => ({ ...prev, isOpen: false }));
       setIsDevicePopoverOpen(false);
     }
@@ -2912,8 +2916,10 @@ export function App() {
         if (points.length === 0) return;
 
         // Resolve canonical Decaid shotId if connected to live gateway (strictly within this shot window)
+        const excludeIds = new Set<string>(snapCtx.shots.map((s) => s.id));
+        if (lastShotSummary?.id) excludeIds.add(lastShotSummary.id);
         const resolvedShotId = isLive
-          ? (await decaid.resolveCompletedShotId(shotStartTimeRef.current)) || undefined
+          ? (await decaid.resolveCompletedShotId(shotStartTimeRef.current, 6000, 1000, excludeIds)) || undefined
           : undefined;
         if (completedSessionId !== shotSessionIdRef.current) return;
 
@@ -3208,11 +3214,19 @@ export function App() {
               equipmentInventory: snapCtx.equipmentInventory,
               activeEquipment: snapCtx.activeEquipment,
               machineMaintenanceConfig: snapCtx.machineMaintenanceConfig,
+              baristaStartupPolicy,
+              drinkWorkflows,
+              steamTimerPresets,
+              drinkCombos,
               soundPrefs,
               refAlertConfig,
               pinnedRefRegistry,
               barDisplayPrefs,
               stopPredictionStore,
+              simplicityMode: isSimplicityMode,
+              simplicityPresets,
+              grindMemory,
+              settingsBundle: collectLocalSettingsBundle(),
               visualizerConfig: visCfg,
               dyeConfig: loadDYESettings(),
             }),
@@ -3357,14 +3371,16 @@ export function App() {
         setActiveProfile(matchedProf);
         setRecentProfileUsage(recordRecentProfileUsage(matchedProf.title));
       }
-      setCoffeeConfig((prev) => ({
-        ...prev,
+      const nextCoffeeCfg = {
+        ...coffeeConfig,
         beanId: selectedBean.id,
         dose: nextDose,
         targetYield: nextYield,
-        ratioText: nextDose > 0 ? `1:${(nextYield / nextDose).toFixed(1)}` : prev.ratioText,
+        ratioText: nextDose > 0 ? `1:${(nextYield / nextDose).toFixed(1)}` : coffeeConfig.ratioText,
         ...(matchedProf ? { profileId: matchedProf.id } : {}),
-      }));
+      };
+      setCoffeeConfig(nextCoffeeCfg);
+      persistCoffeeConfig(nextCoffeeCfg);
       const recalled = recallGrindMemory(grindMemory, {
         beanBatchId: selectedBean.batchId,
         beanId: selectedBean.id,
@@ -3642,11 +3658,19 @@ export function App() {
           equipmentInventory,
           activeEquipment,
           machineMaintenanceConfig,
+          baristaStartupPolicy,
+          drinkWorkflows,
+          steamTimerPresets,
+          drinkCombos,
           soundPrefs,
           refAlertConfig,
           pinnedRefRegistry,
           barDisplayPrefs,
           stopPredictionStore,
+          simplicityMode: isSimplicityMode,
+          simplicityPresets,
+          grindMemory,
+          settingsBundle: collectLocalSettingsBundle(),
           visualizerConfig: visCfg,
           dyeConfig: loadDYESettings(),
         }),
@@ -4151,21 +4175,34 @@ export function App() {
         const sp = normalizeSoundPreferences(remote[SOUND_PREFS_STORE_KEY] as Partial<SoundPreferences>);
         setSoundPrefs(sp);
         saveSoundPreferences(sp);
+      } else {
+        void decaidStore.set(SOUND_PREFS_STORE_KEY, soundPrefs);
       }
       if (remote[REF_ALERT_CONFIG_STORE_KEY] && typeof remote[REF_ALERT_CONFIG_STORE_KEY] === "object") {
         const rc = normalizeRefAlertConfig(remote[REF_ALERT_CONFIG_STORE_KEY] as Partial<ReferenceAlertConfig>);
         setRefAlertConfig(rc);
         try { localStorage.setItem("pantarhei_ref_alert_config_v1", JSON.stringify(rc)); } catch {}
+      } else {
+        void decaidStore.set(REF_ALERT_CONFIG_STORE_KEY, refAlertConfig);
       }
       if (remote[REF_PINNED_REGISTRY_STORE_KEY] && typeof remote[REF_PINNED_REGISTRY_STORE_KEY] === "object") {
         const pr = normalizePinnedRefRegistry(remote[REF_PINNED_REGISTRY_STORE_KEY]);
         setPinnedRefRegistry(pr);
         try { localStorage.setItem("pantarhei_ref_pinned_shots_v1", JSON.stringify(pr)); } catch {}
+      } else {
+        void decaidStore.set(REF_PINNED_REGISTRY_STORE_KEY, pinnedRefRegistry);
       }
       if (remote[BARISTA_STARTUP_STORE_KEY] && typeof remote[BARISTA_STARTUP_STORE_KEY] === "object") {
         const pol = remote[BARISTA_STARTUP_STORE_KEY] as BaristaStartupPolicy;
         setBaristaStartupPolicy(pol);
         saveBaristaStartupPolicy(pol);
+        if (pol.mode === "fixed" && pol.fixedBaristaId) {
+          const latestBaristas = loadBaristasFromStorage();
+          if (latestBaristas.some((b) => b.id === pol.fixedBaristaId)) {
+            setActiveBaristaId(pol.fixedBaristaId);
+            saveActiveBaristaIdToStorage(pol.fixedBaristaId);
+          }
+        }
       } else {
         void decaidStore.set(BARISTA_STARTUP_STORE_KEY, baristaStartupPolicy, {
           legacyLocalKey: BARISTA_STARTUP_STORAGE_KEY,
@@ -4211,16 +4248,22 @@ export function App() {
         const wfs = (remote[DRINK_WORKFLOWS_STORE_KEY] as DrinkWorkflow[]).map(normalizeDrinkWorkflow);
         setDrinkWorkflows(wfs);
         saveDrinkWorkflowsToStorage(wfs);
+      } else if (drinkWorkflows.length > 0) {
+        void decaidStore.set(DRINK_WORKFLOWS_STORE_KEY, drinkWorkflows);
       }
       if (Array.isArray(remote[STEAM_TIMER_PRESETS_STORE_KEY]) && remote[STEAM_TIMER_PRESETS_STORE_KEY].length > 0) {
         const sps = remote[STEAM_TIMER_PRESETS_STORE_KEY] as SteamTimerPreset[];
         setSteamTimerPresets(sps);
         saveSteamTimerPresetsToStorage(sps);
+      } else if (steamTimerPresets.length > 0) {
+        void decaidStore.set(STEAM_TIMER_PRESETS_STORE_KEY, steamTimerPresets);
       }
       if (Array.isArray(remote[DRINK_COMBOS_STORE_KEY])) {
         const cbs = remote[DRINK_COMBOS_STORE_KEY] as DrinkCombo[];
         setDrinkCombos(cbs);
         saveDrinkCombosToStorage(cbs);
+      } else if (drinkCombos.length > 0) {
+        void decaidStore.set(DRINK_COMBOS_STORE_KEY, drinkCombos);
       }
       if (remote[AI_CONFIG_STORE_KEY] && typeof remote[AI_CONFIG_STORE_KEY] === "object") {
         // Merge remote non-secret preferences while strictly keeping geminiApiKey local on tablet
@@ -4231,6 +4274,9 @@ export function App() {
           geminiApiKey: localAi.geminiApiKey,
         });
         setAiConfig(mergedAi);
+      } else {
+        const { geminiApiKey: _gk, ...safeAi } = aiConfig as AiConfig & { geminiApiKey?: string };
+        void decaidStore.set(AI_CONFIG_STORE_KEY, safeAi);
       }
 
       if (remote[PNG_CARD_CONFIG_STORE_KEY] && typeof remote[PNG_CARD_CONFIG_STORE_KEY] === "object") {
@@ -4247,6 +4293,8 @@ export function App() {
         const remoteMem = remote[GRIND_MEMORY_STORE_KEY] as GrindMemoryEntry[];
         setGrindMemory(remoteMem);
         saveGrindMemory(remoteMem);
+      } else if (grindMemory.length > 0) {
+        void decaidStore.set(GRIND_MEMORY_STORE_KEY, grindMemory);
       }
 
       if (remote.coffee_config && isValidPersistedCoffeeConfig(remote.coffee_config)) {
@@ -4314,8 +4362,27 @@ export function App() {
           if (hydrated.stopPredictionStore) {
             setStopPredictionStore(loadStopPredictionStore());
           }
+          if (hydrated.equipmentInventory) {
+            setEquipmentInventory(loadEquipmentInventory());
+          }
+          if (hydrated.activeEquipment) {
+            setActiveEquipment(loadActiveEquipment());
+          }
+          if (typeof hydrated.madballEnabled === "boolean") {
+            setMadballEnabledPref(loadMadballEnabledPref());
+          }
+          if (hydrated.activeSelections?.activeBeanId) {
+            const matchedBean = beans.find((b) => b.id === hydrated.activeSelections!.activeBeanId);
+            if (matchedBean) setActiveBean(matchedBean);
+          }
           if (hydrated.activeSelections?.activeProfileTitle) {
             setActiveProfileTitle(hydrated.activeSelections.activeProfileTitle);
+            const matchedProf = allAvailableProfiles.find(
+              (p) =>
+                p.title.toLowerCase() ===
+                hydrated.activeSelections!.activeProfileTitle!.toLowerCase()
+            );
+            if (matchedProf) setActiveProfile(matchedProf);
           }
         }
       } else {
@@ -4375,13 +4442,8 @@ export function App() {
         Boolean(event.deviceId) &&
         (baristas.some((b) => b.companionDeviceIds.includes(event.deviceId)) ||
           customers.some((c) => c.companionDeviceIds.includes(event.deviceId)));
-      const allowReturningDevice =
-        isKnownDevice &&
-        (event.type === "barista_checkin" ||
-          event.type === "customer_checkin" ||
-          event.type === "dual_checkin");
       const nonceValid = await validateCompanionNonce(event.nonce, decaidStore, {
-        allowKnownReturningDevice: allowReturningDevice,
+        allowKnownReturningDevice: isKnownDevice,
       });
       if (!nonceValid) {
         await acknowledgeCompanionEvent({
@@ -4532,6 +4594,14 @@ export function App() {
         qrToken: matched.qrToken,
         name: matched.fullName,
         role: "customer",
+        selfCustomer: {
+          id: matched.id,
+          fullName: matched.fullName,
+          phone: matched.phone,
+          defaultDrinkStyle: matched.defaultDrinkStyle,
+          milkPreference: matched.milkPreference,
+          notes: matched.notes,
+        },
         processedAt: Date.now(),
       });
       setUlNotice(`Serving guest: ${matched.fullName}`);
@@ -4606,6 +4676,18 @@ export function App() {
         qrToken: finalToken,
         name: event.payload.name,
         role: roles,
+        ...(createdCustomer
+          ? {
+              selfCustomer: {
+                id: createdCustomer.id,
+                fullName: createdCustomer.fullName,
+                phone: createdCustomer.phone,
+                defaultDrinkStyle: createdCustomer.defaultDrinkStyle,
+                milkPreference: createdCustomer.milkPreference,
+                notes: createdCustomer.notes,
+              },
+            }
+          : {}),
         processedAt: Date.now(),
       });
       setUlNotice(`Companion checked in ${event.payload.name}`);
@@ -4656,6 +4738,27 @@ export function App() {
       ) {
         switchActiveBarista(resolved.barista.id);
       }
+      // Bind returning device ID on dual-role check-ins so PWA/rotated nonces recognize this device
+      if (event.deviceId) {
+        if (resolved.barista && !(resolved.barista.companionDeviceIds || []).includes(event.deviceId)) {
+          const nextBaristas = baristas.map((b) =>
+            b.id === resolved.barista!.id
+              ? { ...b, companionDeviceIds: [...(b.companionDeviceIds || []), event.deviceId] }
+              : b
+          );
+          persistBaristas(nextBaristas);
+        }
+        if (resolved.customer && !(resolved.customer.companionDeviceIds || []).includes(event.deviceId)) {
+          const nextCustomers = customers.map((c) =>
+            c.id === resolved.customer!.id
+              ? { ...c, companionDeviceIds: [...(c.companionDeviceIds || []), event.deviceId] }
+              : c
+          );
+          persistCustomers(nextCustomers);
+        }
+      }
+      const trueRole: "barista" | "customer" | "both" =
+        resolved.barista && resolved.customer ? "both" : resolved.barista ? "barista" : "customer";
       await acknowledgeCompanionEvent({
         eventId: event.eventId,
         status: "applied",
@@ -4663,8 +4766,23 @@ export function App() {
         entityId: resolved.barista?.id || resolved.customer?.id,
         baristaId: resolved.barista?.id,
         customerId: resolved.customer?.id,
+        ...(resolved.barista?.personId || resolved.customer?.personId
+          ? { personId: resolved.barista?.personId || resolved.customer?.personId }
+          : {}),
         qrToken: event.payload.qrToken,
-        role: event.payload.role,
+        role: trueRole,
+        ...(resolved.customer
+          ? {
+              selfCustomer: {
+                id: resolved.customer.id,
+                fullName: resolved.customer.fullName,
+                phone: resolved.customer.phone,
+                defaultDrinkStyle: resolved.customer.defaultDrinkStyle,
+                milkPreference: resolved.customer.milkPreference,
+                notes: resolved.customer.notes,
+              },
+            }
+          : {}),
         processedAt: Date.now(),
       });
       setUlNotice(
@@ -4723,6 +4841,14 @@ export function App() {
         qrToken: updatedCustomer.qrToken,
         name: updatedCustomer.fullName,
         role: target.personId ? "both" : "customer",
+        selfCustomer: {
+          id: updatedCustomer.id,
+          fullName: updatedCustomer.fullName,
+          phone: updatedCustomer.phone,
+          defaultDrinkStyle: updatedCustomer.defaultDrinkStyle,
+          milkPreference: updatedCustomer.milkPreference,
+          notes: updatedCustomer.notes,
+        },
         processedAt: Date.now(),
       });
       setUlNotice(`Updated drinker profile: ${updatedCustomer.fullName}`);
@@ -4783,13 +4909,15 @@ export function App() {
       if (event.payload.grind) {
         handleGrindSettingChange(event.payload.grind);
       }
-      setCoffeeConfig((prev) => ({
-        ...prev,
+      const nextCoffeeCfg: CoffeeTabConfig = {
+        ...coffeeConfig,
         dose: nextDose,
         targetYield: nextYield,
         ratioText: `1:${nextRatio}`,
-        profileId: nextProfile?.id || nextProfile?.title || prev.profileId,
-      }));
+        profileId: nextProfile?.id || nextProfile?.title || coffeeConfig.profileId,
+      };
+      setCoffeeConfig(nextCoffeeCfg);
+      persistCoffeeConfig(nextCoffeeCfg);
       if (event.payload.workflowId) {
         handleStartDrinkWorkflow(event.payload.workflowId);
       }
@@ -4814,10 +4942,17 @@ export function App() {
         });
         return;
       }
+      const nextTds = typeof event.payload.tds === "number" ? event.payload.tds : target.tds;
+      const nextEy =
+        typeof event.payload.tds === "number" && target.actualDose > 0
+          ? event.payload.tds > 0
+            ? Math.round(((target.actualYield * event.payload.tds) / target.actualDose) * 100) / 100
+            : 0
+          : target.ey;
       const updatedShot: ShotRecord = {
         ...target,
         ...(typeof event.payload.rating === "number" ? { rating: event.payload.rating } : {}),
-        ...(typeof event.payload.tds === "number" ? { tds: event.payload.tds } : {}),
+        ...(typeof event.payload.tds === "number" ? { tds: nextTds, ey: nextEy } : {}),
         ...(event.payload.notes !== undefined ? { baristaNotes: event.payload.notes } : {}),
         ...(Array.isArray(event.payload.tasteTags)
           ? { tags: event.payload.tasteTags }
@@ -5741,7 +5876,6 @@ export function App() {
           name: b.name,
           isAdmin: Boolean(b.isAdmin),
           ...(b.personId ? { personId: b.personId } : {}),
-          ...(b.qrToken ? { qrToken: b.qrToken } : {}),
         })),
         aiReady: isAiConfigured(aiConfig),
         aiVoiceMode: aiConfig.voiceInputMode,
@@ -6447,76 +6581,7 @@ export function App() {
                   onAddNewBag={handleAddNewBag}
                   showMadballDoser={showMadballDoser}
                   onSelectBean={(selected) => {
-                    setActiveBean(selected);
-                    try {
-                      localStorage.setItem("pantarhei_active_bean_id", selected.id);
-                    } catch {}
-
-                    // Automatically load bean's preferred profile and communicate to Decaid
-                    const customProfs = loadCustomProfilesFromStorage();
-                    const targetProfId = selected.preferredProfileId;
-                    if (targetProfId) {
-                      const matchedProf = customProfs.find(
-                        (p) =>
-                          p.id === targetProfId ||
-                          p.title.toLowerCase() === targetProfId.toLowerCase()
-                      );
-                      if (matchedProf) {
-                        setActiveProfileTitle(matchedProf.title);
-                        setActiveProfile(matchedProf);
-                        decaid.selectProfile(matchedProf, {
-                          dose: selected.targetDose || coffeeConfig.dose,
-                          targetYield: selected.targetYield || coffeeConfig.targetYield,
-                          coffeeName: selected.name,
-                          coffeeRoaster: selected.roaster,
-                          beanBatchId: selected.batchId,
-                          beanId: selected.id,
-                          coffeeDetails: extractCoffeeDetails(selected),
-                          grinderModel: activeEquipment?.grinder,
-                          grinderBurrs: activeEquipment?.burrs,
-                          grinderSetting: selected.targetGrind,
-                          basketName: activeEquipment?.basket,
-                          equipment: activeEquipment,
-                          steamConfig,
-                          baristaId: activeBarista?.id,
-                          baristaName: activeBarista?.name,
-                          customerId: activeCustomer?.id,
-                          customerName: activeCustomer?.fullName,
-                          drinkStyle: activeCustomer?.defaultDrinkStyle,
-                        });
-                        persistCoffeeConfig(
-                          {
-                            ...coffeeConfig,
-                            profileId: matchedProf.id || matchedProf.title,
-                            targetYield: Number(matchedProf.target_weight) || coffeeConfig.targetYield,
-                            dose: Number(matchedProf.target_dose) || coffeeConfig.dose,
-                          },
-                          { syncWorkflow: true }
-                        );
-                      }
-                    } else if (activeProfile) {
-                      // Update Decaid workflow context with new bean metadata
-                      decaid.selectProfile(activeProfile, {
-                        dose: selected.targetDose || coffeeConfig.dose,
-                        targetYield: selected.targetYield || coffeeConfig.targetYield,
-                        coffeeName: selected.name,
-                        coffeeRoaster: selected.roaster,
-                        beanBatchId: selected.batchId,
-                        beanId: selected.id,
-                        coffeeDetails: extractCoffeeDetails(selected),
-                        grinderModel: activeEquipment?.grinder,
-                        grinderBurrs: activeEquipment?.burrs,
-                        grinderSetting: selected.targetGrind,
-                        basketName: activeEquipment?.basket,
-                        equipment: activeEquipment,
-                        steamConfig,
-                        baristaId: activeBarista?.id,
-                        baristaName: activeBarista?.name,
-                        customerId: activeCustomer?.id,
-                        customerName: activeCustomer?.fullName,
-                        drinkStyle: activeCustomer?.defaultDrinkStyle,
-                      });
-                    }
+                    handleQuickSelectBean(selected);
                     setMainPaneView("graph");
                   }}
                   onSaveBean={(newBean) => {
@@ -6709,6 +6774,8 @@ export function App() {
                     if (matchingBean) {
                       setActiveBean(matchingBean);
                     }
+                    setActiveGrindSetting(selectedShot.grindSetting || "");
+                    setRecalledGrindEntry(null);
                     if (selectedShot.equipment) {
                       setActiveEquipment(selectedShot.equipment);
                       saveActiveEquipment(selectedShot.equipment);
@@ -6926,11 +6993,22 @@ export function App() {
 
       {/* Post-Shot Summary Modal */}
       {showSummaryModal && !isExtracting && (() => {
-        const modalShot = summaryShot ?? shots[0];
+        const modalShot =
+          summaryShot ??
+          (lastShotSummary?.id ? shots.find((s) => s.id === lastShotSummary.id) : undefined) ??
+          shots[0];
         const modalBean =
           (modalShot && beans.find((b) => b.id === modalShot.beanId || b.name === modalShot.beanName)) ||
           lastShotBean ||
           activeBean;
+        const modalProfileSteps =
+          allAvailableProfiles.find(
+            (p) =>
+              p.title.trim().toLowerCase() ===
+              (modalShot?.profileTitle || lastShotProfileTitle || activeProfileTitle).trim().toLowerCase()
+          )?.steps ||
+          lastShotProfileSteps ||
+          activeProfile?.steps;
         const modalGrinderParts = [
           modalShot?.equipment?.grinder || activeEquipment?.grinder,
           modalShot?.equipment?.burrs || activeEquipment?.burrs,
@@ -6952,7 +7030,7 @@ export function App() {
             targetYield={modalShot?.targetYield || coffeeConfig.targetYield}
             shotId={modalShot?.id}
             profileTitle={modalShot?.profileTitle || lastShotProfileTitle || activeProfileTitle}
-            profileSteps={lastShotProfileSteps || activeProfile?.steps}
+            profileSteps={modalProfileSteps}
             shotTimestamp={modalShot?.timestamp}
             grinderSummary={modalGrinderParts.join(" · ") || undefined}
             initialTds={modalShot?.tds}
@@ -7117,6 +7195,7 @@ export function App() {
         onSimplicityModeChange={(next) => {
           setIsSimplicityMode(next);
           setIsLeftPaneCollapsed(next);
+          if (next) setMainPaneView("graph");
           saveSimplicityMode(next);
           void decaidStore.set("simplicity_mode", next);
         }}
@@ -7145,6 +7224,7 @@ export function App() {
           setIsSettingsOpen(false);
           setIsMadballDoserOpen(true);
         }}
+        canViewPrivateDetails={isAdminBarista}
       />
 
       {/* Pre-Shot Stop-at-Weight Scale Warning Modal */}
@@ -7315,6 +7395,7 @@ export function App() {
         customers={customers}
         profiles={allAvailableProfiles}
         beans={beans}
+        canManageAdmin={isAdminBarista}
         onClose={() => setEditingBaristaState({ isOpen: false, barista: null })}
         onSave={handleSaveBaristaEditor}
         onLinkBaristaAsCustomer={handleLinkBaristaAsCustomer}

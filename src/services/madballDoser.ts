@@ -6,6 +6,7 @@
  */
 
 import { createTimeoutSignal } from "../utils/timeoutSignal.ts";
+import { scheduleSettingsBundleSync } from "./settingsPersistence.ts";
 
 export const MADBALL_PLUGIN_ID = "madball-md1.reaplugin";
 export const MADBALL_DRIVER_ID = "madball-md1";
@@ -19,10 +20,12 @@ export function loadMadballEnabledPref(): boolean {
   }
 }
 
+/** Persists whether Madball MD1 UI controls are enabled and schedules KV bundle sync. */
 export function saveMadballEnabledPref(enabled: boolean): void {
   try {
     if (typeof localStorage !== "undefined") {
       localStorage.setItem(MADBALL_ENABLED_STORAGE_KEY, enabled ? "true" : "false");
+      scheduleSettingsBundleSync();
     }
   } catch {}
 }
@@ -172,7 +175,7 @@ export function createDefaultMadballSnapshot(deviceName = "Madball MD1"): Madbal
     cupPresent: false,
     clearing: false,
     autoMode: false,
-    targetMode: 0,
+    targetMode: 1,
     targetWeight1: 18.0,
     targetWeight2: 20.0,
     brightness: 80,
@@ -207,7 +210,7 @@ export function parseMadballSnapshot(raw: unknown): MadballSnapshot | null {
     cupPresent: Boolean(obj.cupPresent),
     clearing: Boolean(obj.clearing),
     autoMode: Boolean(obj.autoMode),
-    targetMode: Number.isFinite(Number(obj.targetMode)) ? Math.trunc(Number(obj.targetMode)) : 0,
+    targetMode: Number(obj.targetMode) === 2 ? 2 : 1,
     targetWeight1: Number.isFinite(Number(obj.targetWeight1)) ? round1(Number(obj.targetWeight1)) : 18.0,
     targetWeight2: Number.isFinite(Number(obj.targetWeight2)) ? round1(Number(obj.targetWeight2)) : 20.0,
     brightness: Number.isFinite(Number(obj.brightness)) ? Math.trunc(Number(obj.brightness)) : 80,
@@ -648,6 +651,7 @@ export function processMadballSnapshotForSession(
       !next.stopCommandPending &&
       !snapshot.clearing &&
       !next.awaitingCupRemoval &&
+      !(next.dosingMode === "count" && next.isCompleted) &&
       delivered >= 1.0;
 
     if (shouldLog) {
@@ -811,6 +815,8 @@ export class MadballSimulator {
   };
   private targetWeight = 18.0;
   private timer: ReturnType<typeof setInterval> | null = null;
+  private clearTimer: ReturnType<typeof setTimeout> | null = null;
+  private autoCupTimer: ReturnType<typeof setTimeout> | null = null;
   private onUpdate: (snapshot: MadballSnapshot) => void;
 
   constructor(onUpdate: (snapshot: MadballSnapshot) => void) {
@@ -918,9 +924,14 @@ export class MadballSimulator {
 
   public clear(): void {
     this.stopTimer();
+    if (this.clearTimer) {
+      clearTimeout(this.clearTimer);
+      this.clearTimer = null;
+    }
     this.snapshot = { ...this.snapshot, clearing: true, taskState: "running" };
     this.emit();
-    setTimeout(() => {
+    this.clearTimer = setTimeout(() => {
+      this.clearTimer = null;
       this.snapshot = { ...this.snapshot, clearing: false, taskState: "stopped" };
       this.emit();
     }, 1200);
@@ -934,8 +945,13 @@ export class MadballSimulator {
       weight: nextPresent ? 0.0 : this.snapshot.weight,
     };
     this.emit();
+    if (this.autoCupTimer) {
+      clearTimeout(this.autoCupTimer);
+      this.autoCupTimer = null;
+    }
     if (nextPresent && this.snapshot.autoMode && this.snapshot.taskState === "stopped") {
-      setTimeout(() => {
+      this.autoCupTimer = setTimeout(() => {
+        this.autoCupTimer = null;
         if (this.snapshot.cupPresent && this.snapshot.autoMode && this.snapshot.taskState === "stopped") {
           this.start();
         }
@@ -956,13 +972,7 @@ export class MadballSimulator {
       ...(patch.servoReverse !== undefined ? { servoReverse: patch.servoReverse } : {}),
       ...(patch.calibrationWeight !== undefined ? { calibrationWeight: round1(patch.calibrationWeight) } : {}),
       ...(patch.slowDownWeight !== undefined ? { slowDownWeight: round1(patch.slowDownWeight) } : {}),
-      ...(patch.errorDirection !== undefined
-        ? {
-            errorDirection: patch.errorDirection,
-            clearing: patch.errorDirection === 1,
-            taskState: patch.errorDirection === 1 ? "running" : "stopped",
-          }
-        : {}),
+      ...(patch.errorDirection !== undefined ? { errorDirection: patch.errorDirection } : {}),
       ...(patch.fnKeyFunction !== undefined ? { fnKeyFunction: patch.fnKeyFunction } : {}),
       ...(patch.autoOffSeconds !== undefined ? { autoOffSeconds: patch.autoOffSeconds } : {}),
       ...(patch.deviceName !== undefined ? { deviceName: patch.deviceName } : {}),
@@ -972,5 +982,13 @@ export class MadballSimulator {
 
   public dispose(): void {
     this.stopTimer();
+    if (this.clearTimer) {
+      clearTimeout(this.clearTimer);
+      this.clearTimer = null;
+    }
+    if (this.autoCupTimer) {
+      clearTimeout(this.autoCupTimer);
+      this.autoCupTimer = null;
+    }
   }
 }

@@ -46,6 +46,7 @@ const KEYS = {
   highContrast: "pantarhei_high_contrast_telemetry",
   activeBeanId: "pantarhei_active_bean_id",
   activeProfileTitle: "pantarhei_active_profile_title",
+  madballEnabled: "pantarhei_madball_enabled_v1",
 } as const;
 
 export interface VisualizerNonSecretPrefs {
@@ -93,6 +94,7 @@ export interface PersistedSettingsBundle {
     activeBeanId?: string;
     activeProfileTitle?: string;
   };
+  madballEnabled?: boolean;
 }
 
 function readRaw(key: string): string | null {
@@ -175,6 +177,11 @@ export function collectLocalSettingsBundle(): PersistedSettingsBundle {
   const wu = readRaw(KEYS.waterUnit);
   if (wu && (wu === "mm" || wu === "percent" || wu === "ml")) {
     bundle.waterDisplayUnit = wu;
+  }
+
+  const mb = readRaw(KEYS.madballEnabled);
+  if (mb === "true" || mb === "false") {
+    bundle.madballEnabled = mb === "true";
   }
 
   const sp = readJson<Record<string, unknown>>(KEYS.stopPrediction);
@@ -288,6 +295,9 @@ export function applySettingsBundleToLocal(
     bundle.waterDisplayUnit === "ml"
   ) {
     writeRaw(KEYS.waterUnit, bundle.waterDisplayUnit);
+  }
+  if (typeof bundle.madballEnabled === "boolean") {
+    writeRaw(KEYS.madballEnabled, bundle.madballEnabled ? "true" : "false");
   }
   if (bundle.stopPredictionStore && typeof bundle.stopPredictionStore === "object") {
     writeRaw(KEYS.stopPrediction, JSON.stringify(bundle.stopPredictionStore));

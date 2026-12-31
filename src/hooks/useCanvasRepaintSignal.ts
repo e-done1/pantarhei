@@ -122,13 +122,33 @@ export function useCanvasRepaintSignal(
       bump();
     };
 
-    const canvases = [canvasRef.current, extraCanvasRef?.current].filter(
-      (el): el is HTMLCanvasElement => el !== null && el !== undefined
-    );
-    for (const el of canvases) {
-      el.addEventListener("contextlost", handleContextLost);
-      el.addEventListener("contextrestored", handleContextRestored);
-    }
+    const attached = new Set<HTMLCanvasElement>();
+    const syncCanvasListeners = () => {
+      const next = [canvasRef.current, extraCanvasRef?.current].filter(
+        (el): el is HTMLCanvasElement => el !== null && el !== undefined
+      );
+      for (const el of next) {
+        if (!attached.has(el)) {
+          el.addEventListener("contextlost", handleContextLost);
+          el.addEventListener("contextrestored", handleContextRestored);
+          attached.add(el);
+        }
+      }
+      for (const el of Array.from(attached)) {
+        if (!next.includes(el)) {
+          el.removeEventListener("contextlost", handleContextLost);
+          el.removeEventListener("contextrestored", handleContextRestored);
+          attached.delete(el);
+        }
+      }
+    };
+
+    syncCanvasListeners();
+    const mo =
+      typeof MutationObserver !== "undefined" && document.body
+        ? new MutationObserver(syncCanvasListeners)
+        : null;
+    mo?.observe(document.body, { childList: true, subtree: true });
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("pageshow", handleWindowShowOrFocus);
@@ -137,14 +157,16 @@ export function useCanvasRepaintSignal(
 
     return () => {
       disposed = true;
+      mo?.disconnect();
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
         rafId = null;
       }
-      for (const el of canvases) {
+      for (const el of Array.from(attached)) {
         el.removeEventListener("contextlost", handleContextLost);
         el.removeEventListener("contextrestored", handleContextRestored);
       }
+      attached.clear();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("pageshow", handleWindowShowOrFocus);
       window.removeEventListener("focus", handleWindowShowOrFocus);

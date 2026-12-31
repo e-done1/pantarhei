@@ -414,6 +414,15 @@ export type CompanionRelayEvent =
       };
     };
 
+export interface CompanionSelfCustomerSnapshot {
+  id: string;
+  fullName: string;
+  phone?: string;
+  defaultDrinkStyle: CustomerDrinkStyle;
+  milkPreference: CustomerMilkPreference;
+  notes?: string;
+}
+
 export interface CompanionRelayAck {
   eventId: string;
   status: "applied" | "rejected";
@@ -425,6 +434,7 @@ export interface CompanionRelayAck {
   qrToken?: string;
   name?: string;
   role?: CompanionMode;
+  selfCustomer?: CompanionSelfCustomerSnapshot;
   voiceTxId?: string;
   interpretedText?: string;
   diffs?: VoiceChangeDiffItem[];

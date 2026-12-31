@@ -40,6 +40,9 @@ import {
   Archive,
 } from "lucide-react";
 import { resolveCompanionRoleAccess } from "../utils/companionRoles.ts";
+import { APP_VERSION } from "../utils/appVersion.ts";
+import { downloadBlob } from "../utils/domActions.ts";
+import type { CompanionSelfCustomerSnapshot } from "../services/companionBridge.ts";
 import type { CustomerProfile } from "../types/customer.ts";
 import {
   SOUND_PREFS_STORE_KEY,
@@ -398,7 +401,7 @@ export const MobileCompanionView: React.FC = () => {
 
   useEffect(() => {
     const lc = initialParamsRef.current.linkCode;
-    if (lc && !identity) {
+    if (lc) {
       void handleRedeemLinkCode(lc);
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -416,6 +419,7 @@ export const MobileCompanionView: React.FC = () => {
 
   // Drinker profile editing state (inside Check-In tab)
   const [showProfileEdit, setShowProfileEdit] = useState(false);
+  const [selfCustomerProfile, setSelfCustomerProfile] = useState<CompanionSelfCustomerSnapshot | null>(null);
   const [editProfName, setEditProfName] = useState("");
   const [editProfPhone, setEditProfPhone] = useState("");
   const [editProfDrink, setEditProfDrink] = useState<CustomerDrinkStyle>("espresso");
@@ -507,31 +511,32 @@ export const MobileCompanionView: React.FC = () => {
     }
   }, [activeTab, roleAccess.isAdminBarista]);
 
-  // Pre-fill Edit My Profile form when toggled open
+  // Pre-fill Edit My Profile form from sanitized ACK selfCustomer (or admin directory if Admin Barista).
+  // Never fetch the global customers_v1 directory for non-admin drinkers (privacy).
   useEffect(() => {
     if (!showProfileEdit || !identity) return;
-    setEditProfName(identity.name || "");
-    const origin = internalOriginRef.current;
-    if (!origin || !identity.customerId) return;
-    fetch(`${origin}/api/v1/store/pantarhei/customers_v1`, { method: "GET" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((list) => {
-        if (!Array.isArray(list)) return;
-        const match = (list as CustomerProfile[]).find(
-          (c) =>
-            c.id === identity.customerId ||
-            (identity.qrToken && c.qrToken === identity.qrToken)
-        );
-        if (match) {
-          setEditProfName(match.fullName || identity.name);
-          setEditProfPhone(match.phone || "");
-          setEditProfDrink(match.defaultDrinkStyle || "espresso");
-          setEditProfMilk(match.milkPreference || "none");
-          setEditProfNotes(match.notes || "");
-        }
-      })
-      .catch(() => {});
-  }, [showProfileEdit, identity?.customerId, identity?.qrToken]);
+    const match =
+      selfCustomerProfile &&
+      (selfCustomerProfile.id === identity.customerId ||
+        selfCustomerProfile.id === identity.entityId)
+        ? selfCustomerProfile
+        : roleAccess.isAdminBarista
+        ? adminCustomers.find(
+            (c) =>
+              c.id === identity.customerId ||
+              (identity.qrToken && c.qrToken === identity.qrToken)
+          )
+        : undefined;
+    if (match) {
+      setEditProfName(match.fullName || identity.name || "");
+      setEditProfPhone(match.phone || "");
+      setEditProfDrink(match.defaultDrinkStyle || "espresso");
+      setEditProfMilk(match.milkPreference || "none");
+      setEditProfNotes(match.notes || "");
+    } else {
+      setEditProfName(identity.name || "");
+    }
+  }, [showProfileEdit, identity?.customerId, identity?.entityId, identity?.qrToken, identity?.name, selfCustomerProfile, roleAccess.isAdminBarista, adminCustomers]);
 
   const handleSaveMyProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -601,18 +606,39 @@ export const MobileCompanionView: React.FC = () => {
       }
 
       const dateTag = new Date().toISOString().slice(0, 10);
+      const exportId = `backup-${dateTag.replace(/-/g, "")}-${Date.now().toString(36)}`;
+      const settingsPayload = {
+        headerConfig: cleanKv["header_config_v1"] || {},
+        clockPaletteId: String(cleanKv["clock_palette_id"] || "amber"),
+        fluidEnabled: Boolean(cleanKv["fluid_enabled"]),
+        screensaverConfig: cleanKv["screensaver_config_v1"] || {},
+        cockpitConfigs: {
+          coffee: cleanKv["coffee_config_v1"] || {},
+          steam: cleanKv["steam_config_v1"] || {},
+          water: cleanKv["water_config_v1"] || {},
+          maintenance: cleanKv["maintenance_config_v1"] || {},
+        },
+        scaleConfig: { autoTareShot: true, autoTareCup: false },
+        deviceConfig: { host: "", port: 8080, dontShowStartupModal: true },
+        pluginSettings: cleanKv,
+        ...(Array.isArray(cleanKv["baristas_v1"]) ? { baristas: cleanKv["baristas_v1"] } : {}),
+        ...(Array.isArray(cleanKv["customers_v1"]) ? { customers: cleanKv["customers_v1"] } : {}),
+      };
       if (kind === "settings") {
         const payload = {
           format: "pantarhei_backup",
-          type: "settings_only",
-          exportedAt: new Date().toISOString(),
-          settings: cleanKv,
+          version: 1,
+          id: exportId,
+          type: "settings",
+          createdAt: new Date().toISOString(),
+          appVersion: APP_VERSION,
+          settings: settingsPayload,
         };
         await handleShareOrMailData(
           "Settings Backup",
           `pantarhei-settings-${dateTag}.json`,
           payload,
-          viaEmail
+          viaEmail ? "email" : "save"
         );
         setStatusMessage(viaEmail ? "Settings backup prepared for email." : "Settings backup downloaded.");
         return;
@@ -625,18 +651,25 @@ export const MobileCompanionView: React.FC = () => {
       ]);
       const payload = {
         format: "pantarhei_backup",
+        version: 1,
+        id: exportId,
         type: "full",
-        exportedAt: new Date().toISOString(),
-        settings: cleanKv,
-        beans: beansRes && beansRes.ok ? await beansRes.json() : [],
-        profiles: profilesRes && profilesRes.ok ? await profilesRes.json() : [],
-        shots: shotsRes && shotsRes.ok ? await shotsRes.json() : [],
+        createdAt: new Date().toISOString(),
+        appVersion: APP_VERSION,
+        settings: settingsPayload,
+        data: {
+          beans: beansRes && beansRes.ok ? await beansRes.json() : [],
+          profiles: profilesRes && profilesRes.ok ? await profilesRes.json() : [],
+          shots: shotsRes && shotsRes.ok ? await shotsRes.json() : [],
+          ...(Array.isArray(cleanKv["baristas_v1"]) ? { baristas: cleanKv["baristas_v1"] } : {}),
+          ...(Array.isArray(cleanKv["customers_v1"]) ? { customers: cleanKv["customers_v1"] } : {}),
+        },
       };
       await handleShareOrMailData(
         "Full Backup",
         `pantarhei-full-backup-${dateTag}.json`,
         payload,
-        viaEmail
+        viaEmail ? "email" : "save"
       );
       setStatusMessage(viaEmail ? "Full backup prepared for email." : "Full backup downloaded.");
     } catch {
@@ -746,6 +779,9 @@ export const MobileCompanionView: React.FC = () => {
           };
           saveCompanionIdentity(confirmed);
           setIdentity(confirmed);
+        }
+        if (ack.selfCustomer) {
+          setSelfCustomerProfile(ack.selfCustomer);
         }
         setStatusMessage(ack.message);
         return ack;
@@ -1142,7 +1178,10 @@ export const MobileCompanionView: React.FC = () => {
         },
         internalOriginRef.current
       );
-      await awaitAckOrFallback(eventId);
+      const ack = await awaitAckOrFallback(eventId);
+      if (ack && ack.status !== "rejected") {
+        plannerDirtyRef.current = false;
+      }
     } finally {
       setIsSending(false);
     }
@@ -1183,7 +1222,10 @@ export const MobileCompanionView: React.FC = () => {
         },
         internalOriginRef.current
       );
-      await awaitAckOrFallback(eventId);
+      const ack = await awaitAckOrFallback(eventId);
+      if (ack && ack.status !== "rejected") {
+        plannerDirtyRef.current = false;
+      }
     } finally {
       setIsSending(false);
     }
@@ -1399,18 +1441,21 @@ export const MobileCompanionView: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
-  const handleShareOrMailData = async (title: string, filename: string, data: unknown, viaEmail = false) => {
+  const handleShareOrMailData = async (
+    title: string,
+    filename: string,
+    data: unknown,
+    modeOrEmail: boolean | "save" | "share" | "email" = false
+  ) => {
+    const mode: "save" | "share" | "email" =
+      modeOrEmail === true ? "email" : modeOrEmail === false ? "save" : modeOrEmail;
+    const viaEmail = mode === "email";
     const jsonStr = JSON.stringify(data, null, 2);
     if (typeof window !== "undefined" && window.PantaRheiAndroid?.saveTextFile) {
-      window.PantaRheiAndroid.saveTextFile(
-        filename,
-        "application/json",
-        jsonStr,
-        viaEmail ? "email" : "save"
-      );
+      window.PantaRheiAndroid.saveTextFile(filename, "application/json", jsonStr, mode);
       return;
     }
-    if (!viaEmail && typeof navigator !== "undefined" && typeof navigator.share === "function") {
+    if (mode === "share" && typeof navigator !== "undefined" && typeof navigator.share === "function") {
       try {
         const file = new File([jsonStr], filename, { type: "application/json" });
         if (!navigator.canShare || navigator.canShare({ files: [file] })) {
@@ -1418,7 +1463,7 @@ export const MobileCompanionView: React.FC = () => {
           return;
         }
       } catch {
-        // Fall through to download / email
+        // Fall through to download
       }
     }
     if (viaEmail && typeof window !== "undefined") {
@@ -1427,7 +1472,9 @@ export const MobileCompanionView: React.FC = () => {
       const body = encodeURIComponent(
         `Attached/downloaded ${filename} (${Math.round(jsonStr.length / 1024)} KB) exported from PantaRhei Companion.`
       );
-      window.location.href = `mailto:?subject=${subject}&body=${body}`;
+      window.setTimeout(() => {
+        window.location.href = `mailto:?subject=${subject}&body=${body}`;
+      }, 300);
       return;
     }
     triggerJsonDownload(filename, data);
@@ -1570,6 +1617,15 @@ export const MobileCompanionView: React.FC = () => {
                 onClick={() => {
                   clearCompanionIdentity();
                   setIdentity(null);
+                  setSelfCustomerProfile(null);
+                  setAdminCustomers([]);
+                  setShowProfileEdit(false);
+                  setEditProfName("");
+                  setEditProfPhone("");
+                  setEditProfNotes("");
+                  setPendingVerifyBatch(null);
+                  setErrorMessage(null);
+                  plannerDirtyRef.current = false;
                   setStatusMessage(null);
                 }}
                 className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 flex items-center space-x-1 cursor-pointer"
@@ -2654,31 +2710,41 @@ export const MobileCompanionView: React.FC = () => {
                     type="file"
                     accept="image/*"
                     capture="environment"
-                    onChange={(e) => void handleBagPhotoPicked(e, "front")}
+                    onChange={(e) => {
+                      void handleBagPhotoPicked(e, "front");
+                      e.target.value = "";
+                    }}
                     className="hidden"
                   />
                 </label>
-                {catalog?.aiReady && (
+                {(catalog?.aiReady || (isAndroidWrapper && window.PantaRheiAndroid?.captureCameraPhoto)) && (
                   <div className="flex flex-col gap-1 shrink-0">
-                    <label className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[10px] text-slate-300 cursor-pointer text-center">
-                      {scanBackJpegB64 ? "✓ Back Photo" : "+ Back Photo"}
-                      <input
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        onChange={(e) => void handleBagPhotoPicked(e, "back")}
-                        className="hidden"
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      disabled={isScanningBagLabel || !scanFrontJpegB64}
-                      onClick={() => void handleAiScanBagLabel()}
-                      className="px-2 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-[10px] flex items-center justify-center space-x-1 cursor-pointer disabled:opacity-40"
-                    >
-                      <Sparkles className="w-3 h-3" />
-                      <span>{isScanningBagLabel ? "Scanning…" : "AI Read Bag"}</span>
-                    </button>
+                    {catalog?.aiReady && (
+                      <>
+                        <label className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[10px] text-slate-300 cursor-pointer text-center">
+                          {scanBackJpegB64 ? "✓ Back Photo" : "+ Back Photo"}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            onChange={(e) => {
+                              void handleBagPhotoPicked(e, "back");
+                              e.target.value = "";
+                            }}
+                            className="hidden"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={isScanningBagLabel || !scanFrontJpegB64}
+                          onClick={() => void handleAiScanBagLabel()}
+                          className="px-2 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-[10px] flex items-center justify-center space-x-1 cursor-pointer disabled:opacity-40"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          <span>{isScanningBagLabel ? "Scanning…" : "AI Read Bag"}</span>
+                        </button>
+                      </>
+                    )}
                     {isAndroidWrapper && window.PantaRheiAndroid?.captureCameraPhoto && (
                       <button
                         type="button"
@@ -2918,7 +2984,7 @@ export const MobileCompanionView: React.FC = () => {
                         incomingTransfer.title,
                         `pantarhei-${incomingTransfer.kind}-${incomingTransfer.id}.json`,
                         incomingTransfer.payload,
-                        false
+                        "share"
                       )
                     }
                     className="py-1.5 rounded-lg bg-slate-800 text-white font-bold flex items-center justify-center space-x-1 cursor-pointer"
@@ -2997,7 +3063,10 @@ export const MobileCompanionView: React.FC = () => {
                 <input
                   type="file"
                   accept=".json,.tcl,application/json,text/plain"
-                  onChange={(e) => void handleUploadProfileFile(e)}
+                  onChange={(e) => {
+                    void handleUploadProfileFile(e);
+                    e.target.value = "";
+                  }}
                   className="hidden"
                 />
               </label>
@@ -3009,7 +3078,10 @@ export const MobileCompanionView: React.FC = () => {
                 <input
                   type="file"
                   accept=".json,application/json"
-                  onChange={(e) => void handleUploadBackupFile(e)}
+                  onChange={(e) => {
+                    void handleUploadBackupFile(e);
+                    e.target.value = "";
+                  }}
                   className="hidden"
                 />
               </label>
@@ -3024,7 +3096,7 @@ export const MobileCompanionView: React.FC = () => {
                     "Shot History Export",
                     `pantarhei-shots-${new Date().toISOString().slice(0, 10)}.json`,
                     catalog?.recentShots || [],
-                    false
+                    "share"
                   )
                 }
                 className="flex-1 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold flex items-center justify-center space-x-1 cursor-pointer"
@@ -3108,7 +3180,7 @@ export const MobileCompanionView: React.FC = () => {
                                     `Shot ${s.beanName}`,
                                     `shot-${s.id}.json`,
                                     s,
-                                    false
+                                    "share"
                                   )
                                 }
                                 className="px-2 py-1 rounded bg-slate-800 text-[10px] text-emerald-300 cursor-pointer"
@@ -3200,16 +3272,33 @@ export const MobileCompanionView: React.FC = () => {
                   href={`${internalOriginRef.current}/api/v1/data/export`}
                   download="decaid-full-archive.zip"
                   onClick={(e) => {
+                    const dateTag = new Date().toISOString().slice(0, 10);
+                    const filename = `decaid-full-archive-${dateTag}.zip`;
+                    const exportUrl = `${internalOriginRef.current}/api/v1/data/export`;
                     if (isAndroidWrapper && window.PantaRheiAndroid?.downloadUrlToDevice) {
                       e.preventDefault();
-                      const dateTag = new Date().toISOString().slice(0, 10);
                       window.PantaRheiAndroid.downloadUrlToDevice(
-                        `${internalOriginRef.current}/api/v1/data/export`,
-                        `decaid-full-archive-${dateTag}.zip`,
+                        exportUrl,
+                        filename,
                         "application/zip"
                       );
                       setStatusMessage("Downloading full Decaid archive (.zip)...");
+                      return;
                     }
+                    e.preventDefault();
+                    setStatusMessage("Downloading full Decaid archive (.zip)...");
+                    fetch(exportUrl)
+                      .then((res) => {
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                        return res.blob();
+                      })
+                      .then((blob) => {
+                        downloadBlob(blob, filename);
+                        setStatusMessage(`Downloaded ${filename}.`);
+                      })
+                      .catch(() => {
+                        setErrorMessage("Could not download Decaid archive (.zip) from tablet.");
+                      });
                   }}
                   className="w-full py-2 px-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 font-bold text-[11px] flex items-center justify-center gap-1.5"
                 >

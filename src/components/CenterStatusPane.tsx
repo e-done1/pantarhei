@@ -226,11 +226,15 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       if (!ev.key || ev.key.includes("channel_sensitivity")) {
         setChannelSensitivity(loadChannelSensitivity());
       }
+      if (!ev.key || ev.key.includes("water_display_unit")) {
+        setWaterUnit(loadWaterDisplayUnit());
+      }
     };
     const onHydrated = () => {
       setVisibility(loadGraphVisibility());
       setChannelSensitivity(loadChannelSensitivity());
       setShowStepTriggers(loadShowStepTriggers());
+      setWaterUnit(loadWaterDisplayUnit());
     };
     window.addEventListener("storage", onStorage);
     window.addEventListener(SETTINGS_HYDRATED_EVENT, onHydrated);
@@ -282,8 +286,10 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   );
   const refDeviationAlerts: ReferenceDeviationAlert[] = React.useMemo(() => {
     if (isSimplicityMode || !effectiveRefConfig.enabled || lastShotHistory.length < 5) return [];
-    return detectReferenceDeviations(lastShotHistory, refEnvelope, effectiveRefConfig);
-  }, [isSimplicityMode, effectiveRefConfig, lastShotHistory, refEnvelope]);
+    return detectReferenceDeviations(lastShotHistory, refEnvelope, effectiveRefConfig).filter((a) =>
+      a.metric === "pressure" ? visibility.pressure : visibility.waterFlow
+    );
+  }, [isSimplicityMode, effectiveRefConfig, lastShotHistory, refEnvelope, visibility.pressure, visibility.waterFlow]);
   const showStaticTunnel = React.useMemo(
     () => !isSimplicityMode && shouldRenderReferenceTunnel(refEnvelope, effectiveRefConfig, "static"),
     [isSimplicityMode, refEnvelope, effectiveRefConfig]
@@ -297,13 +303,14 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   }, [effectiveLastShotId]);
 
   const stepTriggers = React.useMemo(
-    () =>
-      isSimplicityMode || lastShotHistory.length < 2
-        ? []
-        : extractStepTriggerProgression(lastShotHistory, lastShotProfileSteps, {
-            targetYield: lastShotSummary?.yieldGrams,
-          }),
-    [isSimplicityMode, lastShotHistory, lastShotProfileSteps, lastShotSummary?.yieldGrams]
+    () => {
+      if (isSimplicityMode || lastShotHistory.length < 2) return [];
+      const matchingShot = allShots.find((s) => s.id === effectiveLastShotId);
+      return extractStepTriggerProgression(lastShotHistory, lastShotProfileSteps, {
+        targetYield: matchingShot?.targetYield ?? lastShotSummary?.yieldGrams,
+      });
+    },
+    [isSimplicityMode, lastShotHistory, lastShotProfileSteps, allShots, effectiveLastShotId, lastShotSummary?.yieldGrams]
   );
 
   const staticFinalTime =
@@ -553,6 +560,17 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       if (visibility.waterFlow) {
         drawDottedTargets(previewCurve.flowSegments, getYFlow, canvasPalette.targetFlow);
       }
+      if (lastShotHistory.length === 0) {
+        ctx.fillStyle = canvasPalette.textMuted;
+        ctx.font = "bold 13px system-ui, -apple-system, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(
+          "Cockpit Standby · Telemetry live · Ready to brew",
+          padLeft + plotW / 2,
+          padTop + plotH / 2
+        );
+      }
       return;
     }
 
@@ -594,7 +612,11 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       });
     }
 
-    // 4. Draw Curves (respecting visibility toggles)
+    // 4. Draw Curves (clipped strictly to plot area, respecting visibility toggles)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(padLeft, padTop, plotW, plotH);
+    ctx.clip();
 
     // A. Weight Accumulation Curve
     if (visibility.weight) {
@@ -696,6 +718,8 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       ctx.stroke();
       ctx.shadowBlur = 0;
     }
+
+    ctx.restore();
 
     // 4.5 Glued Step Badges and First Step Label (Rendered on top of curves for maximum clarity)
     drawStepBadges(ctx, stepLayout, padLeft, theme);

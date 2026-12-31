@@ -143,25 +143,43 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
     prevExternalSleepRef.current = isMachineSleeping;
   }, [isMachineSleeping, isMachineActive, isActive]);
 
-  // Activity tracking: Reset idle timer on explicit press/touch/key action (never pointermove)
+  // Activity tracking: Reset idle timer on explicit press/touch/key action (never pointermove).
+  // When !holdToWake, let the overlay's own onClick handle dismissal so pointerdown/touchstart
+  // cannot unmount the overlay before click fires and leak a ghost tap to buttons underneath.
   useEffect(() => {
     const handleUserActivity = () => {
       lastActivityRef.current = Date.now();
+    };
+    const handleKeyWake = () => {
+      lastActivityRef.current = Date.now();
       if (isActive && !config.holdToWake) {
+        dismissAndWake();
+      }
+    };
+    const handleReturnToForeground = () => {
+      if (
+        config.nativeAndroidScreensaver &&
+        isActive &&
+        (typeof document === "undefined" || document.visibilityState === "visible")
+      ) {
         dismissAndWake();
       }
     };
 
     window.addEventListener("pointerdown", handleUserActivity, { passive: true });
     window.addEventListener("touchstart", handleUserActivity, { passive: true });
-    window.addEventListener("keydown", handleUserActivity, { passive: true });
+    window.addEventListener("keydown", handleKeyWake, { passive: true });
+    document.addEventListener("visibilitychange", handleReturnToForeground);
+    window.addEventListener("focus", handleReturnToForeground);
 
     return () => {
       window.removeEventListener("pointerdown", handleUserActivity);
       window.removeEventListener("touchstart", handleUserActivity);
-      window.removeEventListener("keydown", handleUserActivity);
+      window.removeEventListener("keydown", handleKeyWake);
+      document.removeEventListener("visibilitychange", handleReturnToForeground);
+      window.removeEventListener("focus", handleReturnToForeground);
     };
-  }, [isActive]);
+  }, [isActive, config.holdToWake, config.nativeAndroidScreensaver]);
 
   // Idle timer check loop
   useEffect(() => {
@@ -272,7 +290,14 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
       onPointerUp={config.holdToWake ? cancelHoldWake : undefined}
       onPointerLeave={config.holdToWake ? cancelHoldWake : undefined}
       onPointerCancel={config.holdToWake ? cancelHoldWake : undefined}
-      onClick={!config.holdToWake ? dismissAndWake : undefined}
+      onClick={
+        !config.holdToWake
+          ? (e) => {
+              e.stopPropagation();
+              dismissAndWake();
+            }
+          : undefined
+      }
       className="fixed inset-0 z-50 overflow-hidden bg-black select-none cursor-pointer animate-in fade-in duration-700"
     >
       {/* Background Slideshow Image with Dimming (avoid full-screen blur FBO on budget tablet GPUs) */}

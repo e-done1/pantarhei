@@ -122,6 +122,7 @@ export const TactileRulerSlider: React.FC<TactileRulerSliderProps> = ({
   const inertiaRef = useRef<number | null>(null);
   const idleDeadlineRef = useRef<number>(Date.now() + autoCloseMs);
   const isDraggingRef = useRef<boolean>(false);
+  const isInertialRef = useRef<boolean>(false);
   const dragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -140,6 +141,7 @@ export const TactileRulerSlider: React.FC<TactileRulerSliderProps> = ({
       cancelAnimationFrame(inertiaRef.current);
       inertiaRef.current = null;
     }
+    isInertialRef.current = false;
   }, []);
 
   const resetIdle = useCallback(() => {
@@ -147,9 +149,9 @@ export const TactileRulerSlider: React.FC<TactileRulerSliderProps> = ({
     setIdlePct(100);
   }, [autoCloseMs]);
 
-  // Sync external stepper changes cleanly while not dragging
+  // Sync external stepper changes cleanly while not dragging or coasting on inertia
   useEffect(() => {
-    if (!isDraggingRef.current && Math.abs(value - visualValRef.current) > step * 0.25) {
+    if (!isDraggingRef.current && !isInertialRef.current && Math.abs(value - visualValRef.current) > step * 0.25) {
       visualValRef.current = value;
       setVisualValue(value);
       lastTickRef.current = value;
@@ -360,6 +362,7 @@ export const TactileRulerSlider: React.FC<TactileRulerSliderProps> = ({
     const d = dragRef.current;
     if (!d || d.pointerId !== e.pointerId) return;
     isDraggingRef.current = false;
+    isInertialRef.current = true;
     const velPx = d.velocityPxPerMs;
     dragRef.current = null;
     try {
@@ -382,12 +385,14 @@ export const TactileRulerSlider: React.FC<TactileRulerSliderProps> = ({
           inertiaRef.current = requestAnimationFrame(stepInertia);
         } else {
           inertiaRef.current = null;
+          isInertialRef.current = false;
           commitSnapped(nextRaw, true);
           setKeypadDraft(snapRulerValue(nextRaw, min, max, step, decimals).toFixed(decimals));
         }
       };
       inertiaRef.current = requestAnimationFrame(stepInertia);
     } else {
+      isInertialRef.current = false;
       commitSnapped(visualValRef.current, true);
       setKeypadDraft(snapRulerValue(visualValRef.current, min, max, step, decimals).toFixed(decimals));
     }

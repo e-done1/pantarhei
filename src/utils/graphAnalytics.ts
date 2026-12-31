@@ -200,15 +200,10 @@ export function computeValidPuckResistance(pressure: number, flow: number): numb
   return pressure / (flow * flow);
 }
 
+import { medianOf } from "./math.ts";
+
 function round3(val: number): number {
   return Math.round(val * 1000) / 1000;
-}
-
-function medianOf(values: number[]): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
 function isProfileTransition(prev: TelemetryPoint, cur: TelemetryPoint): boolean {
@@ -258,7 +253,10 @@ export function computeDRdtSeries(history: TelemetryPoint[]): DerivativePoint[] 
     const pt = history[i];
     const tCur = pt.timeSeconds;
 
-    if (!Number.isFinite(tCur) || tCur < 2.0 || lnR[i] === null) {
+    if (!Number.isFinite(tCur)) {
+      continue;
+    }
+    if (tCur < 2.0 || lnR[i] === null) {
       result.push({
         timeSeconds: tCur,
         dRdt: 0,

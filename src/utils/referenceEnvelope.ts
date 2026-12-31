@@ -12,8 +12,9 @@
 import type { TelemetryPoint } from "../services/telemetrySimulator.ts";
 import { decaidStore } from "../services/decaidStore.ts";
 import type { ShotRecord } from "../types/shot.ts";
-import { findFirstDropTime, sampleAlignedPointAt, type AlignedTelemetryPoint } from "./shotComparison.ts";
 import { getShotColorHex } from "./multiShotComparison.ts";
+import { findFirstDropTime, sampleAlignedPointAt, type AlignedTelemetryPoint } from "./shotComparison.ts";
+import { clamp, medianOf, safeNum } from "./math.ts";
 import type { AppTheme } from "./themePalette.ts";
 
 export type ReferenceAlertPreset = "strict" | "normal" | "relaxed" | "custom";
@@ -79,19 +80,8 @@ const MIN_ALERT_TIME_SECONDS = 1.5;
 const EPISODE_MERGE_GAP_SECONDS = 3.0;
 const MAX_ALERTS_PER_SHOT = 3;
 
-function safeNum(v: unknown, fallback = 0): number {
-  return typeof v === "number" && Number.isFinite(v) ? v : fallback;
-}
-
-function clamp(v: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, v));
-}
-
 function median(values: number[]): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  return medianOf(values);
 }
 
 /**
@@ -407,7 +397,7 @@ export function shouldRenderReferenceTunnel(
   config: ReferenceAlertConfig,
   mode: "live" | "static"
 ): boolean {
-  if (!envelope || envelope.bins.length < 2 || !config.enabled) return false;
+  if (!envelope || envelope.bins.length < 2) return false;
   const enabledForMode = mode === "live" ? config.showTunnelOnLive : config.showTunnelOnStatic;
   if (!enabledForMode) return false;
   return envelope.mode === "pinned" || envelope.refCount >= 2;
@@ -460,9 +450,10 @@ export function buildReferenceEnvelope(
   }
 
   const shiftedRefCurves: ShiftedReferenceCurve[] = validRefs.map((shot) => {
-    const refFirstDrop = findFirstDropTime(shot.telemetry);
+    const cleanTelemetry = shot.telemetry.filter((pt) => Number.isFinite(pt?.timeSeconds));
+    const refFirstDrop = findFirstDropTime(cleanTelemetry);
     const shiftSeconds = alignmentShiftActive && refFirstDrop > 0 ? currentFirstDrop - refFirstDrop : 0;
-    const points: AlignedTelemetryPoint[] = shot.telemetry.map((pt) => ({
+    const points: AlignedTelemetryPoint[] = cleanTelemetry.map((pt) => ({
       ...pt,
       alignedTime: safeNum(pt.timeSeconds) + shiftSeconds,
     }));

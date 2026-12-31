@@ -141,7 +141,7 @@ export function clearPresetSlot(
 }
 
 export function formatPresetRatio(dose: number, output: number): string {
-  if (dose > 0) {
+  if (Number.isFinite(dose) && Number.isFinite(output) && dose > 0 && output >= 0) {
     return `1:${(output / dose).toFixed(1)}`;
   }
   return "1:2.0";

@@ -294,9 +294,14 @@ assert.equal(nearZeroB.weight.low, 0);
 // shouldRenderReferenceTunnel gating rules
 assert.equal(shouldRenderReferenceTunnel(envWithWf, DEFAULT_REF_ALERT_CONFIG, "live"), true);
 assert.equal(shouldRenderReferenceTunnel(envWithWf, DEFAULT_REF_ALERT_CONFIG, "static"), true);
+// Decoupled from alert enabled toggle: turning deviation alerts off still renders guardrail tunnels
 assert.equal(
   shouldRenderReferenceTunnel(envWithWf, normalizeRefAlertConfig({ enabled: false }), "live"),
-  false
+  true
+);
+assert.equal(
+  shouldRenderReferenceTunnel(envWithWf, normalizeRefAlertConfig({ enabled: false }), "static"),
+  true
 );
 assert.equal(
   shouldRenderReferenceTunnel(envWithWf, normalizeRefAlertConfig({ showTunnelOnLive: false }), "live"),

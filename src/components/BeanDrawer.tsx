@@ -574,6 +574,8 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
             activeBatch.weightRemaining = nextRemaining;
             if (nextRemaining > 0) {
               activeBatch.archived = false;
+            } else if (!keepUnweightedZero) {
+              activeBatch.archived = true;
             }
             activeBatch.singleDosePortions = parsedSingleDoses;
             if (activeBatch.extras || parsedSingleDoses !== undefined) {
@@ -2404,7 +2406,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
               setFormSingleDosePortions(String(result.singleDosePortions));
               setFormRemainingGrams(result.totalWeighedGrams.toFixed(1));
               const currTotal = Number.isFinite(parsedNumericTotalGrams) ? parsedNumericTotalGrams : 0;
-              if (result.applyMode === "replace" || result.totalWeighedGrams > currTotal) {
+              if (result.totalWeighedGrams > currTotal) {
                 setFormTotalGrams(result.totalWeighedGrams.toFixed(1));
               }
               if (!newBagTargetBean) {
@@ -2419,8 +2421,31 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                 } else {
                   const nextTotal =
                     result.applyMode === "replace"
-                      ? result.totalWeighedGrams
+                      ? Math.max(target.totalGrams || 0, result.totalWeighedGrams)
                       : Math.max(target.totalGrams || 0, result.totalWeighedGrams);
+                  // Keep batches[] in sync with MD1 totals so subsequent deductBeanDose calls never revert inventory
+                  let nextBatches = target.batches ? target.batches.map((b) => ({ ...b })) : undefined;
+                  if (nextBatches && nextBatches.length > 0) {
+                    const activeIdx = nextBatches.findIndex((b) => !b.archived && (b.weightRemaining ?? 0) > 0);
+                    const targetIdx = activeIdx >= 0 ? activeIdx : 0;
+                    const otherSum = nextBatches.reduce(
+                      (sum, b, idx) => (idx === targetIdx || b.archived ? sum : sum + (b.weightRemaining ?? 0)),
+                      0
+                    );
+                    const otherPortions = nextBatches.reduce(
+                      (sum, b, idx) => (idx === targetIdx || b.archived ? sum : sum + (b.singleDosePortions ?? 0)),
+                      0
+                    );
+                    const activeRem = Math.max(0, Math.round((result.totalWeighedGrams - otherSum) * 10) / 10);
+                    const activePortions = Math.max(0, result.singleDosePortions - otherPortions);
+                    nextBatches[targetIdx] = {
+                      ...nextBatches[targetIdx],
+                      weightRemaining: activeRem,
+                      weight: Math.max(nextBatches[targetIdx].weight || 0, activeRem),
+                      singleDosePortions: activePortions,
+                      archived: activeRem <= 0,
+                    };
+                  }
                   onSaveBean({
                     ...target,
                     weightTracked: true,
@@ -2428,6 +2453,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                     remainingGrams: result.totalWeighedGrams,
                     totalGrams: nextTotal,
                     targetDose: result.targetDoseGrams,
+                    batches: nextBatches,
                     updatedAt: new Date().toISOString(),
                   });
                 }

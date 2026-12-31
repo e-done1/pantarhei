@@ -81,28 +81,32 @@ export const RefPillAndPopover: React.FC<RefPillAndPopoverProps> = ({
   const toggleCandidatePin = (shotId: string) => {
     if (!onUpdateRegistry || !resolution.key) return;
     const entry = registry[resolution.key];
-    // Read existing pinned IDs from the shared registry so mutating while inspecting a pinned shot never drops it
-    const currentIds =
+    const maxRefs = Math.max(1, Math.min(3, config.maxRefs || 3));
+    const candidateIds = new Set(resolution.candidates.map((c) => c.id));
+    // Read existing pinned IDs filtered to visible candidates so stale excluded shots don't silently lock out toggling
+    const rawIds =
       entry?.mode === "pinned"
         ? [...entry.shotIds]
         : [...resolution.refShots.map((s) => s.id)];
+    const currentIds = rawIds.filter((id) => candidateIds.has(id) || id === currentShotId);
     const exists = currentIds.includes(shotId);
     let nextIds: string[];
     if (exists) {
       nextIds = currentIds.filter((id) => id !== shotId);
-    } else if (currentIds.length >= 3) {
-      // Swap out the oldest pinned ref when picking a 4th shot so the tap always responds
-      nextIds = [...currentIds.slice(-2), shotId];
+    } else if (currentIds.length >= maxRefs) {
+      // Swap out the oldest pinned ref when picking past maxRefs so the tap always responds
+      nextIds = [...currentIds.slice(-(maxRefs - 1)), shotId];
     } else {
       nextIds = [...currentIds, shotId];
     }
     const nextReg: PinnedReferenceRegistry = { ...registry };
-    if (nextIds.length === 0) {
+    const remainingVisible = nextIds.filter((id) => candidateIds.has(id));
+    if (remainingVisible.length === 0) {
       delete nextReg[resolution.key];
     } else {
       nextReg[resolution.key] = {
         mode: "pinned",
-        shotIds: nextIds,
+        shotIds: nextIds.slice(0, maxRefs),
         updatedAt: Date.now(),
       };
     }

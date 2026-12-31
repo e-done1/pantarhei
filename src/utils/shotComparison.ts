@@ -88,9 +88,7 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
-function safeNum(v: unknown, fallback = 0): number {
-  return typeof v === "number" && Number.isFinite(v) ? v : fallback;
-}
+import { safeNum } from "./math.ts";
 
 /**
  * Linearly interpolates a shot's aligned telemetry at `targetTime`.

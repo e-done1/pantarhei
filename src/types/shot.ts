@@ -397,8 +397,8 @@ export function createShotRecord(params: {
     ),
   }));
 
-  const tds = params.tds ?? 9.4;
-  const ey = dose > 0 ? Math.round(((actualYield * tds) / dose) * 100) / 100 : 0;
+  const tds = params.tds !== undefined && Number.isFinite(params.tds) ? params.tds : undefined;
+  const ey = tds !== undefined && tds > 0 && dose > 0 ? Math.round(((actualYield * tds) / dose) * 100) / 100 : 0;
 
   return {
     id: `shot-${now}`,
@@ -429,8 +429,8 @@ export function createShotRecord(params: {
     ey,
     channelDetected,
     channelCount: channeledCount,
-    rating: params.rating ?? 8.5,
-    tags: params.tags || ["Sweet", "Balanced"],
+    rating: params.rating ?? 0,
+    tags: params.tags ? [...params.tags] : [],
     baristaNotes: params.notes || "",
     telemetry: syncedTelemetry,
   };

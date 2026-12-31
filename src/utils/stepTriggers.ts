@@ -84,10 +84,7 @@ export function saveShowStepTriggers(show: boolean): void {
   } catch {}
 }
 
-function safeNum(v: unknown, fallback = 0): number {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-}
+import { safeNum } from "./math.ts";
 
 export function formatTriggerNumber(val: number): string {
   if (!Number.isFinite(val)) return "0";

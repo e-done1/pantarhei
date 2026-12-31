@@ -88,7 +88,9 @@ export const SimplicityMainPane: React.FC<SimplicityMainPaneProps> = ({
     let cancelled = false;
     const generateQRCode = async () => {
       try {
-        const port = window.location.port || (gatewayLocalIp ? String(decaid.getPort()) : "3000");
+        const port =
+          window.location.port ||
+          (window.location.protocol === "https:" ? "443" : window.location.protocol === "http:" ? "80" : "3000");
         const qrData = buildShotCardShareUrl({
           hostIp: gatewayLocalIp,
           protocol: window.location.protocol,
