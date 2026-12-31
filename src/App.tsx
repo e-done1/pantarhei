@@ -592,6 +592,7 @@ export function App() {
   const rinseDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeProfileRef = useRef<ProfileItem | null>(null);
   const isMachineActiveRef = useRef(false);
+  const hasMilkContextRef = useRef(false);
 
   const handleSteamConfigChange = useCallback(
     (newConfig: SteamTabConfig) => {
@@ -607,7 +608,8 @@ export function App() {
       const safeDuration = Math.max(10, Math.min(90, Math.round(newConfig.durationSeconds ?? 45)));
       const safeFlow = Math.max(0.4, Math.min(2.5, Number(newConfig.flowRate ?? 1.2)));
       const safeStopAt = Math.max(0, Math.min(80, Number(newConfig.stopAtTemperature ?? 0)));
-      const targetSteamTemp = newConfig.heaterEnabled === false ? 0 : safeTemp >= 135 ? safeTemp : 0;
+      const effEnabled = resolveEffectiveSteamHeaterEnabled(newConfig, hasMilkContextRef.current);
+      const targetSteamTemp = effEnabled && safeTemp >= 135 ? safeTemp : 0;
       if (!decaid.isLiveConnected()) {
         simulator.setTargetTemperatures(targetGroupTemp, targetSteamTemp);
       }
@@ -2100,9 +2102,13 @@ export function App() {
         const fl = Number(ss.flow);
         setSteamConfig((prev) => {
           const heaterEnabled = Number.isFinite(targetTemp) ? targetTemp >= 135 : prev.heaterEnabled;
+          const prevMode = prev.heaterMode || (prev.heaterEnabled === false ? "off" : "on");
+          const nextMode: "off" | "auto" | "on" =
+            prevMode === "auto" ? "auto" : heaterEnabled === false ? "off" : "on";
           const nextSteam: SteamTabConfig = {
             ...prev,
             heaterEnabled,
+            heaterMode: nextMode,
             temperature:
               Number.isFinite(targetTemp) && targetTemp >= 135 ? targetTemp : prev.temperature,
             durationSeconds: Number.isFinite(dur) && dur > 0 ? dur : prev.durationSeconds,
@@ -3382,6 +3388,7 @@ export function App() {
     }
     return false;
   }, [activeDrinkRun, drinkWorkflows, activeCustomer]);
+  hasMilkContextRef.current = hasMilkContext;
 
   const bagShortcuts = useMemo(
     () => selectBagShortcuts(beans, activeBean?.id, barDisplayPrefs.bagShortcutsMode, MAX_BAG_SHORTCUT_PILLS),
@@ -6627,6 +6634,15 @@ export function App() {
                       setSettingsInitialTab("pairing");
                       setSettingsFocusSection("water");
                       setIsSettingsOpen(true);
+                    }}
+                    steamConfig={steamConfig}
+                    onSteamConfigChange={handleSteamConfigChange}
+                    hasMilkContext={hasMilkContext}
+                    onOpenSteamTab={() => {
+                      setLeftPaneMode("manual");
+                      setActiveTab("steam");
+                      setIsLeftPaneCollapsed(false);
+                      setMainPaneView("graph");
                     }}
                     footerControls={bottomQuickControls}
                   />

@@ -225,4 +225,15 @@ const settingsSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/
 assert.ok(settingsSrc.includes("Dock Size (Bottom %)"), "SettingsModal must expose bottom dock size control");
 assert.ok(settingsSrc.includes("Water Opacity"), "SettingsModal must expose water opacity control");
 
+const centerPaneSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/CenterStatusPane.tsx"), "utf8");
+assert.ok(centerPaneSrc.includes("cockpit-steam-pill"), "CenterStatusPane must expose interactive steam pill");
+assert.ok(centerPaneSrc.includes("cockpit-steam-popover"), "CenterStatusPane must render steam heater popover");
+assert.ok(centerPaneSrc.includes("cockpit-steam-open-tab"), "CenterStatusPane must provide jump button to Steam tab");
+assert.ok(centerPaneSrc.includes("onOpenSteamTab"), "CenterStatusPane must accept onOpenSteamTab prop");
+assert.ok(appSrc.includes("onOpenSteamTab="), "App must wire onOpenSteamTab into CenterStatusPane");
+assert.ok(
+  appSrc.includes("resolveEffectiveSteamHeaterEnabled(newConfig, hasMilkContextRef.current)"),
+  "App handleSteamConfigChange must resolve heaterMode/auto via resolveEffectiveSteamHeaterEnabled"
+);
+
 console.log("✅ audit_regression_fixes.test.ts passed!");

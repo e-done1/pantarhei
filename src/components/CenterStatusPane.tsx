@@ -34,6 +34,7 @@ import {
   type WaterRefillPrefs,
 } from "../utils/waterLevel.ts";
 import type { ProfileStep } from "../types/profile.ts";
+import { resolveEffectiveSteamHeaterEnabled, type SteamTabConfig } from "../types/cockpitTabs.ts";
 import {
   buildExpectedProfileCurve,
   extractLiveTargetSegments,
@@ -79,6 +80,12 @@ import {
   Smartphone,
   Layers,
   AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  Flame,
+  Minus,
+  Plus,
+  X,
 } from "lucide-react";
 
 interface CenterStatusPaneProps {
@@ -114,6 +121,10 @@ interface CenterStatusPaneProps {
   isSimplicityMode?: boolean;
   footerControls?: React.ReactNode;
   onOpenWaterSettings?: () => void;
+  steamConfig?: SteamTabConfig;
+  onSteamConfigChange?: (config: SteamTabConfig) => void;
+  onOpenSteamTab?: () => void;
+  hasMilkContext?: boolean;
 }
 
 type SeriesVisibility = GraphSeriesVisibility;
@@ -142,7 +153,44 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   isSimplicityMode = false,
   footerControls,
   onOpenWaterSettings,
+  steamConfig,
+  onSteamConfigChange,
+  onOpenSteamTab,
+  hasMilkContext = false,
 }) => {
+  const [isSteamPopoverOpen, setIsSteamPopoverOpen] = useState(false);
+  const [steamPopoverPos, setSteamPopoverPos] = useState<{ top: number; left: number }>({
+    top: 96,
+    left: 16,
+  });
+  const steamPillRef = useRef<HTMLButtonElement | null>(null);
+  const isSteamInteractive = Boolean(onSteamConfigChange || onOpenSteamTab);
+  const openOrToggleSteamPopover = () => {
+    if (!isSteamInteractive) return;
+    setIsSteamPopoverOpen((prev) => {
+      if (!prev && steamPillRef.current && typeof window !== "undefined") {
+        const rect = steamPillRef.current.getBoundingClientRect();
+        setSteamPopoverPos({
+          top: Math.round(rect.bottom + 8),
+          left: Math.round(Math.max(12, Math.min(rect.left, window.innerWidth - 284))),
+        });
+      }
+      return !prev;
+    });
+  };
+  useEffect(() => {
+    if (!isSteamPopoverOpen || typeof window === "undefined") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsSteamPopoverOpen(false);
+    };
+    const onResize = () => setIsSteamPopoverOpen(false);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [isSteamPopoverOpen]);
   const [showRefOverlay, setShowRefOverlay] = useState(false);
   const [activeRefAlert, setActiveRefAlert] = useState<ReferenceDeviationAlert | null>(null);
   const [showStepTriggers, setShowStepTriggers] = useState<boolean>(() => loadShowStepTriggers());
@@ -1016,8 +1064,35 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
             )}
           </div>
 
-          <div className="flex items-center space-x-1 lg:space-x-1.5 px-2 py-0.5 lg:py-1 rounded-full bg-slate-900 border border-slate-700/80 shadow-sm">
-            <Gauge className="w-2.5 h-2.5 lg:w-3.5 lg:h-3.5 text-amber-400" />
+          <button
+            type="button"
+            ref={steamPillRef}
+            data-testid="cockpit-steam-pill"
+            disabled={!isSteamInteractive}
+            onClick={openOrToggleSteamPopover}
+            aria-haspopup="dialog"
+            aria-expanded={isSteamPopoverOpen}
+            aria-label="Steam heater controls"
+            title={
+              isSteamInteractive
+                ? "Tap to toggle steam heater (Off / Auto / On) or open Steam settings"
+                : undefined
+            }
+            className={`flex items-center space-x-1 lg:space-x-1.5 px-2 py-0.5 lg:py-1 rounded-full bg-slate-900 border shadow-sm transition-all ${
+              isSteamInteractive ? "cursor-pointer active:scale-95" : "cursor-default"
+            } ${
+              isSteamPopoverOpen
+                ? "border-amber-400/75 ring-1 ring-amber-400/30"
+                : machine.targetSteamTemp > 0
+                ? "border-amber-500/45 hover:border-amber-400/80"
+                : "border-slate-700/80 hover:border-amber-400/70"
+            }`}
+          >
+            <Gauge
+              className={`w-2.5 h-2.5 lg:w-3.5 lg:h-3.5 ${
+                machine.targetSteamTemp === 0 ? "text-slate-400" : "text-amber-400"
+              }`}
+            />
             <span className="text-[9px] sm:text-[10px] lg:text-[11px] font-semibold text-slate-300">Steam:</span>
             <span className="text-[9px] sm:text-[10px] lg:text-[11px] font-bold font-mono text-white">
               {machine.targetSteamTemp === 0 ? "Off" : `${machine.steamTemperature.toFixed(0)}°C`}
@@ -1027,7 +1102,240 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
                 → {machine.targetSteamTemp.toFixed(0)}°C
               </span>
             )}
-          </div>
+            {isSteamInteractive && (
+              <ChevronDown
+                className={`w-2.5 h-2.5 text-slate-400 opacity-75 transition-transform ${
+                  isSteamPopoverOpen ? "rotate-180 text-amber-400" : ""
+                }`}
+              />
+            )}
+          </button>
+
+          {isSteamPopoverOpen && (() => {
+            const curMode: "off" | "auto" | "on" =
+              steamConfig?.heaterMode || (steamConfig?.heaterEnabled === false ? "off" : "on");
+            const safeSteamTemp = Math.max(
+              135,
+              Math.min(
+                170,
+                Math.round(
+                  steamConfig && Number.isFinite(steamConfig.temperature) && steamConfig.temperature >= 135
+                    ? steamConfig.temperature
+                    : 150
+                )
+              )
+            );
+            const effEnabled = steamConfig
+              ? resolveEffectiveSteamHeaterEnabled(steamConfig, hasMilkContext)
+              : machine.targetSteamTemp > 0;
+            const isHeatingSteam =
+              !isSleepingOrOff &&
+              machine.targetSteamTemp > 0 &&
+              machine.steamTemperature < machine.targetSteamTemp - 3.0;
+            const statusLabel =
+              curMode === "off"
+                ? "OFF"
+                : curMode === "auto" && !effEnabled
+                ? "AUTO · STANDBY"
+                : isHeatingSteam
+                ? "HEATING"
+                : "READY";
+            const statusClass =
+              curMode === "off"
+                ? theme === "light"
+                  ? "bg-slate-200 text-slate-600"
+                  : "bg-slate-800 text-slate-400"
+                : curMode === "auto" && !effEnabled
+                ? "bg-sky-500/20 text-sky-400 border border-sky-400/40"
+                : isHeatingSteam
+                ? "bg-amber-500/20 text-amber-400 border border-amber-400/40"
+                : "bg-emerald-500/20 text-emerald-400 border border-emerald-400/40";
+            const isLight = theme === "light";
+
+            return (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setIsSteamPopoverOpen(false)}
+                />
+                <div
+                  role="dialog"
+                  aria-label="Steam Heater Controls"
+                  data-testid="cockpit-steam-popover"
+                  style={{ top: steamPopoverPos.top, left: steamPopoverPos.left }}
+                  className={`fixed z-50 w-[268px] rounded-2xl border shadow-2xl backdrop-blur-md p-3.5 space-y-3 ${
+                    isLight
+                      ? "bg-white/95 border-slate-300 text-slate-900"
+                      : "bg-slate-950/95 border-slate-700/90 text-white"
+                  }`}
+                >
+                  {/* Header */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Flame
+                        className={`w-4 h-4 shrink-0 ${
+                          effEnabled ? "text-amber-500" : isLight ? "text-slate-400" : "text-slate-500"
+                        }`}
+                      />
+                      <span className="text-xs font-bold tracking-wide truncate">Steam Heater</span>
+                      <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider shrink-0 ${statusClass}`}>
+                        {statusLabel}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsSteamPopoverOpen(false)}
+                      aria-label="Close Steam Heater controls"
+                      className={`w-6 h-6 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+                        isLight
+                          ? "hover:bg-slate-200 text-slate-500 hover:text-slate-900"
+                          : "hover:bg-slate-800 text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* 3-Way Mode Toggle */}
+                  {steamConfig && onSteamConfigChange && (
+                    <div className="space-y-2">
+                      <div
+                        className={`grid grid-cols-3 gap-1 p-1 rounded-xl border ${
+                          isLight
+                            ? "bg-slate-100 border-slate-200"
+                            : "bg-slate-900 border-slate-800"
+                        }`}
+                      >
+                        {(["off", "auto", "on"] as const).map((m) => {
+                          const active = curMode === m;
+                          return (
+                            <button
+                              key={m}
+                              type="button"
+                              data-testid={`cockpit-steam-mode-${m}`}
+                              onClick={() =>
+                                onSteamConfigChange({
+                                  ...steamConfig,
+                                  heaterMode: m,
+                                  heaterEnabled: m !== "off",
+                                  temperature:
+                                    m !== "off" &&
+                                    (!Number.isFinite(steamConfig.temperature) ||
+                                      steamConfig.temperature < 135)
+                                      ? 150
+                                      : steamConfig.temperature,
+                                })
+                              }
+                              className={`py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                                active
+                                  ? m === "off"
+                                    ? isLight
+                                      ? "bg-slate-700 text-white shadow-sm"
+                                      : "bg-slate-700 text-white shadow-sm"
+                                    : m === "auto"
+                                    ? "bg-sky-500 text-slate-950 shadow-sm"
+                                    : "bg-amber-500 text-slate-950 shadow-sm"
+                                  : isLight
+                                  ? "text-slate-600 hover:text-slate-900 hover:bg-slate-200/70"
+                                  : "text-slate-400 hover:text-white hover:bg-slate-800/70"
+                              }`}
+                            >
+                              {m}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className={`text-[10.5px] leading-snug ${isLight ? "text-slate-600" : "text-slate-400"}`}>
+                        {curMode === "off"
+                          ? "Cold / Off (0°C) — saves power while brewing espresso."
+                          : curMode === "auto"
+                          ? hasMilkContext
+                            ? "Milk context active — steam heater is enabled automatically."
+                            : "Standby — heats only when a milk drink or preference is active."
+                          : `Always On — preheats steam boiler to ${safeSteamTemp}°C.`}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Quick Target Temp Stepper */}
+                  {steamConfig && onSteamConfigChange && curMode !== "off" && (
+                    <div
+                      className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border ${
+                        isLight
+                          ? "bg-slate-50 border-slate-200"
+                          : "bg-slate-900/80 border-slate-800"
+                      }`}
+                    >
+                      <span className={`text-[11px] font-semibold ${isLight ? "text-slate-700" : "text-slate-300"}`}>
+                        Target Temp
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-label="Decrease steam target temperature"
+                          disabled={safeSteamTemp <= 135}
+                          onClick={() =>
+                            onSteamConfigChange({
+                              ...steamConfig,
+                              temperature: Math.max(135, safeSteamTemp - 1),
+                            })
+                          }
+                          className={`w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
+                            isLight
+                              ? "bg-white border-slate-300 hover:bg-slate-100 text-slate-800"
+                              : "bg-slate-950 border-slate-700 hover:bg-slate-800 text-white"
+                          }`}
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="w-12 text-center font-mono text-xs font-bold">
+                          {safeSteamTemp}°C
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="Increase steam target temperature"
+                          disabled={safeSteamTemp >= 170}
+                          onClick={() =>
+                            onSteamConfigChange({
+                              ...steamConfig,
+                              temperature: Math.min(170, safeSteamTemp + 1),
+                            })
+                          }
+                          className={`w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
+                            isLight
+                              ? "bg-white border-slate-300 hover:bg-slate-100 text-slate-800"
+                              : "bg-slate-950 border-slate-700 hover:bg-slate-800 text-white"
+                          }`}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Jump to full Steam controls */}
+                  {onOpenSteamTab && (
+                    <button
+                      type="button"
+                      data-testid="cockpit-steam-open-tab"
+                      onClick={() => {
+                        setIsSteamPopoverOpen(false);
+                        onOpenSteamTab();
+                      }}
+                      className={`w-full py-2 px-3 rounded-xl border text-[11px] font-bold flex items-center justify-between cursor-pointer transition-colors ${
+                        isLight
+                          ? "bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900"
+                          : "bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/45 text-amber-200"
+                      }`}
+                    >
+                      <span>Open Steam Controls</span>
+                      <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                    </button>
+                  )}
+                </div>
+              </>
+            );
+          })()}
         </div>
 
         {/* Center: PantaRhei Emblem */}
