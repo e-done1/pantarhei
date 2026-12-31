@@ -136,6 +136,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   const [isGenerating, setIsGenerating] = useState(false);
   const [openRulerKey, setOpenRulerKey] = useState<"tds" | "rating" | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastCanvasForceKeyRef = useRef("");
   const canvasRepaintTick = useCanvasRepaintSignal(canvasRef);
   const tdsAnchorRef = useRef<HTMLDivElement | null>(null);
   const ratingAnchorRef = useRef<HTMLDivElement | null>(null);
@@ -339,9 +340,15 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     const dpr = window.devicePixelRatio || 1;
     const targetW = Math.round(width * dpr);
     const targetH = Math.round(height * dpr);
-    if (canvas.width !== targetW || canvas.height !== targetH) {
+    const forceKey = `${theme}:${canvasRepaintTick}`;
+    if (
+      canvas.width !== targetW ||
+      canvas.height !== targetH ||
+      lastCanvasForceKeyRef.current !== forceKey
+    ) {
       canvas.width = targetW;
       canvas.height = targetH;
+      lastCanvasForceKeyRef.current = forceKey;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 

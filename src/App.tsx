@@ -765,6 +765,7 @@ export function App() {
   const [theme, setTheme] = useState<AppTheme>(() => loadAppTheme());
   useEffect(() => {
     applyThemeToDocument(theme);
+    dispatchCanvasRepaint("theme-change");
   }, [theme]);
 
   const handleThemeChange = useCallback((nextTheme: AppTheme) => {

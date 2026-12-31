@@ -264,6 +264,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
   const [inspectScrubTime, setInspectScrubTime] = useState<number | null>(null);
   const [inspectCanvasSize, setInspectCanvasSize] = useState({ width: 0, height: 0 });
   const inspectCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastInspectForceKeyRef = useRef("");
   const inspectRepaintTick = useCanvasRepaintSignal(inspectCanvasRef);
 
   // Custom Coffee and Profile Filter Tags persisted in localStorage
@@ -857,9 +858,15 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     if (w <= 0 || h <= 0) return;
     const targetW = Math.round(w * dpr);
     const targetH = Math.round(h * dpr);
-    if (canvas.width !== targetW || canvas.height !== targetH) {
+    const forceKey = `${theme}:${inspectRepaintTick}`;
+    if (
+      canvas.width !== targetW ||
+      canvas.height !== targetH ||
+      lastInspectForceKeyRef.current !== forceKey
+    ) {
       canvas.width = targetW;
       canvas.height = targetH;
+      lastInspectForceKeyRef.current = forceKey;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);

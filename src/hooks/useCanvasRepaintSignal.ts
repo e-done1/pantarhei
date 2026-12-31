@@ -150,6 +150,23 @@ export function useCanvasRepaintSignal(
         : null;
     mo?.observe(document.body, { childList: true, subtree: true });
 
+    let themeTimer: number | null = null;
+    const themeMo =
+      typeof MutationObserver !== "undefined" && document.documentElement
+        ? new MutationObserver(() => {
+            bumpWithRaf();
+            if (themeTimer !== null) window.clearTimeout(themeTimer);
+            themeTimer = window.setTimeout(() => {
+              themeTimer = null;
+              bump();
+            }, 150);
+          })
+        : null;
+    themeMo?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("pageshow", handleWindowShowOrFocus);
     window.addEventListener("focus", handleWindowShowOrFocus);
@@ -158,6 +175,8 @@ export function useCanvasRepaintSignal(
     return () => {
       disposed = true;
       mo?.disconnect();
+      themeMo?.disconnect();
+      if (themeTimer !== null) window.clearTimeout(themeTimer);
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
         rafId = null;

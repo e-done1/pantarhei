@@ -184,6 +184,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     machine.activity?.kind === "sleeping" ||
     machine.activity?.kind === "heaterOff";
   const graphCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastCanvasForceKeyRef = useRef("");
   const canvasRepaintTick = useCanvasRepaintSignal(graphCanvasRef);
   const [canvasSize, setCanvasSize] = useState<{ width: number; height: number }>({
     width: 0,
@@ -422,9 +423,15 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     const dpr = window.devicePixelRatio || 1;
     const targetW = Math.round(width * dpr);
     const targetH = Math.round(height * dpr);
-    if (canvas.width !== targetW || canvas.height !== targetH) {
+    const forceKey = `${theme}:${canvasRepaintTick}`;
+    if (
+      canvas.width !== targetW ||
+      canvas.height !== targetH ||
+      lastCanvasForceKeyRef.current !== forceKey
+    ) {
       canvas.width = targetW;
       canvas.height = targetH;
+      lastCanvasForceKeyRef.current = forceKey;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 

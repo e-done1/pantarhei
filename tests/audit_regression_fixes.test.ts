@@ -195,8 +195,14 @@ try {
 
 const fluidSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/FluidBackground.tsx"), "utf8");
 assert.ok(fluidSrc.includes("pointer-events-none"), "FluidBackground must stay pointer-events-none");
+assert.ok(fluidSrc.includes('getContext("2d"'), "FluidBackground must use pure 2D canvas (WebView safe)");
 assert.ok(fluidSrc.includes("0.075 * lap"), "FluidBackground must use calm c^2=0.075 wave propagation");
-assert.ok(fluidSrc.includes("causticPattern"), "FluidBackground must include sunlit caustics shader");
+assert.ok(fluidSrc.includes("causticPattern"), "FluidBackground must include sunlit caustics rendering");
+
+const repaintSrc = fs.readFileSync(path.resolve(process.cwd(), "src/hooks/useCanvasRepaintSignal.ts"), "utf8");
+assert.ok(repaintSrc.includes('"data-theme"'), "useCanvasRepaintSignal must observe data-theme attribute changes");
+const appSrc = fs.readFileSync(path.resolve(process.cwd(), "src/App.tsx"), "utf8");
+assert.ok(appSrc.includes('dispatchCanvasRepaint("theme-change")'), "App must dispatch canvas repaint on theme change");
 
 const settingsSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/SettingsModal.tsx"), "utf8");
 assert.ok(settingsSrc.includes("Dock Size (Bottom %)"), "SettingsModal must expose bottom dock size control");
