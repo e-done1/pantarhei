@@ -960,3 +960,54 @@ export function drawReferenceEnvelopeOnCanvas(
 
   ctx.restore();
 }
+
+export interface RefPopoverLayout {
+  left: number;
+  top?: number;
+  bottom?: number;
+  width: number;
+  maxHeight: number;
+}
+
+/**
+ * Pure geometry solver that keeps the `RefPillAndPopover` panel fully inside
+ * both its enclosing pane bounds (`[data-ref-popover-bounds]`) and the viewport,
+ * flipping above the trigger when vertical space below is tight.
+ */
+export function computeRefPopoverPosition(args: {
+  buttonRect: { left: number; right: number; top: number; bottom: number; width: number };
+  boundsRect?: { left: number; right: number; top: number; bottom: number } | null;
+  viewportWidth: number;
+  viewportHeight: number;
+  preferredWidth?: number;
+  padding?: number;
+}): RefPopoverLayout {
+  const { buttonRect, boundsRect, viewportWidth, viewportHeight, preferredWidth = 320, padding = 10 } = args;
+  const pad = padding;
+  const boundLeft = boundsRect ? Math.max(pad, boundsRect.left + pad) : pad;
+  const boundRight = boundsRect
+    ? Math.min(viewportWidth - pad, boundsRect.right - pad)
+    : viewportWidth - pad;
+  const availW = Math.max(220, boundRight - boundLeft);
+  const width = Math.round(Math.min(preferredWidth, availW, viewportWidth - pad * 2));
+  const maxLeft = Math.max(boundLeft, boundRight - width);
+  const idealLeft = buttonRect.left + buttonRect.width / 2 - width / 2;
+  const left = Math.round(Math.max(boundLeft, Math.min(maxLeft, idealLeft)));
+
+  const spaceBelow = viewportHeight - buttonRect.bottom - pad - 6;
+  const spaceAbove = buttonRect.top - pad - 6;
+  if (spaceBelow >= 280 || spaceBelow >= spaceAbove) {
+    return {
+      left,
+      top: Math.round(buttonRect.bottom + 6),
+      width,
+      maxHeight: Math.max(180, Math.round(spaceBelow)),
+    };
+  }
+  return {
+    left,
+    bottom: Math.round(viewportHeight - buttonRect.top + 6),
+    width,
+    maxHeight: Math.max(180, Math.round(spaceAbove)),
+  };
+}

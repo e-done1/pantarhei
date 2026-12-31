@@ -1405,7 +1405,10 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       </div>
 
       {/* 2. Main Full-Height Previous Shot & Large Telemetry Graph Card */}
-      <div className="flex-1 w-full min-w-0 min-h-0 flex flex-col justify-between rounded-2xl bg-slate-900/95 border border-slate-700/80 shadow-2xl p-2 lg:p-3 my-0.5 overflow-hidden relative">
+      <div
+        data-ref-popover-bounds="true"
+        className="flex-1 w-full min-w-0 min-h-0 flex flex-col justify-between rounded-2xl bg-slate-900/95 border border-slate-700/80 shadow-2xl p-2 lg:p-3 my-0.5 overflow-hidden relative"
+      >
         {/* Top Section of Card: Previous Shot or Standby State */}
         {lastShotSummary && lastShotHistory.length > 0 ? (
           <div className="flex items-center justify-between pb-1.5 border-b border-slate-700/60 shrink-0 min-w-0">

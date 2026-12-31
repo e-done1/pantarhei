@@ -1,10 +1,13 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, Eye, EyeOff, Layers, RotateCcw, Star, Volume2, X } from "lucide-react";
 import type { ShotRecord } from "../types/shot.ts";
 import { getShotColorHex } from "../utils/multiShotComparison.ts";
 import {
   REF_PRESET_THRESHOLDS,
+  computeRefPopoverPosition,
   type PinnedReferenceRegistry,
+  type RefPopoverLayout,
   type ReferenceAlertConfig,
   type ReferenceAlertPreset,
   type ReferenceDeviationAlert,
@@ -45,25 +48,53 @@ export const RefPillAndPopover: React.FC<RefPillAndPopoverProps> = ({
 }) => {
   const isLight = theme === "light";
   const [isOpen, setIsOpen] = useState(false);
+  const [popoverLayout, setPopoverLayout] = useState<RefPopoverLayout | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  const updatePosition = useCallback(() => {
+    if (!buttonRef.current || typeof window === "undefined") return;
+    const buttonRect = buttonRef.current.getBoundingClientRect();
+    const boundsEl = buttonRef.current.closest("[data-ref-popover-bounds]");
+    const boundsRect = boundsEl ? boundsEl.getBoundingClientRect() : null;
+    setPopoverLayout(
+      computeRefPopoverPosition({
+        buttonRect,
+        boundsRect,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        preferredWidth: 320,
+        padding: 10,
+      })
+    );
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
+    updatePosition();
     const onPointerDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target) || popoverRef.current?.contains(target)) {
+        return;
       }
+      setIsOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setIsOpen(false);
     };
+    const onResizeOrScroll = () => updatePosition();
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onResizeOrScroll);
+    window.addEventListener("scroll", onResizeOrScroll, true);
     return () => {
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onResizeOrScroll);
+      window.removeEventListener("scroll", onResizeOrScroll, true);
     };
-  }, [isOpen]);
+  }, [isOpen, updatePosition]);
 
   const refIds = resolution.refShots.map((s) => s.id);
   const hasRefs = resolution.refShots.length > 0;
@@ -136,8 +167,15 @@ export const RefPillAndPopover: React.FC<RefPillAndPopoverProps> = ({
   return (
     <div ref={rootRef} className="relative shrink-0">
       <button
+        ref={buttonRef}
         type="button"
-        onClick={() => setIsOpen((v) => !v)}
+        data-testid="ref-pill-button"
+        onClick={() =>
+          setIsOpen((prev) => {
+            if (!prev) updatePosition();
+            return !prev;
+          })
+        }
         className={`flex items-center space-x-1 px-1.5 sm:px-2 py-0.5 rounded-md border font-mono text-[9px] sm:text-[10px] transition-all cursor-pointer shrink-0 ${
           showOverlay || (config.enabled && config.showTunnelOnStatic && hasRefs)
             ? isLight
@@ -167,14 +205,24 @@ export const RefPillAndPopover: React.FC<RefPillAndPopoverProps> = ({
         )}
       </button>
 
-      {isOpen && (
-        <div
-          className={`absolute right-0 top-full mt-1.5 z-40 w-[min(320px,88vw)] rounded-2xl border shadow-2xl p-3 space-y-2.5 text-[11px] backdrop-blur-md ${
-            isLight
-              ? "bg-white/98 border-slate-300 text-slate-900"
-              : "bg-slate-950/95 border-slate-700 text-slate-100"
-          }`}
-        >
+      {isOpen && popoverLayout && (() => {
+        const panel = (
+          <div
+            ref={popoverRef}
+            data-testid="ref-popover-panel"
+            style={{
+              left: popoverLayout.left,
+              top: popoverLayout.top,
+              bottom: popoverLayout.bottom,
+              width: popoverLayout.width,
+              maxHeight: popoverLayout.maxHeight,
+            }}
+            className={`fixed z-[70] overflow-y-auto rounded-2xl border shadow-2xl p-3 space-y-2.5 text-[11px] backdrop-blur-md ${
+              isLight
+                ? "bg-white/98 border-slate-300 text-slate-900"
+                : "bg-slate-950/95 border-slate-700 text-slate-100"
+            }`}
+          >
           {/* Header */}
           <div className="flex items-start justify-between gap-2 pb-1.5 border-b border-slate-500/25">
             <div className="min-w-0">
@@ -452,8 +500,10 @@ export const RefPillAndPopover: React.FC<RefPillAndPopoverProps> = ({
               <span>Open in Multi-Shot Comparator</span>
             </button>
           )}
-        </div>
-      )}
+          </div>
+        );
+        return typeof document !== "undefined" ? createPortal(panel, document.body) : panel;
+      })()}
     </div>
   );
 };

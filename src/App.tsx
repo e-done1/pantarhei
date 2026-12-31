@@ -406,6 +406,7 @@ export function App() {
   const shotSessionIdRef = useRef<number>(0);
   const isEspressoActiveRef = useRef<boolean>(false);
   const [showSummaryModal, setShowSummaryModal] = useState(false);
+  const [summaryAutoCloseEnabled, setSummaryAutoCloseEnabled] = useState(false);
   const [summaryShot, setSummaryShot] = useState<ShotRecord | null>(null);
 
   const [lastShotBean, setLastShotBean] = useState<PantaBean | undefined>(() => {
@@ -1267,6 +1268,7 @@ export function App() {
   const handleOpenInMultiShotComparator = useCallback((shotIds: string[]) => {
     if (!Array.isArray(shotIds) || shotIds.length < 2) return;
     setSummaryShot(null);
+    setSummaryAutoCloseEnabled(false);
     setShowSummaryModal(false);
     setPendingCompareShotIds(shotIds);
     setMainPaneView("history");
@@ -2853,6 +2855,7 @@ export function App() {
   // Immediately close Post-Shot Summary & open overlays when a new shot/operation starts (e.g. GHC press)
   useEffect(() => {
     if (!wasMachineActiveRef.current && isMachineActive) {
+      setSummaryAutoCloseEnabled(false);
       setShowSummaryModal(false);
       setSummaryShot(null);
       setCustomerSummaryModal((prev) => ({ ...prev, isOpen: false }));
@@ -2939,6 +2942,7 @@ export function App() {
   useEffect(() => {
     if (!wasExtractingRef.current && isExtracting) {
       // Shot just started (via software Go button OR physical Group Head Controller on DE1!)
+      setSummaryAutoCloseEnabled(false);
       setShowSummaryModal(false);
       setSummaryShot(null);
       shotSessionIdRef.current += 1;
@@ -3293,6 +3297,7 @@ export function App() {
           saveAutoBackup(autoEnvelope);
         } catch {}
 
+        setSummaryAutoCloseEnabled(true);
         setShowSummaryModal(true);
       };
 
@@ -6575,7 +6580,10 @@ export function App() {
                         lastShotSummary={lastShotSummary}
                         lastShotBean={lastShotBean}
                         lastShotProfileTitle={lastShotProfileTitle}
-                        onOpenSummaryModal={() => setShowSummaryModal(true)}
+                        onOpenSummaryModal={() => {
+                          setSummaryAutoCloseEnabled(false);
+                          setShowSummaryModal(true);
+                        }}
                         activeBeanName={activeBean?.name}
                         activeProfileTitle={activeProfileTitle}
                         activeDose={coffeeConfig.dose}
@@ -6611,7 +6619,10 @@ export function App() {
                           )?.steps
                     }
                     lastShotHistory={completedShotHistory}
-                    onOpenSummaryModal={() => setShowSummaryModal(true)}
+                    onOpenSummaryModal={() => {
+                      setSummaryAutoCloseEnabled(false);
+                      setShowSummaryModal(true);
+                    }}
                     theme={theme}
                     pngConfig={pngCardConfig}
                     baristaName={activeBarista?.name}
@@ -7126,8 +7137,12 @@ export function App() {
             }}
             onClose={() => {
               setSummaryShot(null);
+              setSummaryAutoCloseEnabled(false);
               setShowSummaryModal(false);
             }}
+            autoCloseSeconds={
+              summaryAutoCloseEnabled ? barDisplayPrefs.postShotAutoCloseSeconds : 0
+            }
             onUpdateShot={(updatedSensory) => {
               const target = summaryShot ?? shotsRef.current[0];
               if (target) {

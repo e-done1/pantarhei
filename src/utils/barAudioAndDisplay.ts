@@ -9,6 +9,8 @@ import { scheduleSettingsBundleSync } from "../services/settingsPersistence.ts";
 export const BAR_DISPLAY_PREFS_STORAGE_KEY = "pantarhei_bar_display_prefs_v1";
 
 export type BagShortcutsMode = "favorites_recent" | "favorites_only" | "off";
+export type PostShotAutoCloseSeconds = 0 | 15 | 20 | 30;
+export const POST_SHOT_AUTO_CLOSE_OPTIONS: readonly PostShotAutoCloseSeconds[] = [15, 20, 30, 0];
 
 export interface BarDisplayPrefs {
   audioCuesEnabled: boolean;
@@ -16,6 +18,7 @@ export interface BarDisplayPrefs {
   bagShortcutsMode: BagShortcutsMode;
   showFullscreenPrompt: boolean;
   pluginSurfacesEnabled: boolean;
+  postShotAutoCloseSeconds: PostShotAutoCloseSeconds;
 }
 
 export const DEFAULT_BAR_DISPLAY_PREFS: BarDisplayPrefs = {
@@ -24,7 +27,16 @@ export const DEFAULT_BAR_DISPLAY_PREFS: BarDisplayPrefs = {
   bagShortcutsMode: "favorites_recent",
   showFullscreenPrompt: true,
   pluginSurfacesEnabled: true,
+  postShotAutoCloseSeconds: 20,
 };
+
+export function normalizePostShotAutoCloseSeconds(value: unknown): PostShotAutoCloseSeconds {
+  const num = Number(value);
+  if (num === 0 || num === 15 || num === 20 || num === 30) {
+    return num;
+  }
+  return 20;
+}
 
 export function clampUiScalePercent(value: number): number {
   if (!Number.isFinite(value)) return 100;
@@ -47,6 +59,7 @@ export function loadBarDisplayPrefs(): BarDisplayPrefs {
       bagShortcutsMode: mode,
       showFullscreenPrompt: parsed?.showFullscreenPrompt !== false,
       pluginSurfacesEnabled: parsed?.pluginSurfacesEnabled !== false,
+      postShotAutoCloseSeconds: normalizePostShotAutoCloseSeconds(parsed?.postShotAutoCloseSeconds),
     };
   } catch {
     return { ...DEFAULT_BAR_DISPLAY_PREFS };
@@ -61,6 +74,7 @@ export function saveBarDisplayPrefs(prefs: BarDisplayPrefs): void {
       JSON.stringify({
         ...prefs,
         uiScalePercent: clampUiScalePercent(prefs.uiScalePercent),
+        postShotAutoCloseSeconds: normalizePostShotAutoCloseSeconds(prefs.postShotAutoCloseSeconds),
       })
     );
     scheduleSettingsBundleSync();

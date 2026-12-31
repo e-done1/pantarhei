@@ -236,4 +236,24 @@ assert.ok(
   "App handleSteamConfigChange must resolve heaterMode/auto via resolveEffectiveSteamHeaterEnabled"
 );
 
+const refOverlaySrc = fs.readFileSync(
+  path.resolve(process.cwd(), "src/components/ReferenceOverlayControls.tsx"),
+  "utf8"
+);
+assert.ok(refOverlaySrc.includes("createPortal"), "RefPillAndPopover must render via portal");
+assert.ok(
+  refOverlaySrc.includes("computeRefPopoverPosition"),
+  "RefPillAndPopover must use computeRefPopoverPosition layout solver"
+);
+assert.ok(
+  refOverlaySrc.includes("data-ref-popover-bounds"),
+  "RefPillAndPopover must query enclosing data-ref-popover-bounds"
+);
+assert.ok(refOverlaySrc.includes("ref-popover-panel"), "RefPillAndPopover must expose ref-popover-panel testid");
+assert.equal(
+  refOverlaySrc.includes("absolute right-0 top-full"),
+  false,
+  "RefPillAndPopover must no longer use un-clamped absolute right-0 top-full positioning"
+);
+
 console.log("✅ audit_regression_fixes.test.ts passed!");

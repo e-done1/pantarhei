@@ -233,7 +233,11 @@ import {
   formatTimeAgo,
 } from "../types/maintenance.ts";
 import type { SetupAttentionIndicators } from "../types/setupProgress.ts";
-import type { BarDisplayPrefs } from "../utils/barAudioAndDisplay.ts";
+import {
+  POST_SHOT_AUTO_CLOSE_OPTIONS,
+  type BarDisplayPrefs,
+  type PostShotAutoCloseSeconds,
+} from "../utils/barAudioAndDisplay.ts";
 import type { StopPredictionStore } from "../utils/stopPrediction.ts";
 import { normalizeAppTheme, type AppTheme } from "../utils/themePalette.ts";
 import { BaristaAvatarBadge, resolveBaristaAvatarDataUrl } from "./BaristaAvatarBadge.tsx";
@@ -2654,6 +2658,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <option value="favorites_only">Favorites Only</option>
                     <option value="off">Hidden</option>
                   </select>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-decent-border/40">
+                  <div>
+                    <div className="font-semibold text-white">Post-Shot Summary Auto-Close</div>
+                    <div className="text-[11px] text-decent-muted">
+                      Auto-return to cockpit after a shot — always reachable via top-left QR card
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {POST_SHOT_AUTO_CLOSE_OPTIONS.map((secs: PostShotAutoCloseSeconds) => {
+                      const active = barDisplayPrefs.postShotAutoCloseSeconds === secs;
+                      return (
+                        <button
+                          key={secs}
+                          type="button"
+                          onClick={() =>
+                            onBarDisplayPrefsChange({
+                              ...barDisplayPrefs,
+                              postShotAutoCloseSeconds: secs,
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold border transition cursor-pointer ${
+                            active
+                              ? "bg-amber-500/25 border-amber-400/80 text-amber-200"
+                              : "bg-decent-dark/70 border-decent-border/60 text-slate-300 hover:text-white"
+                          }`}
+                        >
+                          {secs === 0 ? "Manual" : `${secs}s`}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-decent-border/40">

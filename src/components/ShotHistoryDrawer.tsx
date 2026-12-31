@@ -2300,7 +2300,10 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
                 </div>
               ) : selectedShot ? (
                 /* MODE 1: SINGLE-SHOT INSPECTOR */
-                <div className="flex-1 overflow-y-auto pr-1 space-y-2.5 min-h-0">
+                <div
+                  data-ref-popover-bounds="true"
+                  className="flex-1 overflow-y-auto pr-1 space-y-2.5 min-h-0"
+                >
                   {/* Shot Identity Header */}
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">

@@ -4,6 +4,13 @@ import path from "node:path";
 import test from "node:test";
 import { generateShotCardBlob } from "../src/services/shotCardGenerator.ts";
 import { buildShotCardFilename } from "../src/services/shotCardShare.ts";
+import {
+  DEFAULT_BAR_DISPLAY_PREFS,
+  POST_SHOT_AUTO_CLOSE_OPTIONS,
+  loadBarDisplayPrefs,
+  normalizePostShotAutoCloseSeconds,
+  saveBarDisplayPrefs,
+} from "../src/utils/barAudioAndDisplay.ts";
 import { DEFAULT_PNG_CARD_CONFIG } from "../src/types/pngCardConfig.ts";
 import type { TelemetryPoint } from "../src/services/telemetrySimulator.ts";
 
@@ -180,4 +187,43 @@ test("buildShotCardFilename formats <bean_name>_<dd>_<mm>_<yyyy>.png", () => {
     buildShotCardFilename("", new Date(2026, 5, 9).getTime()),
     "shot_09_06_2026.png"
   );
+});
+
+test("PostShotSummaryModal auto-close preference & countdown wiring", () => {
+  assert.equal(DEFAULT_BAR_DISPLAY_PREFS.postShotAutoCloseSeconds, 20);
+  assert.deepEqual(POST_SHOT_AUTO_CLOSE_OPTIONS, [15, 20, 30, 0]);
+  assert.equal(normalizePostShotAutoCloseSeconds(0), 0);
+  assert.equal(normalizePostShotAutoCloseSeconds(15), 15);
+  assert.equal(normalizePostShotAutoCloseSeconds(20), 20);
+  assert.equal(normalizePostShotAutoCloseSeconds(30), 30);
+  assert.equal(normalizePostShotAutoCloseSeconds(99), 20);
+  assert.equal(normalizePostShotAutoCloseSeconds("bad"), 20);
+
+  const prevLs = (globalThis as any).localStorage;
+  const store = new Map<string, string>();
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => store.set(k, v),
+    removeItem: (k: string) => store.delete(k),
+    clear: () => store.clear(),
+  };
+  try {
+    saveBarDisplayPrefs({ ...DEFAULT_BAR_DISPLAY_PREFS, postShotAutoCloseSeconds: 15 });
+    assert.equal(loadBarDisplayPrefs().postShotAutoCloseSeconds, 15);
+    saveBarDisplayPrefs({ ...DEFAULT_BAR_DISPLAY_PREFS, postShotAutoCloseSeconds: 0 });
+    assert.equal(loadBarDisplayPrefs().postShotAutoCloseSeconds, 0);
+  } finally {
+    (globalThis as any).localStorage = prevLs;
+  }
+
+  const root = process.cwd();
+  const modalSrc = fs.readFileSync(
+    path.join(root, "src/components/PostShotSummaryModal.tsx"),
+    "utf8"
+  );
+  const appSrc = fs.readFileSync(path.join(root, "src/App.tsx"), "utf8");
+  assert.equal(modalSrc.includes("autoCloseSeconds"), true);
+  assert.equal(modalSrc.includes("autoClosePaused"), true);
+  assert.equal(modalSrc.includes("post-shot-done-btn"), true);
+  assert.equal(appSrc.includes("summaryAutoCloseEnabled"), true);
 });

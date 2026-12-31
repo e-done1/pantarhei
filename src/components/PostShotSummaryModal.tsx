@@ -58,6 +58,7 @@ interface PostShotSummaryModalProps {
   isGoldenShot?: boolean;
   onToggleGoldenShot?: (next: boolean) => void;
   onClose: () => void;
+  autoCloseSeconds?: number;
   onUpdateShot?: (updated: { tds: number; ey: number; rating: number; tags: string[] }) => void;
   theme?: AppTheme;
   pngConfig?: PngCardConfig;
@@ -92,6 +93,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   isGoldenShot = false,
   onToggleGoldenShot,
   onClose,
+  autoCloseSeconds = 0,
   onUpdateShot,
   theme = "dark",
   pngConfig,
@@ -135,11 +137,16 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   const [cardDataUrl, setCardDataUrl] = useState<string>("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [openRulerKey, setOpenRulerKey] = useState<"tds" | "rating" | null>(null);
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(() =>
+    autoCloseSeconds > 0 ? Math.round(autoCloseSeconds) : 0
+  );
+  const [autoClosePaused, setAutoClosePaused] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastCanvasForceKeyRef = useRef("");
   const canvasRepaintTick = useCanvasRepaintSignal(canvasRef);
   const tdsAnchorRef = useRef<HTMLDivElement | null>(null);
   const ratingAnchorRef = useRef<HTMLDivElement | null>(null);
+  const handleCloseRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     setGatewayLocalIp(decaid.getGatewayLocalIp());
@@ -270,6 +277,47 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     }
     onClose();
   };
+  handleCloseRef.current = handleClose;
+
+  const pauseAutoClose = () => {
+    if (autoCloseSeconds > 0 && !autoClosePaused) {
+      setAutoClosePaused(true);
+    }
+  };
+
+  useEffect(() => {
+    setRemainingSeconds(autoCloseSeconds > 0 ? Math.round(autoCloseSeconds) : 0);
+    setAutoClosePaused(false);
+  }, [autoCloseSeconds, shotId, shotTimestamp]);
+
+  useEffect(() => {
+    if (autoCloseSeconds <= 0 || autoClosePaused) return;
+    let closeTimeout: number | null = null;
+    const interval = window.setInterval(() => {
+      setRemainingSeconds((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(interval);
+          closeTimeout = window.setTimeout(() => handleCloseRef.current(), 0);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => {
+      window.clearInterval(interval);
+      if (closeTimeout !== null) window.clearTimeout(closeTimeout);
+    };
+  }, [autoCloseSeconds, autoClosePaused, shotId, shotTimestamp]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        handleCloseRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   // Debounce-flush sensory edits so QR scans, Golden toggle & sudden GHC starts never lose them
   useEffect(() => {
@@ -645,8 +693,31 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 select-none">
-      <div className="w-[900px] max-w-[96vw] max-h-[94vh] overflow-y-auto rounded-3xl bg-decent-surface border border-decent-border shadow-2xl p-5 flex flex-col justify-between">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 select-none"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleClose();
+      }}
+    >
+      <div
+        data-ref-popover-bounds="true"
+        className="relative overflow-hidden w-[900px] max-w-[96vw] max-h-[94vh] overflow-y-auto rounded-3xl bg-decent-surface border border-decent-border shadow-2xl p-5 flex flex-col justify-between"
+        onPointerDown={pauseAutoClose}
+        onKeyDown={pauseAutoClose}
+      >
+        {autoCloseSeconds > 0 && !autoClosePaused && remainingSeconds > 0 && (
+          <div
+            aria-hidden="true"
+            className="absolute top-0 left-0 right-0 h-1 bg-slate-800/50 overflow-hidden"
+          >
+            <div
+              className="h-full bg-amber-400/80 transition-[width] duration-1000 ease-linear"
+              style={{
+                width: `${Math.max(0, Math.min(100, (remainingSeconds / autoCloseSeconds) * 100))}%`,
+              }}
+            />
+          </div>
+        )}
         {/* Top Section: Header + Core Metrics (Left) & Large Scannable QR (Top-Right) */}
         <div className="flex flex-col sm:flex-row items-stretch justify-between gap-3.5 border-b border-decent-border/60 pb-3">
           <div className="flex-1 min-w-0 flex flex-col justify-between gap-2.5">
@@ -694,10 +765,15 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
               </div>
               <button
                 type="button"
+                data-testid="post-shot-done-btn"
                 onClick={handleClose}
                 className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-xs flex items-center space-x-1.5 transition-all shadow-md active:scale-95 cursor-pointer shrink-0"
               >
-                <span>Done / Next Shot</span>
+                <span>
+                  {autoCloseSeconds > 0 && !autoClosePaused && remainingSeconds > 0
+                    ? `Done / Next Shot (${remainingSeconds}s)`
+                    : "Done / Next Shot"}
+                </span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>

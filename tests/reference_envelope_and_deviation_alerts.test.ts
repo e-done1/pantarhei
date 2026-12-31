@@ -7,6 +7,7 @@ import {
   REF_PRESET_THRESHOLDS,
   buildReferenceEnvelope,
   computeBollingerTunnelBounds,
+  computeRefPopoverPosition,
   detectReferenceDeviations,
   makeBeanProfileKey,
   normalizeRefAlertConfig,
@@ -315,5 +316,43 @@ const singleAutoEnv = buildReferenceEnvelope([hiRef1], [], { mode: "auto" });
 const singlePinnedEnv = buildReferenceEnvelope([hiRef1], [], { mode: "pinned" });
 assert.equal(shouldRenderReferenceTunnel(singleAutoEnv, DEFAULT_REF_ALERT_CONFIG, "live"), false);
 assert.equal(shouldRenderReferenceTunnel(singlePinnedEnv, DEFAULT_REF_ALERT_CONFIG, "live"), true);
+
+// 10. Clamped RefPillAndPopover layout keeps wrapped row-2 popovers strictly inside center pane
+const row2LeftBtn = computeRefPopoverPosition({
+  buttonRect: { left: 370, right: 440, top: 196, bottom: 218, width: 70 },
+  boundsRect: { left: 356, right: 1268, top: 110, bottom: 750 },
+  viewportWidth: 1280,
+  viewportHeight: 800,
+});
+assert.equal(row2LeftBtn.left, 366, "Row-2 left-edge button must clamp inside center pane left bound");
+assert.equal(row2LeftBtn.top, 224);
+assert.equal(row2LeftBtn.width, 320);
+
+const row1RightBtn = computeRefPopoverPosition({
+  buttonRect: { left: 1180, right: 1255, top: 168, bottom: 190, width: 75 },
+  boundsRect: { left: 356, right: 1268, top: 110, bottom: 750 },
+  viewportWidth: 1280,
+  viewportHeight: 800,
+});
+assert.equal(row1RightBtn.left, 938, "Right-edge button must clamp inside center pane right bound");
+assert.equal(row1RightBtn.left + row1RightBtn.width, 1258);
+
+const bottomBtn = computeRefPopoverPosition({
+  buttonRect: { left: 600, right: 675, top: 700, bottom: 722, width: 75 },
+  boundsRect: { left: 356, right: 1268, top: 110, bottom: 750 },
+  viewportWidth: 1280,
+  viewportHeight: 800,
+});
+assert.equal(bottomBtn.top, undefined, "Bottom trigger must flip popover above button");
+assert.equal(bottomBtn.bottom, 800 - 700 + 6);
+
+const narrowPane = computeRefPopoverPosition({
+  buttonRect: { left: 400, right: 470, top: 160, bottom: 182, width: 70 },
+  boundsRect: { left: 360, right: 620, top: 80, bottom: 540 },
+  viewportWidth: 640,
+  viewportHeight: 552,
+});
+assert.equal(narrowPane.width, 240, "Narrow container must shrink popover width to fit bounds");
+assert.equal(narrowPane.left, 370);
 
 console.log("✅ reference_envelope_and_deviation_alerts.test.ts passed!");
