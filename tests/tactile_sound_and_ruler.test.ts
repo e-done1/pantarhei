@@ -339,4 +339,9 @@ console.log("✅ All tactile sound, smart grind cluster & ruler math tests passe
   assert.ok(rulerSrc.includes("useCanvasRepaintSignal"), "TactileRulerSlider must wire useCanvasRepaintSignal");
   assert.ok(!rulerSrc.includes("rounded-t-[1px]"), "TactileRulerSlider must not render DOM tick divs");
   console.log("✅ TactileRulerSlider HiDPI canvas contract passed!");
+
+  const leftPaneSrc = fs.readFileSync(path.join(root, "src/components/LeftMenuPane.tsx"), "utf8");
+  assert.ok(leftPaneSrc.includes("isGrindFreeText"), "LeftMenuPane grind setting must avoid auto-opening OS keyboard");
+  assert.ok(leftPaneSrc.includes('onClick={() => toggleRuler("grind")}'), "Grind button must open tactile ruler directly");
+  console.log("✅ LeftMenuPane keyboard-free grind ruler trigger test passed!");
 }

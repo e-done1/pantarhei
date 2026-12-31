@@ -208,6 +208,7 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
   theme = "dark",
 }) => {
   const [openRulerKey, setOpenRulerKey] = useState<string | null>(null);
+  const [isGrindFreeText, setIsGrindFreeText] = useState(false);
   const doseAnchorRef = useRef<HTMLDivElement | null>(null);
   const yieldAnchorRef = useRef<HTMLDivElement | null>(null);
   const grindAnchorRef = useRef<HTMLDivElement | null>(null);
@@ -1117,14 +1118,48 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
                     ) : null}
                   </div>
                   <div className="flex items-center space-x-2">
-                    <input
-                      type="text"
-                      value={activeGrindSetting}
-                      onChange={(e) => onGrindSettingChange(e.target.value)}
-                      onFocus={() => setOpenRulerKey("grind")}
-                      placeholder="e.g. 5.2"
-                      className="flex-1 px-2.5 py-1 rounded-lg bg-decent-dark border border-decent-border text-xs font-mono font-bold text-white focus:outline-none focus:border-amber-400"
-                    />
+                    {isGrindFreeText ? (
+                      <input
+                        type="text"
+                        autoFocus
+                        value={activeGrindSetting}
+                        onChange={(e) => onGrindSettingChange(e.target.value)}
+                        onBlur={() => setIsGrindFreeText(false)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === "Escape") {
+                            setIsGrindFreeText(false);
+                          }
+                        }}
+                        placeholder="e.g. 5.2 or 4B"
+                        className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-decent-dark border border-amber-400 text-xs font-mono font-bold text-white focus:outline-none"
+                      />
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => toggleRuler("grind")}
+                          title="Tap to open smart grind ruler & keypad without OS keyboard"
+                          className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-decent-dark hover:bg-slate-800/80 border border-decent-border text-xs font-mono font-bold text-left cursor-pointer transition-colors"
+                        >
+                          {activeGrindSetting.trim() ? (
+                            <span className="text-white">{activeGrindSetting}</span>
+                          ) : (
+                            <span className="text-slate-500 font-normal">Tap to dial grind…</span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenRulerKey(null);
+                            setIsGrindFreeText(true);
+                          }}
+                          title="Type custom alphanumeric grind setting (opens keyboard)"
+                          className="px-2 py-1 rounded-lg bg-decent-dark hover:bg-slate-800 border border-decent-border text-[10px] font-mono text-slate-300 hover:text-amber-300 cursor-pointer shrink-0"
+                        >
+                          Abc
+                        </button>
+                      </>
+                    )}
                     {connectedGrinderName && activeGrindSetting.trim() && onSendGrindToConnectedGrinder && (
                       <button
                         type="button"
