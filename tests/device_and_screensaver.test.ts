@@ -11,6 +11,11 @@ import {
   type ScreensaverConfig,
 } from "../src/types/screensaver.ts";
 import {
+  createInitialScreensaverBubbles,
+  resolveScreensaverDriftSpeedPx,
+  stepScreensaverBubbles,
+} from "../src/utils/screensaverPhysics.ts";
+import {
   DEFAULT_OFFLINE_SCREENSAVER_IMAGES,
   loadScreensaverImages,
 } from "../src/services/screensaverImageStore.ts";
@@ -856,6 +861,78 @@ test("Canvas Repaint Recovery: dispatches wake signal and is wired into all 6 gr
   }
   assert.ok(ss.includes("screensaver-brand-bubble"), "ScreensaverOverlay must render separate cafe brand bubble");
   assert.ok(ss.includes("screensaver-brand-inline"), "ScreensaverOverlay must support combined cafe brand mode");
+  assert.ok(ss.includes("stepScreensaverBubbles"), "ScreensaverOverlay must drive 2D wall-bounce physics");
+
+  // 2D DVD-style wall-bounce physics checks
+  assert.ok(
+    resolveScreensaverDriftSpeedPx("slow") < resolveScreensaverDriftSpeedPx("medium") &&
+      resolveScreensaverDriftSpeedPx("medium") < resolveScreensaverDriftSpeedPx("dynamic"),
+    "Drift speeds must increase monotonically (slow < medium < dynamic)"
+  );
+
+  const testBounds = { minX: 16, minY: 16, maxX: 1000, maxY: 600 };
+  // All 4 wall reflections
+  const wallRight = [{ x: 895, y: 100, vx: 200, vy: 0, width: 100, height: 80 }];
+  stepScreensaverBubbles(wallRight, 0.05, testBounds, 16);
+  assert.equal(wallRight[0].x, 900);
+  assert.ok(wallRight[0].vx < 0, "Right wall must reverse vx");
+
+  const wallLeft = [{ x: 20, y: 100, vx: -200, vy: 0, width: 100, height: 80 }];
+  stepScreensaverBubbles(wallLeft, 0.05, testBounds, 16);
+  assert.equal(wallLeft[0].x, 16);
+  assert.ok(wallLeft[0].vx > 0, "Left wall must reverse vx");
+
+  const wallBottom = [{ x: 100, y: 515, vx: 0, vy: 200, width: 100, height: 80 }];
+  stepScreensaverBubbles(wallBottom, 0.05, testBounds, 16);
+  assert.equal(wallBottom[0].y, 520);
+  assert.ok(wallBottom[0].vy < 0, "Bottom wall must reverse vy");
+
+  const wallTop = [{ x: 100, y: 20, vx: 0, vy: -200, width: 100, height: 80 }];
+  stepScreensaverBubbles(wallTop, 0.05, testBounds, 16);
+  assert.equal(wallTop[0].y, 16);
+  assert.ok(wallTop[0].vy > 0, "Top wall must reverse vy");
+
+  // Elastic head-on collision keeps pair separated and reverses velocity
+  const pairCollide = [
+    { x: 300, y: 200, vx: 120, vy: 0, width: 100, height: 80 },
+    { x: 420, y: 200, vx: -120, vy: 0, width: 100, height: 80 },
+  ];
+  stepScreensaverBubbles(pairCollide, 0.05, testBounds, 16);
+  assert.ok(pairCollide[0].vx < 0 && pairCollide[1].vx > 0, "Colliding bubbles must bounce apart");
+  assert.ok(
+    pairCollide[1].x >= pairCollide[0].x + pairCollide[0].width,
+    "Colliding bubbles must not overlap after resolution"
+  );
+
+  // 500-step dual-bubble simulation: both X & Y move, strictly inside bounds, zero overlap
+  const sim = createInitialScreensaverBubbles({
+    bounds: testBounds,
+    driftSpeed: "dynamic",
+    clockWidth: 320,
+    clockHeight: 170,
+    includeBrand: true,
+    brandWidth: 300,
+    brandHeight: 96,
+  });
+  const initPos = sim.map((b) => ({ x: b.x, y: b.y }));
+  for (let step = 0; step < 500; step++) {
+    stepScreensaverBubbles(sim, 0.05, testBounds, 16);
+    for (const b of sim) {
+      assert.ok(b.x >= testBounds.minX - 0.1 && b.x + b.width <= testBounds.maxX + 0.1);
+      assert.ok(b.y >= testBounds.minY - 0.1 && b.y + b.height <= testBounds.maxY + 0.1);
+    }
+    const [a, b] = sim;
+    const overlaps =
+      a.x < b.x + b.width &&
+      a.x + a.width > b.x &&
+      a.y < b.y + b.height &&
+      a.y + a.height > b.y;
+    assert.equal(overlaps, false, `Bubbles overlapped at step ${step}`);
+  }
+  assert.notEqual(Math.round(sim[0].x), Math.round(initPos[0].x), "Clock must move on X");
+  assert.notEqual(Math.round(sim[0].y), Math.round(initPos[0].y), "Clock must move on Y");
+  assert.notEqual(Math.round(sim[1].x), Math.round(initPos[1].x), "Brand must move on X");
+  assert.notEqual(Math.round(sim[1].y), Math.round(initPos[1].y), "Brand must move on Y");
   const app = fs.readFileSync(path.join(root, "src/App.tsx"), "utf8");
   assert.ok(
     app.includes("cafeHeader={headerConfig}"),

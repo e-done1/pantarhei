@@ -3288,9 +3288,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange={(e) => updateScreensaver({ antiBurnInDrift: e.target.checked })}
                       className="rounded bg-decent-dark border-decent-border text-sky-500"
                     />
-                    <span className="text-xs text-white">Quadrant Drift</span>
+                    <span className="text-xs text-white">Wall-Bounce Drift</span>
                   </label>
                 </div>
+
+                {screensaver.antiBurnInDrift && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold text-white">Drift Speed</div>
+                      <div className="text-[10.5px] text-decent-muted">
+                        Diagonal bounce speed across X &amp; Y walls
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {(["slow", "medium", "dynamic"] as const).map((spd) => (
+                        <button
+                          key={spd}
+                          type="button"
+                          onClick={() => updateScreensaver({ driftSpeed: spd })}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold capitalize transition-all cursor-pointer ${
+                            screensaver.driftSpeed === spd
+                              ? "bg-sky-500/25 border-sky-400 text-sky-200 font-bold"
+                              : "bg-decent-dark border-decent-border text-decent-muted hover:text-white"
+                          }`}
+                        >
+                          {spd}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Per-Section Color Pickers */}
                 <div>

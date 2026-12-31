@@ -3,9 +3,13 @@ import { Coffee } from "lucide-react";
 import type { CafeHeaderConfig } from "../types/header.ts";
 import {
   normalizeScreensaverCafeBrandMode,
-  resolveScreensaverBrandQuadrant,
   type ScreensaverConfig,
 } from "../types/screensaver.ts";
+import {
+  createInitialScreensaverBubbles,
+  stepScreensaverBubbles,
+  type FloatingBubbleBody,
+} from "../utils/screensaverPhysics.ts";
 import {
   loadScreensaverImages,
   DEFAULT_OFFLINE_SCREENSAVER_IMAGES,
@@ -51,8 +55,9 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
     });
   }, [isActive, config.imageFolder, config.shuffle]);
 
-  // Anti-burn-in quadrant position (0: top-left, 1: top-right, 2: bottom-right, 3: bottom-left)
-  const [quadrant, setQuadrant] = useState(0);
+  const brandMode = normalizeScreensaverCafeBrandMode(config.cafeBrandMode);
+  const clockBubbleRef = useRef<HTMLDivElement | null>(null);
+  const brandBubbleRef = useRef<HTMLDivElement | null>(null);
 
   const lastActivityRef = useRef<number>(Date.now());
   const wakingLockRef = useRef<boolean>(false);
@@ -247,23 +252,92 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
     return () => clearInterval(timer);
   }, [isActive, config.slideshowIntervalSeconds, imagePool.length]);
 
-  // Anti-burn-in drifting clock across quadrants
+  // Smooth 60fps DVD-style 2D wall-bounce movement (both X & Y axes + elastic pair collisions)
   useEffect(() => {
-    if (!isActive || !config.antiBurnInDrift) return;
+    if (!isActive || !config.antiBurnInDrift || typeof window === "undefined") return;
 
-    const driftMs =
-      config.driftSpeed === "slow"
-        ? 35000
-        : config.driftSpeed === "medium"
-        ? 20000
-        : 12000;
+    const getBounds = () => ({
+      minX: 16,
+      minY: 16,
+      maxX: Math.max(240, window.innerWidth - 16),
+      maxY: Math.max(200, window.innerHeight - 54),
+    });
 
-    const driftInterval = setInterval(() => {
-      setQuadrant((prev) => (prev + 1) % 4);
-    }, driftMs);
+    const clockEl = clockBubbleRef.current;
+    const brandEl = brandMode === "separate" ? brandBubbleRef.current : null;
+    const bodies: FloatingBubbleBody[] = createInitialScreensaverBubbles({
+      bounds: getBounds(),
+      driftSpeed: config.driftSpeed,
+      clockWidth: clockEl?.offsetWidth || 320,
+      clockHeight: clockEl?.offsetHeight || 170,
+      includeBrand: brandMode === "separate",
+      brandWidth: brandEl?.offsetWidth || 340,
+      brandHeight: brandEl?.offsetHeight || 96,
+    });
 
-    return () => clearInterval(driftInterval);
-  }, [isActive, config.antiBurnInDrift, config.driftSpeed]);
+    const applyTransforms = () => {
+      if (clockBubbleRef.current && bodies[0]) {
+        clockBubbleRef.current.style.transform = `translate3d(${bodies[0].x.toFixed(1)}px, ${bodies[0].y.toFixed(1)}px, 0)`;
+      }
+      if (brandBubbleRef.current && bodies[1]) {
+        brandBubbleRef.current.style.transform = `translate3d(${bodies[1].x.toFixed(1)}px, ${bodies[1].y.toFixed(1)}px, 0)`;
+      }
+    };
+
+    // Synchronous initial placement so frame 0 never flashes at (0, 0)
+    applyTransforms();
+
+    let rafId = 0;
+    let lastTs = performance.now();
+    let disposed = false;
+
+    const tick = (nowTs: number) => {
+      if (disposed) return;
+      if (document.hidden) {
+        lastTs = nowTs;
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+      const dt = Math.min(0.05, Math.max(0, (nowTs - lastTs) / 1000));
+      lastTs = nowTs;
+
+      if (clockBubbleRef.current && bodies[0]) {
+        const w = clockBubbleRef.current.offsetWidth;
+        const h = clockBubbleRef.current.offsetHeight;
+        if (w > 0) bodies[0].width = w;
+        if (h > 0) bodies[0].height = h;
+      }
+      if (brandBubbleRef.current && bodies[1]) {
+        const w = brandBubbleRef.current.offsetWidth;
+        const h = brandBubbleRef.current.offsetHeight;
+        if (w > 0) bodies[1].width = w;
+        if (h > 0) bodies[1].height = h;
+      }
+
+      stepScreensaverBubbles(bodies, dt, getBounds(), 16);
+      applyTransforms();
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const onResize = () => {
+      stepScreensaverBubbles(bodies, 0, getBounds(), 16);
+      applyTransforms();
+    };
+    const onVisibility = () => {
+      lastTs = performance.now();
+    };
+
+    window.addEventListener("resize", onResize);
+    document.addEventListener("visibilitychange", onVisibility);
+    rafId = requestAnimationFrame(tick);
+
+    return () => {
+      disposed = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [isActive, config.antiBurnInDrift, config.driftSpeed, brandMode]);
 
   if (config.nativeAndroidScreensaver || !isActive) return null;
 
@@ -279,20 +353,6 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
 
   const currentImg = imagePool[currentImageIndex % imagePool.length] || DEFAULT_OFFLINE_SCREENSAVER_IMAGES[0];
 
-  // Quadrant coordinates for smooth anti-burn-in drift
-  const quadrantStyles: React.CSSProperties[] = [
-    { top: "12%", left: "10%", right: "auto", bottom: "auto" },    // 0: top-left
-    { top: "12%", right: "10%", left: "auto", bottom: "auto" },   // 1: top-right
-    { bottom: "14%", right: "10%", left: "auto", top: "auto" },   // 2: bottom-right
-    { bottom: "14%", left: "10%", right: "auto", top: "auto" },   // 3: bottom-left
-  ];
-
-  const currentClockStyle = config.antiBurnInDrift
-    ? quadrantStyles[quadrant]
-    : { top: "50%", left: "50%", transform: "translate(-50%, -50%)" };
-
-  const brandMode = normalizeScreensaverCafeBrandMode(config.cafeBrandMode);
-  const brandQuadrant = resolveScreensaverBrandQuadrant(quadrant);
   const hasCustomTitle = Boolean(cafeHeader?.text?.trim());
   const brandTitle = cafeHeader?.text?.trim() || "Panta Rhei";
   const brandSubtitle =
@@ -339,7 +399,7 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
 
   const clockCardContent = (
     <div
-      className="animate-screensaver-hover p-6 rounded-3xl bg-black/75 border border-white/10 shadow-2xl flex flex-col max-w-[82vw]"
+      className="p-6 rounded-3xl bg-black/75 border border-white/10 shadow-2xl flex flex-col max-w-[82vw]"
       style={{ fontFamily: config.fontFamily || "monospace" }}
     >
       {brandMode === "combined" && brandContent(true)}
@@ -372,10 +432,7 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
   );
 
   const separateBrandCardContent = (
-    <div
-      className="animate-screensaver-hover px-6 py-5 rounded-3xl bg-black/75 border border-white/10 shadow-2xl max-w-[42vw] min-w-[240px]"
-      style={{ animationDelay: "-3.5s" }}
-    >
+    <div className="px-6 py-5 rounded-3xl bg-black/75 border border-white/10 shadow-2xl max-w-[42vw] min-w-[240px]">
       {brandContent(false)}
     </div>
   );
@@ -411,28 +468,28 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-black/70 pointer-events-none" />
 
       {/* Floating Anti-Burn-In Bubbles */}
-      {brandMode === "separate" && !config.antiBurnInDrift ? (
-        <div
-          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-5 max-w-[92vw]"
-        >
-          <div data-testid="screensaver-brand-bubble">{separateBrandCardContent}</div>
+      {!config.antiBurnInDrift ? (
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-5 max-w-[92vw]">
+          {brandMode === "separate" && (
+            <div data-testid="screensaver-brand-bubble">{separateBrandCardContent}</div>
+          )}
           <div data-testid="screensaver-clock-bubble">{clockCardContent}</div>
         </div>
       ) : (
         <>
           <div
+            ref={clockBubbleRef}
             data-testid="screensaver-clock-bubble"
-            className="absolute transition-all duration-1000 ease-in-out"
-            style={currentClockStyle}
+            className="absolute top-0 left-0 will-change-transform"
           >
             {clockCardContent}
           </div>
 
           {brandMode === "separate" && (
             <div
+              ref={brandBubbleRef}
               data-testid="screensaver-brand-bubble"
-              className="absolute transition-all duration-1000 ease-in-out"
-              style={quadrantStyles[brandQuadrant]}
+              className="absolute top-0 left-0 will-change-transform"
             >
               {separateBrandCardContent}
             </div>
