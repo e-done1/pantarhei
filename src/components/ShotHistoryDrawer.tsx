@@ -56,6 +56,7 @@ import {
   detectReferenceDeviations,
   drawReferenceEnvelopeOnCanvas,
   resolveReferenceShots,
+  shouldRenderReferenceTunnel,
   type PinnedReferenceRegistry,
   type ReferenceAlertConfig,
   type ReferenceDeviationAlert,
@@ -648,6 +649,10 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     if (!effectiveRefConfig.enabled || !selectedShot?.telemetry?.length) return [];
     return detectReferenceDeviations(selectedShot.telemetry, inspectRefEnvelope, effectiveRefConfig);
   }, [effectiveRefConfig, selectedShot?.telemetry, inspectRefEnvelope]);
+  const showInspectTunnel = useMemo(
+    () => shouldRenderReferenceTunnel(inspectRefEnvelope, effectiveRefConfig, "static"),
+    [inspectRefEnvelope, effectiveRefConfig]
+  );
 
   useEffect(() => {
     setActiveRefAlert(null);
@@ -962,18 +967,26 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
       ctx.restore();
     }
 
-    // Optional Reference Envelope Band + Faint Curves (behind primary trace)
-    if (showRefOverlay && inspectRefEnvelope) {
+    // Bollinger Guardrail Tunnel + Optional Faint Reference Curves (behind primary trace)
+    if (inspectRefEnvelope && (showRefOverlay || showInspectTunnel)) {
       drawReferenceEnvelopeOnCanvas(ctx, inspectRefEnvelope, {
+        config: effectiveRefConfig,
         getX: toX,
         getYPressure: toYP,
         getYFlow: toYF,
+        getYWeight: toYW,
         showPressure: inspectVisibility.pressure,
         showFlow: inspectVisibility.waterFlow,
+        showWeightFlow: inspectVisibility.weightFlow,
+        showWeight: inspectVisibility.weight,
+        showTunnel: showInspectTunnel || showRefOverlay,
+        showRefCurves: showRefOverlay,
         theme,
         padLeft,
+        padTop,
         plotW,
-        activeAlert: activeRefAlert,
+        plotH,
+        activeAlert: showRefOverlay ? activeRefAlert : null,
       });
     }
 
@@ -1071,6 +1084,8 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
     inspectingStepExits,
     inspectScrubTime,
     showRefOverlay,
+    showInspectTunnel,
+    effectiveRefConfig,
     inspectRefEnvelope,
     activeRefAlert,
     selectedInspectTrigger,

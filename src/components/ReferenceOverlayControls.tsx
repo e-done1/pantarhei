@@ -135,7 +135,7 @@ export const RefPillAndPopover: React.FC<RefPillAndPopoverProps> = ({
         type="button"
         onClick={() => setIsOpen((v) => !v)}
         className={`flex items-center space-x-1 px-1.5 sm:px-2 py-0.5 rounded-md border font-mono text-[9px] sm:text-[10px] transition-all cursor-pointer shrink-0 ${
-          showOverlay
+          showOverlay || (config.enabled && config.showTunnelOnStatic && hasRefs)
             ? isLight
               ? "bg-amber-100 border-amber-500 text-amber-900 font-bold shadow-sm"
               : "bg-amber-500/25 border-amber-400 text-amber-200 font-bold shadow-sm"
@@ -147,7 +147,7 @@ export const RefPillAndPopover: React.FC<RefPillAndPopoverProps> = ({
             ? "bg-white border-slate-300 text-slate-600 hover:border-slate-400"
             : "bg-decent-surface border-decent-border/60 text-decent-muted hover:text-slate-200"
         }`}
-        title="Configure reference shots & % deviation thresholds"
+        title="Configure reference shots, guardrail tunnels & % deviation thresholds"
       >
         <Layers className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
         <span>Refs ({resolution.refShots.length})</span>
@@ -156,7 +156,7 @@ export const RefPillAndPopover: React.FC<RefPillAndPopoverProps> = ({
             {alertCount}
           </span>
         )}
-        {showOverlay ? (
+        {showOverlay || (config.enabled && config.showTunnelOnStatic && hasRefs) ? (
           <Eye className="w-2.5 h-2.5 opacity-80" />
         ) : (
           <EyeOff className="w-2.5 h-2.5 opacity-60" />
@@ -228,10 +228,49 @@ export const RefPillAndPopover: React.FC<RefPillAndPopoverProps> = ({
                   ? "bg-slate-100 border-slate-300 text-slate-700"
                   : "bg-slate-900 border-slate-700 text-slate-300"
               }`}
+              title="Overlay individual reference shot curves and diagnostic summary bar"
             >
               {showOverlay ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-              <span>{showOverlay ? "Hide Band" : "Show Band"}</span>
+              <span>{showOverlay ? "Hide Ref Curves" : "Show Ref Curves"}</span>
             </button>
+            {onUpdateConfig && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateConfig({ ...config, showTunnelOnLive: !config.showTunnelOnLive })
+                  }
+                  className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 cursor-pointer ${
+                    config.showTunnelOnLive
+                      ? "bg-emerald-500/20 border-emerald-500/60 text-emerald-500"
+                      : isLight
+                      ? "bg-slate-100 border-slate-300 text-slate-500"
+                      : "bg-slate-900 border-slate-700 text-slate-400"
+                  }`}
+                  title="Show Bollinger guardrail tunnel on Live extraction graph"
+                >
+                  <Layers className="w-3 h-3" />
+                  <span>Live Tunnel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateConfig({ ...config, showTunnelOnStatic: !config.showTunnelOnStatic })
+                  }
+                  className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 cursor-pointer ${
+                    config.showTunnelOnStatic
+                      ? "bg-emerald-500/20 border-emerald-500/60 text-emerald-500"
+                      : isLight
+                      ? "bg-slate-100 border-slate-300 text-slate-500"
+                      : "bg-slate-900 border-slate-700 text-slate-400"
+                  }`}
+                  title="Show Bollinger guardrail tunnel on static shot graphs"
+                >
+                  <Layers className="w-3 h-3" />
+                  <span>Static Tunnel</span>
+                </button>
+              </>
+            )}
             {onUpdateConfig && (
               <button
                 type="button"

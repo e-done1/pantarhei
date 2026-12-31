@@ -6095,6 +6095,7 @@ export function App() {
           goldenShot={activeGoldenShot}
           allShots={shots}
           refAlertConfig={refAlertConfig}
+          onUpdateRefAlertConfig={handleUpdateRefAlertConfig}
           pinnedRefRegistry={pinnedRefRegistry}
           isSimplicityMode={isSimplicityMode}
           theme={theme}

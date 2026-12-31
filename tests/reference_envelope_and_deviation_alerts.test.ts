@@ -6,10 +6,12 @@ import {
   DEFAULT_REF_ALERT_CONFIG,
   REF_PRESET_THRESHOLDS,
   buildReferenceEnvelope,
+  computeBollingerTunnelBounds,
   detectReferenceDeviations,
   makeBeanProfileKey,
   normalizeRefAlertConfig,
   resolveReferenceShots,
+  shouldRenderReferenceTunnel,
   type PinnedReferenceRegistry,
 } from "../src/utils/referenceEnvelope.ts";
 
@@ -231,5 +233,82 @@ assert.deepEqual(
   ["p1", "p2"],
   "Pinned registry must override auto selection"
 );
+
+// 9. Bollinger tunnel defaults, bounds math & visibility gating
+assert.equal(DEFAULT_REF_ALERT_CONFIG.showTunnelOnLive, true);
+assert.equal(DEFAULT_REF_ALERT_CONFIG.showTunnelOnStatic, true);
+const tunnelOffCfg = normalizeRefAlertConfig({ showTunnelOnLive: false, showTunnelOnStatic: false });
+assert.equal(tunnelOffCfg.showTunnelOnLive, false);
+assert.equal(tunnelOffCfg.showTunnelOnStatic, false);
+const tunnelDefaultCfg = normalizeRefAlertConfig({});
+assert.equal(tunnelDefaultCfg.showTunnelOnLive, true);
+assert.equal(tunnelDefaultCfg.showTunnelOnStatic, true);
+
+// Envelope populates weightFlow & weight stats
+const envWithWf = buildReferenceEnvelope([hiRef1, hiRef2], [], { mode: "auto" });
+assert.ok(envWithWf && envWithWf.bins.length > 0);
+const midBin = envWithWf.bins.find((b) => b.timeSeconds >= 10 && b.wfMed > 0);
+assert.ok(midBin, "Expected a post-first-drop bin with positive wfMed");
+assert.ok(midBin.wfMax >= midBin.wfMed && midBin.wfMed >= midBin.wfMin);
+assert.ok(midBin.wMax >= midBin.wMed && midBin.wMed >= midBin.wMin);
+
+// Proportional scaling: 2 bar vs 8 bar tunnel half-width
+const lowBarBin = {
+  timeSeconds: 10,
+  pMin: 2, pMax: 2, pMed: 2,
+  fMin: 2, fMax: 2, fMed: 2,
+  wfMin: 1.5, wfMax: 1.5, wfMed: 1.5,
+  wMin: 12, wMax: 12, wMed: 12,
+  count: 2,
+};
+const highBarBin = {
+  ...lowBarBin,
+  pMin: 8, pMax: 8, pMed: 8,
+};
+const lowB = computeBollingerTunnelBounds(lowBarBin, DEFAULT_REF_ALERT_CONFIG);
+const highB = computeBollingerTunnelBounds(highBarBin, DEFAULT_REF_ALERT_CONFIG);
+const lowWidthP = lowB.pressure.high - lowB.pressure.low;
+const highWidthP = highB.pressure.high - highB.pressure.low;
+assert.ok(Math.abs(lowWidthP - 2 * 2 * 0.12) < 0.001, `Expected 2b tunnel width ~0.48, got ${lowWidthP}`);
+assert.ok(Math.abs(highWidthP - 2 * 8 * 0.12) < 0.001, `Expected 8b tunnel width ~1.92, got ${highWidthP}`);
+assert.ok(highWidthP > lowWidthP * 3.5, "8 bar tunnel must scale proportionally wider than 2 bar tunnel");
+assert.ok(lowB.flow.high > lowB.flow.coreHigh && lowB.flow.low < lowB.flow.coreLow);
+assert.ok(lowB.weightFlow.high > lowB.weightFlow.coreHigh && lowB.weightFlow.low < lowB.weightFlow.coreLow);
+assert.ok(lowB.weight.high > lowB.weight.coreHigh && lowB.weight.low < lowB.weight.coreLow);
+
+// Non-negative lower clamping & single pinned ref produces non-zero tunnel
+const nearZeroBin = {
+  ...lowBarBin,
+  pMin: 0.05, pMax: 0.05, pMed: 0.05,
+  fMin: 0.05, fMax: 0.05, fMed: 0.05,
+  wfMin: 0, wfMax: 0, wfMed: 0,
+  wMin: 0, wMax: 0, wMed: 0,
+};
+const nearZeroB = computeBollingerTunnelBounds(nearZeroBin, DEFAULT_REF_ALERT_CONFIG);
+assert.equal(nearZeroB.pressure.low, 0);
+assert.ok(nearZeroB.pressure.high >= 0.169, `Expected >= 0.17 (within float eps), got ${nearZeroB.pressure.high}`);
+assert.equal(nearZeroB.flow.low, 0);
+assert.equal(nearZeroB.weightFlow.low, 0);
+assert.equal(nearZeroB.weight.low, 0);
+
+// shouldRenderReferenceTunnel gating rules
+assert.equal(shouldRenderReferenceTunnel(envWithWf, DEFAULT_REF_ALERT_CONFIG, "live"), true);
+assert.equal(shouldRenderReferenceTunnel(envWithWf, DEFAULT_REF_ALERT_CONFIG, "static"), true);
+assert.equal(
+  shouldRenderReferenceTunnel(envWithWf, normalizeRefAlertConfig({ enabled: false }), "live"),
+  false
+);
+assert.equal(
+  shouldRenderReferenceTunnel(envWithWf, normalizeRefAlertConfig({ showTunnelOnLive: false }), "live"),
+  false
+);
+assert.equal(
+  shouldRenderReferenceTunnel(envWithWf, normalizeRefAlertConfig({ showTunnelOnLive: false }), "static"),
+  true
+);
+const singleAutoEnv = buildReferenceEnvelope([hiRef1], [], { mode: "auto" });
+const singlePinnedEnv = buildReferenceEnvelope([hiRef1], [], { mode: "pinned" });
+assert.equal(shouldRenderReferenceTunnel(singleAutoEnv, DEFAULT_REF_ALERT_CONFIG, "live"), false);
+assert.equal(shouldRenderReferenceTunnel(singlePinnedEnv, DEFAULT_REF_ALERT_CONFIG, "live"), true);
 
 console.log("✅ reference_envelope_and_deviation_alerts.test.ts passed!");

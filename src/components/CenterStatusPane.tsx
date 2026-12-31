@@ -56,6 +56,7 @@ import {
   detectReferenceDeviations,
   drawReferenceEnvelopeOnCanvas,
   resolveReferenceShots,
+  shouldRenderReferenceTunnel,
   type PinnedReferenceRegistry,
   type ReferenceAlertConfig,
   type ReferenceDeviationAlert,
@@ -283,6 +284,10 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
     if (isSimplicityMode || !effectiveRefConfig.enabled || lastShotHistory.length < 5) return [];
     return detectReferenceDeviations(lastShotHistory, refEnvelope, effectiveRefConfig);
   }, [isSimplicityMode, effectiveRefConfig, lastShotHistory, refEnvelope]);
+  const showStaticTunnel = React.useMemo(
+    () => !isSimplicityMode && shouldRenderReferenceTunnel(refEnvelope, effectiveRefConfig, "static"),
+    [isSimplicityMode, refEnvelope, effectiveRefConfig]
+  );
 
   // Reset active overlay alert when shot changes
   useEffect(() => {
@@ -566,18 +571,26 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       );
     }
 
-    // 3.9 Optional Reference Envelope Band + Faint Curves (behind primary curves)
-    if (showRefOverlay && refEnvelope) {
+    // 3.9 Bollinger Guardrail Tunnel + Optional Faint Reference Curves (behind primary curves)
+    if (refEnvelope && (showRefOverlay || showStaticTunnel)) {
       drawReferenceEnvelopeOnCanvas(ctx, refEnvelope, {
+        config: effectiveRefConfig,
         getX,
         getYPressure,
         getYFlow,
+        getYWeight,
         showPressure: visibility.pressure,
         showFlow: visibility.waterFlow,
+        showWeightFlow: visibility.weightFlow,
+        showWeight: visibility.weight,
+        showTunnel: showStaticTunnel || showRefOverlay,
+        showRefCurves: showRefOverlay,
         theme,
         padLeft,
+        padTop,
         plotW,
-        activeAlert: activeRefAlert,
+        plotH,
+        activeAlert: showRefOverlay ? activeRefAlert : null,
       });
     }
 
@@ -837,7 +850,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       ctx.textBaseline = "middle";
       ctx.fillText("Cockpit Standby · Telemetry live · Ready to brew", padLeft + plotW / 2, padTop + plotH / 2);
     }
-  }, [lastShotHistory, lastShotSummary, visibility, stepMarkers, hoveredPoint, dRdtSeries, channelingEvents, canvasSize, theme, showRefOverlay, refEnvelope, activeRefAlert, selectedTrigger, showStepTriggers, isSimplicityMode, canvasRepaintTick]);
+  }, [lastShotHistory, lastShotSummary, visibility, stepMarkers, hoveredPoint, dRdtSeries, channelingEvents, canvasSize, theme, showRefOverlay, showStaticTunnel, effectiveRefConfig, refEnvelope, activeRefAlert, selectedTrigger, showStepTriggers, isSimplicityMode, canvasRepaintTick]);
 
   // Pointer & Touch Handlers for Non-Obscured Continuous Graph Scrubbing
   const handlePointerInteraction = (clientX: number) => {

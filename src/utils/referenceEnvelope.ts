@@ -31,6 +31,10 @@ export interface ReferenceAlertConfig {
   liveSoundEnabled: boolean;
   /** Maximum reference shots in the envelope (1–3). */
   maxRefs: number;
+  /** Render reduced-opacity Bollinger-style guardrail tunnel on the live shot graph. */
+  showTunnelOnLive: boolean;
+  /** Render reduced-opacity Bollinger-style guardrail tunnel on static shot graphs. */
+  showTunnelOnStatic: boolean;
 }
 
 export interface PinnedReferenceEntry {
@@ -58,6 +62,8 @@ export const DEFAULT_REF_ALERT_CONFIG: ReferenceAlertConfig = {
   minDurationSeconds: 0.8,
   liveSoundEnabled: true,
   maxRefs: 3,
+  showTunnelOnLive: true,
+  showTunnelOnStatic: true,
 };
 
 export const REF_ALERT_CONFIG_STORAGE_KEY = "pantarhei_ref_alert_config_v1";
@@ -132,6 +138,14 @@ export function normalizeRefAlertConfig(raw?: Partial<ReferenceAlertConfig> | nu
         ? src.liveSoundEnabled
         : DEFAULT_REF_ALERT_CONFIG.liveSoundEnabled,
     maxRefs,
+    showTunnelOnLive:
+      typeof src.showTunnelOnLive === "boolean"
+        ? src.showTunnelOnLive
+        : DEFAULT_REF_ALERT_CONFIG.showTunnelOnLive,
+    showTunnelOnStatic:
+      typeof src.showTunnelOnStatic === "boolean"
+        ? src.showTunnelOnStatic
+        : DEFAULT_REF_ALERT_CONFIG.showTunnelOnStatic,
   };
 }
 
@@ -310,10 +324,93 @@ export interface EnvelopeBin {
   fMin: number;
   fMax: number;
   fMed: number;
+  wfMin: number;
+  wfMax: number;
+  wfMed: number;
   wMin: number;
   wMax: number;
   wMed: number;
   count: number;
+}
+
+export interface BollingerChannelBounds {
+  low: number;
+  high: number;
+  coreLow: number;
+  coreHigh: number;
+  mid: number;
+}
+
+export interface BollingerTunnelBounds {
+  pressure: BollingerChannelBounds;
+  flow: BollingerChannelBounds;
+  weightFlow: BollingerChannelBounds;
+  weight: BollingerChannelBounds;
+}
+
+/**
+ * Computes proportional Bollinger-style guardrail bounds around each envelope bin
+ * using the exact same % threshold + noise-floor math as `detectReferenceDeviations`.
+ */
+export function computeBollingerTunnelBounds(
+  bin: EnvelopeBin,
+  config: ReferenceAlertConfig
+): BollingerTunnelBounds {
+  const tolP = Math.max(
+    MIN_ABS_PRESSURE_GUARD,
+    Math.max(PRESSURE_FLOOR, bin.pMed) * (config.pressurePct / 100)
+  );
+  const tolF = Math.max(
+    MIN_ABS_FLOW_GUARD,
+    Math.max(FLOW_FLOOR, bin.fMed) * (config.flowPct / 100)
+  );
+  const tolWf = Math.max(
+    MIN_ABS_FLOW_GUARD,
+    Math.max(FLOW_FLOOR, bin.wfMed) * (config.flowPct / 100)
+  );
+  const tolW = Math.max(0.5, Math.max(1.0, bin.wMed) * (config.flowPct / 100));
+
+  return {
+    pressure: {
+      low: Math.max(0, bin.pMin - tolP),
+      high: bin.pMax + tolP,
+      coreLow: bin.pMin,
+      coreHigh: bin.pMax,
+      mid: bin.pMed,
+    },
+    flow: {
+      low: Math.max(0, bin.fMin - tolF),
+      high: bin.fMax + tolF,
+      coreLow: bin.fMin,
+      coreHigh: bin.fMax,
+      mid: bin.fMed,
+    },
+    weightFlow: {
+      low: Math.max(0, bin.wfMin - tolWf),
+      high: bin.wfMax + tolWf,
+      coreLow: bin.wfMin,
+      coreHigh: bin.wfMax,
+      mid: bin.wfMed,
+    },
+    weight: {
+      low: Math.max(0, bin.wMin - tolW),
+      high: bin.wMax + tolW,
+      coreLow: bin.wMin,
+      coreHigh: bin.wMax,
+      mid: bin.wMed,
+    },
+  };
+}
+
+export function shouldRenderReferenceTunnel(
+  envelope: ReferenceEnvelope | null,
+  config: ReferenceAlertConfig,
+  mode: "live" | "static"
+): boolean {
+  if (!envelope || envelope.bins.length < 2 || !config.enabled) return false;
+  const enabledForMode = mode === "live" ? config.showTunnelOnLive : config.showTunnelOnStatic;
+  if (!enabledForMode) return false;
+  return envelope.mode === "pinned" || envelope.refCount >= 2;
 }
 
 export interface ShiftedReferenceCurve {
@@ -389,12 +486,14 @@ export function buildReferenceEnvelope(
     const roundedT = Number(t.toFixed(2));
     const ps: number[] = [];
     const fs: number[] = [];
+    const wfs: number[] = [];
     const ws: number[] = [];
     for (const curve of shiftedRefCurves) {
       const sample = sampleAlignedPointAt(curve.points, roundedT);
       if (!sample) continue;
       ps.push(sample.pressure);
       fs.push(sample.flow);
+      wfs.push(safeNum(sample.weightFlow));
       ws.push(sample.weight);
     }
     if (ps.length === 0) continue;
@@ -406,6 +505,9 @@ export function buildReferenceEnvelope(
       fMin: Math.min(...fs),
       fMax: Math.max(...fs),
       fMed: median(fs),
+      wfMin: Math.min(...wfs),
+      wfMax: Math.max(...wfs),
+      wfMed: median(wfs),
       wMin: Math.min(...ws),
       wMax: Math.max(...ws),
       wMed: median(ws),
@@ -625,33 +727,50 @@ export function detectReferenceDeviations(
 }
 
 /**
- * Renders the translucent min–max envelope band, dotted band bounds, and faint
- * individual reference curves behind the primary shot trace on any 2D canvas.
+ * Renders the translucent Bollinger-style guardrail tunnel (using the active ±%
+ * deviation thresholds), inner ref spread band, dotted median spine, and optional
+ * faint individual reference curves behind the primary shot trace on any 2D canvas.
  */
 export function drawReferenceEnvelopeOnCanvas(
   ctx: CanvasRenderingContext2D,
   envelope: ReferenceEnvelope,
   options: {
+    config?: ReferenceAlertConfig;
     getX: (timeSeconds: number) => number;
     getYPressure: (pressure: number) => number;
     getYFlow: (flow: number) => number;
+    getYWeight?: (weight: number) => number;
     showPressure: boolean;
     showFlow: boolean;
+    showWeightFlow?: boolean;
+    showWeight?: boolean;
+    showTunnel?: boolean;
+    showRefCurves?: boolean;
     theme: AppTheme;
     padLeft: number;
+    padTop?: number;
     plotW: number;
+    plotH?: number;
     activeAlert?: ReferenceDeviationAlert | null;
   }
 ): void {
   const {
+    config = DEFAULT_REF_ALERT_CONFIG,
     getX,
     getYPressure,
     getYFlow,
+    getYWeight,
     showPressure,
     showFlow,
+    showWeightFlow = false,
+    showWeight = false,
+    showTunnel = true,
+    showRefCurves = true,
     theme,
     padLeft,
+    padTop = 0,
     plotW,
+    plotH = ctx.canvas.height,
     activeAlert,
   } = options;
   const bins = envelope.bins;
@@ -662,111 +781,171 @@ export function drawReferenceEnvelopeOnCanvas(
 
   ctx.save();
   ctx.beginPath();
-  ctx.rect(padLeft, 0, plotW, ctx.canvas.height);
+  ctx.rect(padLeft, padTop, plotW, plotH);
   ctx.clip();
 
-  const drawBand = (
-    getMin: (b: EnvelopeBin) => number,
-    getMax: (b: EnvelopeBin) => number,
-    getY: (v: number) => number,
-    fill: string,
-    stroke: string
+  const tunnelBounds = bins.map((b) => computeBollingerTunnelBounds(b, config));
+
+  const traceCorridor = (
+    lows: (i: number) => number,
+    highs: (i: number) => number,
+    getY: (v: number) => number
   ) => {
-    ctx.save();
     ctx.beginPath();
-    bins.forEach((b, idx) => {
-      const x = getX(b.timeSeconds);
-      const y = getY(getMax(b));
-      if (idx === 0) ctx.moveTo(x, y);
+    for (let i = 0; i < bins.length; i++) {
+      const x = getX(bins[i].timeSeconds);
+      const y = getY(highs(i));
+      if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
-    });
+    }
     for (let i = bins.length - 1; i >= 0; i--) {
-      const b = bins[i];
-      ctx.lineTo(getX(b.timeSeconds), getY(getMin(b)));
+      ctx.lineTo(getX(bins[i].timeSeconds), getY(lows(i)));
     }
     ctx.closePath();
-    ctx.fillStyle = fill;
+  };
+
+  const traceLine = (vals: (i: number) => number, getY: (v: number) => number) => {
+    ctx.beginPath();
+    for (let i = 0; i < bins.length; i++) {
+      const x = getX(bins[i].timeSeconds);
+      const y = getY(vals(i));
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  };
+
+  const drawBollingerTunnel = (
+    pick: (tb: BollingerTunnelBounds) => BollingerChannelBounds,
+    getY: (v: number) => number,
+    style: {
+      outerFill: string;
+      outerRail: string;
+      railDash: number[];
+      railWidth: number;
+      coreFill?: string;
+      medianStroke?: string;
+    }
+  ) => {
+    ctx.save();
+    // Outer guardrail corridor [low, high]
+    traceCorridor(
+      (i) => pick(tunnelBounds[i]).low,
+      (i) => pick(tunnelBounds[i]).high,
+      getY
+    );
+    ctx.fillStyle = style.outerFill;
     ctx.fill();
 
-    ctx.setLineDash([2, 3]);
-    ctx.lineWidth = 0.9;
-    ctx.strokeStyle = stroke;
-    ctx.beginPath();
-    bins.forEach((b, idx) => {
-      const x = getX(b.timeSeconds);
-      const y = getY(getMax(b));
-      if (idx === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
+    // Inner reference spread band [coreLow, coreHigh] (when 2+ reference shots exist)
+    if (style.coreFill && envelope.refCount >= 2) {
+      traceCorridor(
+        (i) => pick(tunnelBounds[i]).coreLow,
+        (i) => pick(tunnelBounds[i]).coreHigh,
+        getY
+      );
+      ctx.fillStyle = style.coreFill;
+      ctx.fill();
+    }
 
-    ctx.beginPath();
-    bins.forEach((b, idx) => {
-      const x = getX(b.timeSeconds);
-      const y = getY(getMin(b));
-      if (idx === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
+    // Dashed outer guardrail rails
+    ctx.setLineDash(style.railDash);
+    ctx.lineWidth = style.railWidth;
+    ctx.strokeStyle = style.outerRail;
+    traceLine((i) => pick(tunnelBounds[i]).high, getY);
+    traceLine((i) => pick(tunnelBounds[i]).low, getY);
+
+    // Subtle dotted median spine
+    if (style.medianStroke) {
+      ctx.setLineDash([1.5, 4]);
+      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = style.medianStroke;
+      traceLine((i) => pick(tunnelBounds[i]).mid, getY);
+    }
     ctx.restore();
   };
 
-  if (showPressure) {
-    drawBand(
-      (b) => b.pMin,
-      (b) => b.pMax,
-      getYPressure,
-      isLight ? "rgba(5,150,105,0.13)" : "rgba(16,185,129,0.14)",
-      isLight ? "rgba(5,150,105,0.38)" : "rgba(16,185,129,0.35)"
-    );
-  }
+  if (showTunnel) {
+    // Back-to-front ordering: Weight -> Weight Flow -> Water Flow -> Pressure
+    if (showWeight && getYWeight) {
+      drawBollingerTunnel((tb) => tb.weight, getYWeight, {
+        outerFill: isLight ? "rgba(126,34,206,0.06)" : "rgba(168,85,247,0.06)",
+        outerRail: isLight ? "rgba(126,34,206,0.28)" : "rgba(168,85,247,0.26)",
+        railDash: [3, 4],
+        railWidth: 0.85,
+      });
+    }
 
-  if (showFlow) {
-    drawBand(
-      (b) => b.fMin,
-      (b) => b.fMax,
-      getYFlow,
-      isLight ? "rgba(2,132,199,0.10)" : "rgba(56,189,248,0.11)",
-      isLight ? "rgba(2,132,199,0.32)" : "rgba(56,189,248,0.30)"
-    );
+    if (showWeightFlow) {
+      drawBollingerTunnel((tb) => tb.weightFlow, getYFlow, {
+        outerFill: isLight ? "rgba(146,64,14,0.08)" : "rgba(217,119,6,0.08)",
+        outerRail: isLight ? "rgba(146,64,14,0.32)" : "rgba(217,119,6,0.30)",
+        railDash: [3, 4],
+        railWidth: 0.85,
+      });
+    }
+
+    if (showFlow) {
+      drawBollingerTunnel((tb) => tb.flow, getYFlow, {
+        outerFill: isLight ? "rgba(2,132,199,0.09)" : "rgba(56,189,248,0.09)",
+        outerRail: isLight ? "rgba(2,132,199,0.36)" : "rgba(56,189,248,0.34)",
+        railDash: [4, 3],
+        railWidth: 0.9,
+        coreFill: isLight ? "rgba(2,132,199,0.07)" : "rgba(56,189,248,0.07)",
+        medianStroke: isLight ? "rgba(2,132,199,0.24)" : "rgba(56,189,248,0.22)",
+      });
+    }
+
+    if (showPressure) {
+      drawBollingerTunnel((tb) => tb.pressure, getYPressure, {
+        outerFill: isLight ? "rgba(5,150,105,0.10)" : "rgba(16,185,129,0.10)",
+        outerRail: isLight ? "rgba(5,150,105,0.40)" : "rgba(16,185,129,0.38)",
+        railDash: [4, 3],
+        railWidth: 0.95,
+        coreFill: isLight ? "rgba(5,150,105,0.08)" : "rgba(16,185,129,0.08)",
+        medianStroke: isLight ? "rgba(5,150,105,0.26)" : "rgba(16,185,129,0.24)",
+      });
+    }
   }
 
   // Individual faint reference curves (matching multi-shot comparator palette)
-  envelope.shiftedRefCurves.forEach((curve, idx) => {
-    const col = getShotColorHex(idx, theme);
-    if (curve.points.length < 2) return;
-    if (showPressure) {
-      ctx.save();
-      ctx.strokeStyle = col;
-      ctx.globalAlpha = isLight ? 0.36 : 0.32;
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      curve.points.forEach((pt, i) => {
-        const x = getX(pt.alignedTime);
-        const y = getYPressure(pt.pressure);
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
-      ctx.restore();
-    }
-    if (showFlow) {
-      ctx.save();
-      ctx.strokeStyle = col;
-      ctx.globalAlpha = isLight ? 0.28 : 0.24;
-      ctx.lineWidth = 1.2;
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      curve.points.forEach((pt, i) => {
-        const x = getX(pt.alignedTime);
-        const y = getYFlow(pt.flow);
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
-      ctx.restore();
-    }
-  });
+  if (showRefCurves) {
+    envelope.shiftedRefCurves.forEach((curve, idx) => {
+      const col = getShotColorHex(idx, theme);
+      if (curve.points.length < 2) return;
+      if (showPressure) {
+        ctx.save();
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = isLight ? 0.36 : 0.32;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        curve.points.forEach((pt, i) => {
+          const x = getX(pt.alignedTime);
+          const y = getYPressure(pt.pressure);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (showFlow) {
+        ctx.save();
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = isLight ? 0.28 : 0.24;
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        curve.points.forEach((pt, i) => {
+          const x = getX(pt.alignedTime);
+          const y = getYFlow(pt.flow);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.restore();
+      }
+    });
+  }
 
   // Optional highlight ring on active selected alert
   if (activeAlert) {

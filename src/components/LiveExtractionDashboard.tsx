@@ -5,7 +5,7 @@ import type { PantaBean } from "../types/bean.ts";
 import { RaceGoButton } from "./RaceGoButton.tsx";
 import { NeedleGauge } from "./NeedleGauge.tsx";
 import type { GoButtonViewModel } from "../types/cockpitTabs.ts";
-import { AlertTriangle, Coffee, Eye, EyeOff, Sparkles } from "lucide-react";
+import { AlertTriangle, Coffee, Eye, EyeOff, Layers, Sparkles } from "lucide-react";
 import {
   extractStepMarkers,
   calculateStepLayout,
@@ -40,7 +40,9 @@ import {
   DEFAULT_REF_ALERT_CONFIG,
   buildReferenceEnvelope,
   detectReferenceDeviations,
+  drawReferenceEnvelopeOnCanvas,
   resolveReferenceShots,
+  shouldRenderReferenceTunnel,
   type PinnedReferenceRegistry,
   type ReferenceAlertConfig,
   type ReferenceDeviationAlert,
@@ -62,6 +64,7 @@ interface LiveExtractionDashboardProps {
   goldenShot?: ShotRecord | null;
   allShots?: ShotRecord[];
   refAlertConfig?: ReferenceAlertConfig;
+  onUpdateRefAlertConfig?: (next: ReferenceAlertConfig) => void;
   pinnedRefRegistry?: PinnedReferenceRegistry;
   isSimplicityMode?: boolean;
   theme?: AppTheme;
@@ -81,6 +84,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
   goldenShot,
   allShots = [],
   refAlertConfig,
+  onUpdateRefAlertConfig,
   pinnedRefRegistry,
   isSimplicityMode = false,
   theme = "dark",
@@ -89,6 +93,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
   const chartCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRepaintTick = useCanvasRepaintSignal(chartCanvasRef);
   const [liveCanvasSize, setLiveCanvasSize] = useState({ width: 960, height: 340 });
+  const [localLiveTunnelOverride, setLocalLiveTunnelOverride] = useState<boolean | null>(null);
   const soundedEpisodesRef = useRef<Set<string>>(new Set());
   const lastAlertSoundMsRef = useRef<number>(0);
 
@@ -168,7 +173,14 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
     dRdtSeries.length > 0 ? dRdtSeries[dRdtSeries.length - 1].dRdt : 0;
 
   // Reference Envelope & live passive deviation alerts
-  const effectiveRefConfig = refAlertConfig || DEFAULT_REF_ALERT_CONFIG;
+  const baseRefConfig = refAlertConfig || DEFAULT_REF_ALERT_CONFIG;
+  const effectiveRefConfig = useMemo(
+    () =>
+      localLiveTunnelOverride === null
+        ? baseRefConfig
+        : { ...baseRefConfig, showTunnelOnLive: localLiveTunnelOverride },
+    [baseRefConfig, localLiveTunnelOverride]
+  );
   const refResolution = useMemo(
     () =>
       resolveReferenceShots(allShots, bean?.name, profileTitle, {
@@ -201,6 +213,10 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
     if (isSimplicityMode || !effectiveRefConfig.enabled) return [];
     return detectReferenceDeviations(history, refEnvelope, effectiveRefConfig);
   }, [isSimplicityMode, effectiveRefConfig, history, refEnvelope]);
+  const liveTunnelActive = useMemo(
+    () => !isSimplicityMode && shouldRenderReferenceTunnel(refEnvelope, effectiveRefConfig, "live"),
+    [isSimplicityMode, refEnvelope, effectiveRefConfig]
+  );
 
   // Reset sounded alert episodes on each new shot
   useEffect(() => {
@@ -473,6 +489,28 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
     }
     ctx.restore();
 
+    // 2.95 Reduced-opacity Bollinger-style Reference Guardrail Tunnel (behind live curves)
+    if (!isSimplicityMode && liveTunnelActive && refEnvelope) {
+      drawReferenceEnvelopeOnCanvas(ctx, refEnvelope, {
+        config: effectiveRefConfig,
+        getX,
+        getYPressure,
+        getYFlow,
+        getYWeight,
+        showPressure: visibility.pressure,
+        showFlow: visibility.waterFlow,
+        showWeightFlow: visibility.weightFlow,
+        showWeight: visibility.weight,
+        showTunnel: true,
+        showRefCurves: false,
+        theme,
+        padLeft,
+        padTop,
+        plotW,
+        plotH,
+      });
+    }
+
     if (history.length >= 2) {
       ctx.save();
       ctx.beginPath();
@@ -670,7 +708,7 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
         ctx.fillText("!", ex, warnY + 1);
       });
     }
-  }, [history, currentPoint, targetYield, safeTime, safePressure, safeFlow, safeWeightFlow, safeWeight, safeTargetYield, stepMarkers, profileSteps, theme, visibility, dRdtSeries, channelingEvents, goldenShot, showGhostGolden, showLiveTriggerRail, liveStepTriggers, armedStepTrigger, liveCanvasSize, canvasRepaintTick]);
+  }, [history, currentPoint, targetYield, safeTime, safePressure, safeFlow, safeWeightFlow, safeWeight, safeTargetYield, stepMarkers, profileSteps, theme, visibility, dRdtSeries, channelingEvents, goldenShot, showGhostGolden, showLiveTriggerRail, liveStepTriggers, armedStepTrigger, liveCanvasSize, canvasRepaintTick, refEnvelope, effectiveRefConfig, liveTunnelActive, isSimplicityMode]);
 
   return (
     <div className="w-full h-full flex flex-col justify-between p-6 select-none bg-decent-dark/95">
@@ -957,6 +995,34 @@ export const LiveExtractionDashboard: React.FC<LiveExtractionDashboardProps> = (
               >
                 <span>Triggers</span>
                 {showStepTriggers ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
+              </button>
+            )}
+
+            {!isSimplicityMode && refResolution.refShots.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const nextVal = !effectiveRefConfig.showTunnelOnLive;
+                  if (onUpdateRefAlertConfig) {
+                    setLocalLiveTunnelOverride(null);
+                    onUpdateRefAlertConfig({
+                      ...baseRefConfig,
+                      showTunnelOnLive: nextVal,
+                    });
+                  } else {
+                    setLocalLiveTunnelOverride(nextVal);
+                  }
+                }}
+                className={`flex items-center space-x-1 px-2 py-0.5 rounded-md border transition-all cursor-pointer shrink-0 ${
+                  liveTunnelActive
+                    ? "bg-emerald-500/20 border-emerald-400/70 text-emerald-300 font-bold"
+                    : "bg-decent-surface border-decent-border/40 text-decent-muted opacity-50"
+                }`}
+                title={`Toggle Bollinger guardrail tunnel from ${refResolution.refShots.length} reference shot${refResolution.refShots.length === 1 ? "" : "s"} (±${effectiveRefConfig.pressurePct}% P / ±${effectiveRefConfig.flowPct}% F)`}
+              >
+                <Layers className="w-2.5 h-2.5" />
+                <span>Tunnel ({refResolution.refShots.length})</span>
+                {liveTunnelActive ? <Eye className="w-2.5 h-2.5 opacity-75" /> : <EyeOff className="w-2.5 h-2.5" />}
               </button>
             )}
           </div>

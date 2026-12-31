@@ -1,6 +1,6 @@
 # PantaRhei
 
-**PantaRhei** (`v1.1.4`) is a high-craft, data-intensive Decaid web UI skin for Decent Espresso **DE1** and **Bengle** machines. Built for home espresso enthusiasts, specialty coffee bars, roasters, and profile developers, it brings together 60 FPS live extraction physics, a Hybrid Step Trigger Progression Legend (`>bars`, `ml/s`, `g →`), a Split-Pane Shot History Studio & 2–5 shot overlay comparator, percentage-based Reference Deviation Alerts, an inline & wide precision ruler slider with Smart Grind clustering, a 5-pack offline Tactile Sound Library, multi-barista & drinker (customer) profiles with privacy-safe summary cards and **role-gated LAN phone companion** (`Check-In`, `My Drinks`, 5 barista tabs, and **`Admin`** console with backups & phone links), an Android **Install App** prompt & enhanced native APK, **Madball MD1** Bluetooth single-doser integration, 20 illustrated Coffee Dojo & Zen Master avatars, AI voice cockpit control with instant rollback, multi-step drink workflows, cold-storage Bean Cellar physics, Light & Dark themes, independent shot-card PNG studio controls, update-proof persistence with multi-layer backups, and full ecosystem interoperability.
+**PantaRhei** (`v1.1.4`) is a high-craft, data-intensive Decaid web UI skin for Decent Espresso **DE1** and **Bengle** machines. Built for home espresso enthusiasts, specialty coffee bars, roasters, and profile developers, it brings together 60 FPS live extraction physics, a Hybrid Step Trigger Progression Legend (`>bars`, `ml/s`, `g →`), a Split-Pane Shot History Studio & 2–5 shot overlay comparator, percentage-based Reference Deviation Alerts with reduced-opacity **Bollinger-style Guardrail Tunnels** on live & static graphs (independent `Live Tunnel` / `Static Tunnel` toggles + live `Tunnel (N)` pill), an inline & wide precision ruler slider with Smart Grind clustering, a 5-pack offline Tactile Sound Library, multi-barista & drinker (customer) profiles with privacy-safe summary cards and **role-gated LAN phone companion** (`Check-In`, `My Drinks`, 5 barista tabs, and **`Admin`** console with backups & phone links), an Android **Install App** prompt & enhanced native APK, **Madball MD1** Bluetooth single-doser integration, 20 illustrated Coffee Dojo & Zen Master avatars, AI voice cockpit control with instant rollback, multi-step drink workflows, cold-storage Bean Cellar physics, Light & Dark themes, independent shot-card PNG studio controls, update-proof persistence with multi-layer backups, and full ecosystem interoperability.
 
 ### Video Walkthroughs
 - **[PantaRhei v1.1.4 — Cockpit & Workflow Demo (1:58)](https://youtu.be/MkpGYt-wxEE)** — Reference deviation alerts & Step Trigger Progression Rail, two-way QR barista (**Idan G.**) & drinker (**John Buckman**) check-in with `Link Phone` & Drinker Summary modal, `-45°C` Bean Cellar + Madball MD1 BLE Single-Dose Station, Wide Precision Dose & Smart Grind Rulers, live Peony/Flow extraction, Post-Shot Summary (enlarged QR), Shot History search & 5-shot overlay comparator, and Settings / Decaid `.zip` Archive backup.
@@ -11,7 +11,7 @@
 
 ## Visual Tour & UI Showcase
 
-| Cockpit Overview: `Refs (3)` Pill & Floating `Δ` Alert | Reference Band Overlay & `%` Threshold Popover |
+| Cockpit Overview: Guardrail Tunnel & Floating `Δ` Alert | Bollinger Tunnel, Ref Curves & `%` Threshold Popover |
 | :---: | :---: |
 | ![PantaRhei Cockpit & Floating Deviation Alert](screenshots/01_cockpit_idle_and_graph.png) | ![Reference Envelope Band & Refs Popover](screenshots/22_reference_envelope_and_popover.png) |
 
@@ -23,7 +23,7 @@
 | :---: | :---: |
 | ![Precision Ruler Slider & Keypad](screenshots/23_precision_ruler_and_keypad.png) | ![Settings Reference Alerts & Tactile Sound Library](screenshots/24_settings_sound_and_ref_alerts.png) |
 
-| Light Theme Cockpit & Multi-Step Drink Workflow | Live Real-Time Extraction Dashboard & Step Badges |
+| Light Theme Cockpit & Multi-Step Drink Workflow | Live Extraction Dashboard, Guardrail Tunnel & `Tunnel (N)` Pill |
 | :---: | :---: |
 | ![Light Theme & Drink Workflow Runner](screenshots/13_light_theme_and_drink_workflow.png) | ![Live Extraction Dashboard](screenshots/02_live_extraction_telemetry.png) |
 

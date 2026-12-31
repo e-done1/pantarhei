@@ -2567,6 +2567,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </label>
                 </div>
 
+                <div className="flex flex-wrap items-center gap-4 text-xs text-slate-200">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={refAlertConfig.showTunnelOnLive}
+                      onChange={(e) =>
+                        onUpdateRefAlertConfig({
+                          ...refAlertConfig,
+                          showTunnelOnLive: e.target.checked,
+                        })
+                      }
+                      className="accent-emerald-400 rounded"
+                    />
+                    <span>Live Guardrail Tunnel</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={refAlertConfig.showTunnelOnStatic}
+                      onChange={(e) =>
+                        onUpdateRefAlertConfig({
+                          ...refAlertConfig,
+                          showTunnelOnStatic: e.target.checked,
+                        })
+                      }
+                      className="accent-emerald-400 rounded"
+                    />
+                    <span>Static Guardrail Tunnel</span>
+                  </label>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono">
                   <label className="space-y-1">
                     <div className="flex justify-between">

@@ -27,6 +27,7 @@ import {
   detectReferenceDeviations,
   drawReferenceEnvelopeOnCanvas,
   resolveReferenceShots,
+  shouldRenderReferenceTunnel,
   type PinnedReferenceRegistry,
   type ReferenceAlertConfig,
   type ReferenceDeviationAlert,
@@ -187,6 +188,10 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
     if (!effectiveRefConfig.enabled || history.length < 5) return [];
     return detectReferenceDeviations(history, refEnvelope, effectiveRefConfig);
   }, [effectiveRefConfig, history, refEnvelope]);
+  const showStaticTunnel = useMemo(
+    () => shouldRenderReferenceTunnel(refEnvelope, effectiveRefConfig, "static"),
+    [refEnvelope, effectiveRefConfig]
+  );
 
   const isPinnedInRefs = useMemo(() => {
     if (!shotId || !refResolution.key) return false;
@@ -336,18 +341,26 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
       }
     }
 
-    // Target Pressure (dashed)
-    if (showRefOverlay && refEnvelope) {
+    // Bollinger Guardrail Tunnel + Optional Faint Reference Curves
+    if (refEnvelope && (showRefOverlay || showStaticTunnel)) {
       drawReferenceEnvelopeOnCanvas(ctx, refEnvelope, {
+        config: effectiveRefConfig,
         getX,
         getYPressure,
         getYFlow,
+        getYWeight,
         showPressure: true,
         showFlow: true,
+        showWeightFlow: true,
+        showWeight: true,
+        showTunnel: showStaticTunnel || showRefOverlay,
+        showRefCurves: showRefOverlay,
         theme,
         padLeft: 0,
+        padTop: 0,
         plotW: width,
-        activeAlert: activeRefAlert,
+        plotH: height,
+        activeAlert: showRefOverlay ? activeRefAlert : null,
       });
     }
 
@@ -412,7 +425,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
       else ctx.lineTo(x, y);
     });
     ctx.stroke();
-  }, [history, extractionTime, finalYield, theme, showRefOverlay, refEnvelope, activeRefAlert, selectedTrigger, canvasRepaintTick]);
+  }, [history, extractionTime, finalYield, theme, showRefOverlay, showStaticTunnel, effectiveRefConfig, refEnvelope, activeRefAlert, selectedTrigger, canvasRepaintTick]);
 
   // Generate the 1200x675 Card and Scannable QR Code pointing directly to latest_shot.png
   useEffect(() => {
