@@ -1,5 +1,19 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { safeNum, clamp, medianOf, roundTo, formatSafeRatio } from "../src/utils/math.ts";
+import {
+  FLUID_DOCK_SIZE_OPTIONS,
+  FLUID_DOCK_OPACITY_OPTIONS,
+  DEFAULT_FLUID_DOCK_CONFIG,
+  normalizeFluidDockConfig,
+  resolveEffectiveFluidSize,
+  FLUID_DOCK_CONFIG_STORAGE_KEY,
+} from "../src/utils/fluidDockConfig.ts";
+import {
+  collectLocalSettingsBundle,
+  applySettingsBundleToLocal,
+} from "../src/services/settingsPersistence.ts";
 import { generateUUID } from "../src/utils/id.ts";
 import {
   computeShotDiffRows,
@@ -143,5 +157,49 @@ const sampleEnvelope = {
 };
 const preview = previewBackupImport(sampleEnvelope, { profiles: [], beans: [], shots: [] });
 assert.equal(preview.isValid, true, `Expected valid backup envelope, got: ${preview.error || ""}`);
+
+// 7. Fluid water dock config, persistence round-trip & UI wiring
+assert.deepEqual(FLUID_DOCK_SIZE_OPTIONS, [18, 10, 8, 0]);
+assert.deepEqual(FLUID_DOCK_OPACITY_OPTIONS, [15, 30, 45, 60, 75]);
+assert.deepEqual(normalizeFluidDockConfig(null), DEFAULT_FLUID_DOCK_CONFIG);
+assert.deepEqual(normalizeFluidDockConfig({ sizePercent: 10, opacityPercent: 60 }), {
+  sizePercent: 10,
+  opacityPercent: 60,
+});
+assert.deepEqual(normalizeFluidDockConfig({ sizePercent: 42, opacityPercent: 99 }), DEFAULT_FLUID_DOCK_CONFIG);
+assert.equal(resolveEffectiveFluidSize(false, { sizePercent: 18, opacityPercent: 60 }), 0);
+assert.equal(resolveEffectiveFluidSize(true, { sizePercent: 0, opacityPercent: 60 }), 0);
+assert.equal(resolveEffectiveFluidSize(true, { sizePercent: 8, opacityPercent: 30 }), 8);
+
+const prevLs = (globalThis as any).localStorage;
+const mockMap = new Map<string, string>();
+(globalThis as any).localStorage = {
+  getItem: (k: string) => mockMap.get(k) ?? null,
+  setItem: (k: string, v: string) => mockMap.set(k, v),
+  removeItem: (k: string) => mockMap.delete(k),
+  clear: () => mockMap.clear(),
+};
+try {
+  mockMap.set(FLUID_DOCK_CONFIG_STORAGE_KEY, JSON.stringify({ sizePercent: 10, opacityPercent: 75 }));
+  const bundle = collectLocalSettingsBundle();
+  assert.deepEqual(bundle.fluidDockConfig, { sizePercent: 10, opacityPercent: 75 });
+  mockMap.clear();
+  applySettingsBundleToLocal(bundle);
+  assert.deepEqual(JSON.parse(mockMap.get(FLUID_DOCK_CONFIG_STORAGE_KEY) || "{}"), {
+    sizePercent: 10,
+    opacityPercent: 75,
+  });
+} finally {
+  (globalThis as any).localStorage = prevLs;
+}
+
+const fluidSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/FluidBackground.tsx"), "utf8");
+assert.ok(fluidSrc.includes("pointer-events-none"), "FluidBackground must stay pointer-events-none");
+assert.ok(fluidSrc.includes("0.075 * lap"), "FluidBackground must use calm c^2=0.075 wave propagation");
+assert.ok(fluidSrc.includes("causticPattern"), "FluidBackground must include sunlit caustics shader");
+
+const settingsSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/SettingsModal.tsx"), "utf8");
+assert.ok(settingsSrc.includes("Dock Size (Bottom %)"), "SettingsModal must expose bottom dock size control");
+assert.ok(settingsSrc.includes("Water Opacity"), "SettingsModal must expose water opacity control");
 
 console.log("✅ audit_regression_fixes.test.ts passed!");

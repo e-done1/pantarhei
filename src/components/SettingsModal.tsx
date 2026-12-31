@@ -93,6 +93,15 @@ import {
   type WaterRefillPrefs,
 } from "../utils/waterLevel.ts";
 import {
+  FLUID_DOCK_SIZE_OPTIONS,
+  FLUID_DOCK_OPACITY_OPTIONS,
+  DEFAULT_FLUID_DOCK_CONFIG,
+  resolveEffectiveFluidSize,
+  type FluidDockConfig,
+  type FluidDockOpacityPercent,
+  type FluidDockSizePercent,
+} from "../utils/fluidDockConfig.ts";
+import {
   collectLocalSettingsBundle,
   applySettingsBundleToLocal,
   scheduleSettingsBundleSync,
@@ -289,6 +298,8 @@ interface SettingsModalProps {
   onClockPaletteChange: (id: string) => void;
   fluidEnabled: boolean;
   onFluidEnabledChange: (enabled: boolean) => void;
+  fluidDockConfig?: FluidDockConfig;
+  onFluidDockConfigChange?: (config: FluidDockConfig) => void;
   screensaverConfig?: ScreensaverConfig;
   onScreensaverConfigChange?: (config: ScreensaverConfig) => void;
   beans?: PantaBean[];
@@ -394,6 +405,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClockPaletteChange,
   fluidEnabled,
   onFluidEnabledChange,
+  fluidDockConfig,
+  onFluidDockConfigChange,
   screensaverConfig: propsScreensaverConfig,
   onScreensaverConfigChange,
   beans = [],
@@ -2492,31 +2505,94 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
-            {/* Fluid Dynamics Background */}
-            <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 flex items-center justify-between">
-              <div className="flex items-center space-x-3">
-                <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center">
-                  <Sparkles className="w-5 h-5 text-sky-400" />
+            {/* Aquatic Water Dock (Optical Ripples & Sunlit Caustics) */}
+            {(() => {
+              const curFluidCfg: FluidDockConfig = fluidDockConfig || DEFAULT_FLUID_DOCK_CONFIG;
+              const effSize = resolveEffectiveFluidSize(fluidEnabled, curFluidCfg);
+              const updateFluidCfg = (partial: Partial<FluidDockConfig>) => {
+                const next: FluidDockConfig = { ...curFluidCfg, ...partial };
+                if (onFluidDockConfigChange) {
+                  onFluidDockConfigChange(next);
+                } else {
+                  onFluidEnabledChange(next.sizePercent > 0);
+                }
+              };
+              return (
+                <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
+                  <div className="flex items-center space-x-3">
+                    <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center shrink-0">
+                      <Droplets className="w-5 h-5 text-sky-400" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                        Aquatic Water Dock
+                      </h4>
+                      <p className="text-[11px] text-decent-muted">
+                        Calm sunlit caustics and touch-reactive optical ripples along the bottom dock (pauses during extraction).
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Bottom Dock Size */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div>
+                      <div className="text-xs font-semibold text-white">Dock Size (Bottom %)</div>
+                      <div className="text-[10.5px] text-decent-muted">Height of the water ribbon from the bottom edge</div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {FLUID_DOCK_SIZE_OPTIONS.map((sz: FluidDockSizePercent) => {
+                        const active = effSize === sz;
+                        return (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => updateFluidCfg({ sizePercent: sz })}
+                            className={`px-3 py-1.5 rounded-lg text-[11px] font-mono font-bold border transition cursor-pointer ${
+                              active
+                                ? "bg-sky-500/25 border-sky-400/80 text-sky-200"
+                                : "bg-decent-dark/70 border-decent-border/60 text-slate-300 hover:text-white"
+                            }`}
+                          >
+                            {sz === 0 ? "None" : `${sz}%`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Water Opacity */}
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-decent-border/40 transition-opacity ${
+                      effSize === 0 ? "opacity-45 pointer-events-none" : ""
+                    }`}
+                  >
+                    <div>
+                      <div className="text-xs font-semibold text-white">Water Opacity</div>
+                      <div className="text-[10.5px] text-decent-muted">Tune visibility against bottom cockpit controls</div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {FLUID_DOCK_OPACITY_OPTIONS.map((op: FluidDockOpacityPercent) => {
+                        const active = curFluidCfg.opacityPercent === op;
+                        return (
+                          <button
+                            key={op}
+                            type="button"
+                            onClick={() => updateFluidCfg({ opacityPercent: op })}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold border transition cursor-pointer ${
+                              active
+                                ? "bg-sky-500/25 border-sky-400/80 text-sky-200"
+                                : "bg-decent-dark/70 border-decent-border/60 text-slate-300 hover:text-white"
+                            }`}
+                          >
+                            {op}%
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
-                    Blue Aquatic Fluid Background
-                  </h4>
-                  <p className="text-[11px] text-decent-muted">
-                    Interactive liquid waves and ripples confined to middle & right cockpit panes.
-                  </p>
-                </div>
-              </div>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={fluidEnabled}
-                  onChange={(e) => onFluidEnabledChange(e.target.checked)}
-                  className="sr-only peer"
-                />
-                <div className="w-11 h-6 bg-decent-dark peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-sky-500"></div>
-              </label>
-            </div>
+              );
+            })()}
 
             {barDisplayPrefs && onBarDisplayPrefsChange && (
               <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">

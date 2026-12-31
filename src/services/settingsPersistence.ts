@@ -30,6 +30,7 @@ const KEYS = {
   stepTriggers: "pantarhei_show_step_triggers_v1",
   waterUnit: "pantarhei_water_display_unit",
   waterRefillPrefs: "pantarhei_water_refill_prefs_v1",
+  fluidDockConfig: "pantarhei_fluid_dock_config_v1",
   stopPrediction: "pantarhei_stop_prediction_v1",
   dyeSettings: "pantarhei_dye_plugin_settings",
   visualizerSettings: "pantarhei_visualizer_settings",
@@ -71,6 +72,7 @@ export interface PersistedSettingsBundle {
   stepTriggersVisible?: boolean;
   waterDisplayUnit?: string;
   waterRefillPrefs?: Record<string, unknown>;
+  fluidDockConfig?: Record<string, unknown>;
   stopPredictionStore?: Record<string, unknown>;
   dyeSettings?: Record<string, unknown>;
   visualizerPrefs?: VisualizerNonSecretPrefs;
@@ -183,6 +185,9 @@ export function collectLocalSettingsBundle(): PersistedSettingsBundle {
 
   const wrp = readJson<Record<string, unknown>>(KEYS.waterRefillPrefs);
   if (wrp && typeof wrp === "object") bundle.waterRefillPrefs = wrp;
+
+  const fdc = readJson<Record<string, unknown>>(KEYS.fluidDockConfig);
+  if (fdc && typeof fdc === "object") bundle.fluidDockConfig = fdc;
 
   const mb = readRaw(KEYS.madballEnabled);
   if (mb === "true" || mb === "false") {
@@ -303,6 +308,9 @@ export function applySettingsBundleToLocal(
   }
   if (bundle.waterRefillPrefs && typeof bundle.waterRefillPrefs === "object") {
     writeRaw(KEYS.waterRefillPrefs, JSON.stringify(bundle.waterRefillPrefs));
+  }
+  if (bundle.fluidDockConfig && typeof bundle.fluidDockConfig === "object") {
+    writeRaw(KEYS.fluidDockConfig, JSON.stringify(bundle.fluidDockConfig));
   }
   if (typeof bundle.madballEnabled === "boolean") {
     writeRaw(KEYS.madballEnabled, bundle.madballEnabled ? "true" : "false");

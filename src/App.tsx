@@ -110,6 +110,12 @@ import {
 
 // Components
 import { FluidBackground } from "./components/FluidBackground.tsx";
+import {
+  loadFluidDockConfig,
+  saveFluidDockConfig,
+  resolveEffectiveFluidSize,
+  type FluidDockConfig,
+} from "./utils/fluidDockConfig.ts";
 import { HomeCafeHeader } from "./components/HomeCafeHeader.tsx";
 import { LeftMenuPane } from "./components/LeftMenuPane.tsx";
 import { CenterStatusPane } from "./components/CenterStatusPane.tsx";
@@ -818,6 +824,9 @@ export function App() {
       return true;
     }
   });
+  const [fluidDockConfig, setFluidDockConfig] = useState<FluidDockConfig>(() =>
+    loadFluidDockConfig()
+  );
   const handleFluidEnabledChange = useCallback((enabled: boolean) => {
     setFluidEnabled(enabled);
     try {
@@ -826,7 +835,39 @@ export function App() {
     void decaidStore.set("fluid_enabled", enabled, {
       legacyLocalKey: "pantarhei_fluid_enabled",
     });
+    if (enabled) {
+      setFluidDockConfig((prev) => {
+        if (prev.sizePercent === 0) {
+          return saveFluidDockConfig({ ...prev, sizePercent: 18 });
+        }
+        return prev;
+      });
+    }
   }, []);
+  const handleFluidDockConfigChange = useCallback(
+    (next: FluidDockConfig) => {
+      const saved = saveFluidDockConfig(next);
+      setFluidDockConfig(saved);
+      if (saved.sizePercent === 0) {
+        setFluidEnabled(false);
+        try {
+          localStorage.setItem("pantarhei_fluid_enabled", "false");
+        } catch {}
+        void decaidStore.set("fluid_enabled", false, {
+          legacyLocalKey: "pantarhei_fluid_enabled",
+        });
+      } else {
+        setFluidEnabled(true);
+        try {
+          localStorage.setItem("pantarhei_fluid_enabled", "true");
+        } catch {}
+        void decaidStore.set("fluid_enabled", true, {
+          legacyLocalKey: "pantarhei_fluid_enabled",
+        });
+      }
+    },
+    []
+  );
 
   // Drawers & Main Pane Embedded Views
   type MainPaneView = "graph" | "beans" | "profiles" | "equipment" | "history";
@@ -4372,6 +4413,9 @@ export function App() {
           if (typeof hydrated.madballEnabled === "boolean") {
             setMadballEnabledPref(loadMadballEnabledPref());
           }
+          if (hydrated.fluidDockConfig) {
+            setFluidDockConfig(loadFluidDockConfig());
+          }
           if (hydrated.activeSelections?.activeBeanId) {
             const matchedBean = beans.find((b) => b.id === hydrated.activeSelections!.activeBeanId);
             if (matchedBean) setActiveBean(matchedBean);
@@ -6191,9 +6235,14 @@ export function App() {
 
   return (
     <div className="relative w-screen h-screen overflow-hidden flex flex-col bg-decent-dark text-decent-text">
-      {/* 1. Ambient Blue Fluid Canvas Background (Confined to Middle & Right Panes) */}
-      {fluidEnabled && !isExtracting && !isScreensaverActive && (
-        <FluidBackground isExtractionActive={isExtracting} theme={theme} />
+      {/* 1. Ambient Optical Water Dock (Calm Ripples + Sunlit Caustics along bottom edge) */}
+      {fluidEnabled && resolveEffectiveFluidSize(fluidEnabled, fluidDockConfig) > 0 && !isExtracting && !isScreensaverActive && (
+        <FluidBackground
+          isExtractionActive={isExtracting}
+          theme={theme}
+          sizePercent={fluidDockConfig.sizePercent}
+          opacityPercent={fluidDockConfig.opacityPercent}
+        />
       )}
 
       {/* Floating UL Compliance, Command Error, or Safety Notice (visible across both cockpit & live extraction) */}
@@ -7125,6 +7174,8 @@ export function App() {
         onClockPaletteChange={handleClockPaletteChange}
         fluidEnabled={fluidEnabled}
         onFluidEnabledChange={handleFluidEnabledChange}
+        fluidDockConfig={fluidDockConfig}
+        onFluidDockConfigChange={handleFluidDockConfigChange}
         screensaverConfig={screensaverConfig}
         onScreensaverConfigChange={setScreensaverConfig}
         beans={beans}
