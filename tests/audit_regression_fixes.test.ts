@@ -24,6 +24,7 @@ import { resolveCompanionRoleAccess } from "../src/utils/companionRoles.ts";
 import { previewBackupImport } from "../src/types/backup.ts";
 import { createShotRecord } from "../src/types/shot.ts";
 import { APP_VERSION } from "../src/utils/appVersion.ts";
+import { computeScrollHintState } from "../src/utils/scrollHint.ts";
 
 // 1. Shared math helpers
 assert.equal(safeNum(12.5, 0), 12.5);
@@ -261,5 +262,34 @@ assert.ok(centerPaneSrc.includes("no-golden-shot-popover"), "CenterStatusPane mu
 assert.ok(centerPaneSrc.includes("no-golden-open-history-btn"), "No-golden popup must provide button to open History");
 assert.ok(centerPaneSrc.includes("findGoldenShot"), "CenterStatusPane must resolve golden shot via findGoldenShot");
 assert.ok(appSrc.includes("onOpenHistory="), "App must pass onOpenHistory to CenterStatusPane");
+
+// 8. Reusable scroll-down hint helper & wiring across primary tablet panes
+assert.deepEqual(
+  computeScrollHintState({ scrollTop: 0, scrollHeight: 400, clientHeight: 400 }),
+  { hasMoreBelow: false, hasMoreAbove: false }
+);
+assert.deepEqual(
+  computeScrollHintState({ scrollTop: 0, scrollHeight: 800, clientHeight: 400 }),
+  { hasMoreBelow: true, hasMoreAbove: false }
+);
+assert.deepEqual(
+  computeScrollHintState({ scrollTop: 200, scrollHeight: 800, clientHeight: 400 }),
+  { hasMoreBelow: true, hasMoreAbove: true }
+);
+assert.deepEqual(
+  computeScrollHintState({ scrollTop: 395, scrollHeight: 800, clientHeight: 400 }),
+  { hasMoreBelow: false, hasMoreAbove: true }
+);
+for (const rel of [
+  "src/components/ShotHistoryDrawer.tsx",
+  "src/components/LeftMenuPane.tsx",
+  "src/components/SettingsModal.tsx",
+  "src/components/BeanDrawer.tsx",
+  "src/components/ProfileDrawer.tsx",
+  "src/components/EquipmentSelectionModal.tsx",
+]) {
+  const src = fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");
+  assert.ok(src.includes("ScrollHintArea"), `${rel} must wire ScrollHintArea`);
+}
 
 console.log("✅ audit_regression_fixes.test.ts passed!");

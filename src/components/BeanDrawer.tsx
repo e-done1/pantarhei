@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import { ScrollHintArea } from "./ScrollHintArea.tsx";
 import type { PantaBean } from "../types/bean.ts";
 import type { ShotRecord } from "../types/shot.ts";
 import {
@@ -1959,9 +1960,9 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
             )}
 
             {/* Beans List with Available Weight Indicators */}
-            <div
-              onTouchMove={handleListTouchMove}
+            <ScrollHintArea
               className={`flex-1 overflow-y-auto space-y-2.5 pr-1 min-h-0 ${embedded ? "grid grid-cols-1 md:grid-cols-2 gap-2.5 space-y-0" : ""}`}
+              contentProps={{ onTouchMove: handleListTouchMove }}
             >
               {filteredBeans.length === 0 ? (
                 <div className="md:col-span-2 col-span-full h-48 flex flex-col items-center justify-center text-center p-4 rounded-2xl bg-decent-dark/40 border border-decent-border/40">
@@ -2328,7 +2329,7 @@ export const BeanDrawer: React.FC<BeanDrawerProps> = ({
                   );
                 })
               )}
-            </div>
+            </ScrollHintArea>
           </>
         )}
 

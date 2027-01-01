@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ScrollHintArea } from "./ScrollHintArea.tsx";
 import {
   SETTINGS_HYDRATED_EVENT,
   scheduleSettingsBundleSync,
@@ -528,7 +529,11 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
       )}
 
       {/* 2. Scrollable Middle Content Section */}
-      <div className="flex-1 overflow-y-auto min-h-0 space-y-2 pr-0.5">
+      <ScrollHintArea
+        className="flex-1 overflow-y-auto min-h-0 space-y-2 pr-0.5"
+        theme={theme}
+        compact
+      >
         {/* DRINK WORKFLOW RUNNER & COMBOS VIEW */}
         {paneMode === "drink" ? (
           <div className="space-y-2.5">
@@ -2356,7 +2361,7 @@ export const LeftMenuPane: React.FC<LeftMenuPaneProps> = ({
         })()}
         </>
         )}
-      </div>
+      </ScrollHintArea>
 
       {/* 3. Bottom Navigation Shortcuts */}
       <div className="shrink-0 mt-auto pt-2 lg:pt-2.5 border-t border-slate-700/80 grid grid-cols-4 gap-1.5">

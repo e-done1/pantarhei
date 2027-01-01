@@ -40,6 +40,7 @@ import {
 import QRCode from "qrcode";
 import { Check, Star, Download, ArrowRight, Smartphone, Copy, Layers } from "lucide-react";
 import { TactileRulerSlider } from "./TactileRulerSlider.tsx";
+import { ScrollHintOverlay } from "./ScrollHintArea.tsx";
 import { copyTextToClipboard, downloadDataUrl } from "../utils/domActions.ts";
 
 interface PostShotSummaryModalProps {
@@ -142,6 +143,7 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
   );
   const [autoClosePaused, setAutoClosePaused] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const modalScrollRef = useRef<HTMLDivElement | null>(null);
   const lastCanvasForceKeyRef = useRef("");
   const canvasRepaintTick = useCanvasRepaintSignal(canvasRef);
   const tdsAnchorRef = useRef<HTMLDivElement | null>(null);
@@ -699,7 +701,9 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
         if (e.target === e.currentTarget) handleClose();
       }}
     >
+      <div className="relative max-w-[96vw]">
       <div
+        ref={modalScrollRef}
         data-ref-popover-bounds="true"
         className="relative overflow-hidden w-[900px] max-w-[96vw] max-h-[94vh] overflow-y-auto rounded-3xl bg-decent-surface border border-decent-border shadow-2xl p-5 flex flex-col justify-between"
         onPointerDown={pauseAutoClose}
@@ -1160,6 +1164,8 @@ export const PostShotSummaryModal: React.FC<PostShotSummaryModalProps> = ({
             </button>
           </div>
         </div>
+      </div>
+      <ScrollHintOverlay scrollRef={modalScrollRef} theme={theme} />
       </div>
     </div>
   );

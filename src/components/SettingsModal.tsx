@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
+import { ScrollHintArea } from "./ScrollHintArea.tsx";
 import type { CafeHeaderConfig } from "../types/header.ts";
 import { calculateHeaderFit } from "../services/headerFit.ts";
 import { CLOCK_PALETTES } from "./DigitalClock.tsx";
@@ -2244,7 +2245,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* TAB 1: APPEARANCE (Theme, Home Cafe Header, Clock Palettes & Fluid Background) */}
         {activeTab === "appearance" && (
-          <div className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs">
+          <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs" theme={theme}>
             {/* Dark / Light UI & Exported PNG Theme */}
             {onThemeChange && (
               <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 flex items-center justify-between gap-4">
@@ -3074,12 +3075,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
             )}
-          </div>
+          </ScrollHintArea>
         )}
 
         {/* TAB 2: SCREENSAVER (Idle timeout, Images folder, Dimming, Moving Clock & Colors) */}
         {activeTab === "screensaver" && (
-          <div className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs">
+          <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs" theme={theme}>
             {/* Master Toggle & Idle Timeout */}
             <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
               <div className="flex items-center justify-between">
@@ -3596,12 +3597,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
             )}
-          </div>
+          </ScrollHintArea>
         )}
 
         {/* TAB 3: PAIRING (DE1 Machine & Bluetooth Scale) */}
         {activeTab === "pairing" && (
-          <div className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs">
+          <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs" theme={theme}>
             {connectionMessage && (
               <div
                 className={`p-3 rounded-xl border flex items-center space-x-2 animate-in fade-in duration-150 ${
@@ -4838,12 +4839,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
             </div>
-          </div>
+          </ScrollHintArea>
         )}
 
         {/* TAB: SHOT CARD PNG CUSTOMIZER */}
         {activeTab === "png_card" && (
-          <div className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs">
+          <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs" theme={theme}>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {/* Left Column: Controls */}
               <div className="space-y-3">
@@ -5139,12 +5140,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
             </div>
-          </div>
+          </ScrollHintArea>
         )}
 
         {/* TAB: BARISTAS MANAGEMENT */}
         {activeTab === "baristas" && (
-          <div className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs">
+          <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs" theme={theme}>
             <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">
               <div>
                 <h3 className="text-xs font-bold text-white uppercase tracking-wider">
@@ -5347,12 +5348,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 })}
               </div>
             )}
-          </div>
+          </ScrollHintArea>
         )}
 
         {/* TAB: CUSTOMERS MANAGEMENT */}
         {activeTab === "customers" && (
-          <div className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs">
+          <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs" theme={theme}>
             <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-3">
               <div>
                 <h3 className="text-xs font-bold text-white uppercase tracking-wider">
@@ -5506,12 +5507,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 })}
               </div>
             )}
-          </div>
+          </ScrollHintArea>
         )}
 
         {/* TAB 4: EQUIPMENT (Hardware Gear Inventory, Puck Prep & Shot Assignment Catalog) */}
         {activeTab === "equipment" && (
-          <div className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs">
+          <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs" theme={theme}>
             <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between">
                 <div className="flex items-center space-x-2.5">
                   <Wrench className="w-5 h-5 text-amber-400 shrink-0" />
@@ -5777,12 +5778,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 );
               })}
             </div>
-          </div>
+          </ScrollHintArea>
         )}
 
         {/* TAB 5: PLUGINS (Decaid Extension Discovery & Management) */}
         {activeTab === "plugins" && (
-          <div className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs">
+          <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs" theme={theme}>
             {selectedPluginConfigId === "visualizer" ? (
               <div className="space-y-4">
                 <div className="flex items-center justify-between pb-2 border-b border-decent-border/40">
@@ -6187,12 +6188,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </>
             )}
-          </div>
+          </ScrollHintArea>
         )}
 
         {/* TAB: AI & VOICE HUB, ANDROID APK QR & IPHONE SIRI SHORTCUT */}
         {activeTab === "ai" && (
-          <div className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs">
+          <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs" theme={theme}>
             {/* 1. Tablet-Only Gemini Key & Provider */}
             <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
               <div className="flex items-center justify-between gap-3">
@@ -6577,12 +6578,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 })()}
               </div>
             </div>
-          </div>
+          </ScrollHintArea>
         )}
 
         {/* TAB 5: BACKUP & SYNC */}
         {activeTab === "backup" && (
-          <div className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs">
+          <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs" theme={theme}>
             {/* Header / Intro */}
             <div className="flex items-center justify-between pb-2 border-b border-decent-border/40">
               <div>
@@ -7295,7 +7296,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
             )}
-          </div>
+          </ScrollHintArea>
         )}
       </div>
 

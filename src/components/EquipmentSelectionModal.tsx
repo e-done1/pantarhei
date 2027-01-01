@@ -1,4 +1,5 @@
 import React from "react";
+import { ScrollHintArea } from "./ScrollHintArea.tsx";
 import type { EquipmentInventory, ActiveEquipmentSelection } from "../types/equipment.ts";
 import { formatEquipmentSummary, getFreezerSlowdownFactor } from "../types/equipment.ts";
 import {
@@ -128,7 +129,7 @@ export const EquipmentSelectionModal: React.FC<EquipmentSelectionModalProps> = (
         </div>
 
         {/* Scrollable Gear Categories Grid */}
-        <div className="flex-1 overflow-y-auto space-y-4 py-3 pr-1 text-xs">
+        <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-3 pr-1 text-xs">
           {/* CATEGORY 1: GRINDER (Single Select) */}
           <div className="p-3.5 rounded-2xl bg-decent-card border border-decent-border/70 space-y-2">
             <div className="flex items-center justify-between">
@@ -440,7 +441,7 @@ export const EquipmentSelectionModal: React.FC<EquipmentSelectionModalProps> = (
               ))}
             </div>
           </div>
-        </div>
+        </ScrollHintArea>
 
         {/* Footer */}
         <div className="pt-3 border-t border-decent-border/60 flex items-center justify-between shrink-0">

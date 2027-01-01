@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from "react";
+import { ScrollHintArea } from "./ScrollHintArea.tsx";
 import curatedProfilesData from "../assets/profiles/curated_profiles.json";
 import type { ProfileItem, ProfileStep, RecentProfileEntry } from "../types/profile.ts";
 import type { ShotRecord } from "../types/shot.ts";
@@ -1023,9 +1024,9 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
             )}
 
             {/* Profiles Scroll Area: Holds Recent Profiles Shelf (full editable cards) & A-Z Profile Library */}
-            <div
-              onTouchMove={handleListTouchMove}
+            <ScrollHintArea
               className="flex-1 overflow-y-auto space-y-3 pr-1 min-h-0"
+              contentProps={{ onTouchMove: handleListTouchMove }}
             >
               {!isKeyboardCompactMode &&
                 !searchQuery.trim() &&
@@ -1080,7 +1081,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                   {filteredProfiles.map((p) => renderProfileCard(p, "all"))}
                 </div>
               </div>
-            </div>
+            </ScrollHintArea>
           </>
         )}
 

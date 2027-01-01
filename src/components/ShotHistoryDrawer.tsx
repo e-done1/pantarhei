@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import { ScrollHintArea } from "./ScrollHintArea.tsx";
 import { scheduleSettingsBundleSync } from "../services/settingsPersistence.ts";
 import { useCanvasRepaintSignal } from "../hooks/useCanvasRepaintSignal.ts";
 import type { ShotRecord, ShotFilterOptions } from "../types/shot.ts";
@@ -1676,7 +1677,11 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
           </div>
 
           {/* Scrollable Grouped Shot List */}
-          <div className="flex-1 overflow-y-auto space-y-2 mt-1.5 pr-1 min-h-0">
+          <ScrollHintArea
+            className="flex-1 overflow-y-auto space-y-2 mt-1.5 pr-1 min-h-0"
+            theme={theme}
+            compact
+          >
             {filteredShots.length === 0 ? (
               <div className={`h-40 flex flex-col items-center justify-center text-center p-4 rounded-2xl border ${cSub}`}>
                 <Coffee className={`w-7 h-7 mb-1.5 opacity-50 ${cMuted}`} />
@@ -1830,7 +1835,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
                 </div>
               ))
             )}
-          </div>
+          </ScrollHintArea>
         </div>
 
         {/* RIGHT LIVE STAGE: INSPECTOR / MULTI-SHOT OVERLAY / EDIT FORM */}
@@ -1860,7 +1865,10 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
                 <span className={`text-[10px] font-mono ${cMuted}`}>{editingShot.dateFormatted}</span>
               </div>
 
-              <div className="flex-1 overflow-y-auto space-y-3 pr-1 text-xs min-h-0">
+              <ScrollHintArea
+                className="flex-1 overflow-y-auto space-y-3 pr-1 text-xs min-h-0"
+                theme={theme}
+              >
                 {/* SECTION 1: Coffee Bean & Terroir */}
                 <div className={`p-3 rounded-2xl border space-y-2 ${cSub}`}>
                   <div className="flex items-center space-x-2 text-amber-500 font-bold uppercase tracking-wider text-[11px]">
@@ -2202,7 +2210,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
                     className={`w-full px-2.5 py-1.5 rounded-xl border text-xs ${cInput}`}
                   />
                 </div>
-              </div>
+              </ScrollHintArea>
 
               <div className={`pt-2 flex items-center justify-between border-t shrink-0 ${cBorder}`}>
                 <button
@@ -2288,7 +2296,10 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
 
               {/* MODE 2: MULTI-SHOT OVERLAY COMPARATOR */}
               {rightPaneMode === "compare" && compareShots.length >= 2 ? (
-                <div className="flex-1 overflow-y-auto pr-0.5 min-h-0">
+                <ScrollHintArea
+                  className="flex-1 overflow-y-auto pr-0.5 min-h-0"
+                  theme={theme}
+                >
                   <MultiShotComparePanel
                     shots={compareShots}
                     baselineId={effectiveBaselineId}
@@ -2297,12 +2308,14 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
                     onClearAll={handleClearCompare}
                     theme={theme}
                   />
-                </div>
+                </ScrollHintArea>
               ) : selectedShot ? (
                 /* MODE 1: SINGLE-SHOT INSPECTOR */
-                <div
-                  data-ref-popover-bounds="true"
+                <ScrollHintArea
                   className="flex-1 overflow-y-auto pr-1 space-y-2.5 min-h-0"
+                  theme={theme}
+                  label="Actions below"
+                  contentProps={{ "data-ref-popover-bounds": "true" }}
                 >
                   {/* Shot Identity Header */}
                   <div className="flex items-start justify-between gap-2">
@@ -2835,7 +2848,7 @@ export const ShotHistoryDrawer: React.FC<ShotHistoryDrawerProps> = ({
                       )}
                     </div>
                   </div>
-                </div>
+                </ScrollHintArea>
               ) : (
                 <div className={`flex-1 flex flex-col items-center justify-center text-center p-6 ${cMuted}`}>
                   <History className="w-8 h-8 mb-2 opacity-40" />
