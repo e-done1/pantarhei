@@ -51,4 +51,4 @@ Supported `commandId` values:
 - `GET /api/v1/plugins/madball-md1.reaplugin/ui` — Responsive control & calibration page (linked from Decaid native device settings).
 - `GET /api/v1/plugins/madball-md1.reaplugin/status` — JSON status & live snapshots for connected MD1 units.
 - `POST /api/v1/plugins/madball-md1.reaplugin/command` — Execute a control or configuration command (`GET` returns `405`).
-- `GET /api/v1/plugins/madball-md1.reaplugin/skin` — Declarative Streamline/PantaRhei v1 header chip surface.
+- `GET /api/v1/plugins/madball-md1.reaplugin/skin` — Declarative Decaid v1 header chip surface.

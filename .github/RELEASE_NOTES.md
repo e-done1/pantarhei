@@ -23,7 +23,7 @@
 - **Larger QR Codes & Tablet Polish**: Enlarged QR codes across Guest, Barista, Personal ID, Last Shot Summary (`+25%`), and Settings modals for faster phone scanning, alongside the full guest switching toolbar, drink-history-backed Cellar bean matching, camera-only QR scanner fallback, crisp circular PNG barista medallion, `<bean_name>_<dd>_<mm>_<yyyy>.png` shot card filenames, and persistent dose/yield/baristas/drinkers across skin updates.
 
 ### Highlights in `v1.1.3H`
-- **Step Trigger Progression Legend**: Overdose-inspired step-exit progression rail aligned directly beneath graph vertical step lines, with metric-matched graph colors, right-pointing `→` progression arrows, and pressure units displayed clearly in **`bars`** (e.g., `>3 bars`, `<2.5 bars`).
+- **Step Trigger Progression Legend**: X-aligned step-exit progression rail placed directly beneath graph vertical step lines, with metric-matched graph colors, right-pointing `→` progression arrows, and pressure units displayed clearly in **`bars`** (e.g., `>3 bars`, `<2.5 bars`).
   - **Interactive X-Aligned HTML Rail** on static graphs (Cockpit Last Shot, Shot History Inspector, and Post-Shot Summary): hover/click any trigger pill to shade its step span and view diagnostic details (`from → to · condition · actual value @ time`).
   - **Pure 2D Canvas Sub-Rail** on Live Extraction (showing the live armed next trigger) and exported **`1200×675` Shot Card PNGs**.
   - **Fallback-Timer & Final-Stop Classification**: Trailing `0.35s` frame window accounts for 10 Hz DE1 telemetry lag; timer fallbacks render dashed pills with `!`, and shot endings classify cleanly (`■ 38.2g`, `■ 60ml`, `■ 28s`, `■ Stop`), with 2-lane collision avoidance.
@@ -60,5 +60,5 @@ Zero user data is collected or sent externally by default. See [`PRIVACY.md`](PR
 
 ### Compatibility & License
 - **License**: [MIT License](LICENSE) (bundled fonts licensed under SIL OFL-1.1)
-- **Target Platforms**: Decaid / ReaPrime (`0.9.x+`) and Streamline-Bridge REST & WebSocket API v1 (`rest_v1.yml`, `websocket_v1.yml`)
+- **Target Platforms**: Decaid / ReaPrime (`0.9.x+`) REST & WebSocket API v1 (`rest_v1.yml`, `websocket_v1.yml`)
 - **Optional Plugins**: `dye2.reaplugin`, Visualizer.coffee
