@@ -96,10 +96,10 @@ export const ScrollHintOverlay: React.FC<ScrollHintOverlayProps> = ({
     <>
       <div
         aria-hidden="true"
-        className={`pointer-events-none absolute inset-x-0 bottom-0 h-9 rounded-b-xl z-10 ${
+        className={`pointer-events-none absolute inset-x-0 bottom-0 h-14 rounded-b-xl z-10 ${
           isLight
-            ? "bg-gradient-to-t from-white/90 via-white/35 to-transparent"
-            : "bg-gradient-to-t from-slate-950/80 via-slate-950/30 to-transparent"
+            ? "bg-gradient-to-t from-white/95 via-white/45 to-transparent"
+            : "bg-gradient-to-t from-slate-950/85 via-slate-950/40 to-transparent"
         }`}
       />
       <button
@@ -108,16 +108,20 @@ export const ScrollHintOverlay: React.FC<ScrollHintOverlayProps> = ({
         onClick={handleScrollDown}
         aria-label="Scroll down for more content"
         title="Scroll down to view more controls"
-        className={`absolute bottom-1.5 left-1/2 -translate-x-1/2 z-20 pointer-events-auto rounded-full border backdrop-blur-md shadow-lg flex items-center gap-1 font-bold tracking-wide cursor-pointer active:scale-95 transition-all ${
-          compact ? "px-2 py-0.5 text-[9.5px]" : "px-2.5 py-0.5 text-[10px]"
+        className={`absolute bottom-2 left-1/2 -translate-x-1/2 z-20 pointer-events-auto rounded-full border-2 backdrop-blur-md shadow-xl flex items-center whitespace-nowrap cursor-pointer active:scale-95 transition-all ${
+          compact ? "px-3.5 py-1.5" : "px-4 py-1.5 gap-1.5"
         } ${
           isLight
-            ? "bg-white/95 hover:bg-amber-50 border-amber-500/70 text-amber-800"
-            : "bg-slate-900/90 hover:bg-slate-800 border-amber-400/70 text-amber-300"
+            ? "bg-white/95 hover:bg-amber-50 border-amber-500/85 text-amber-800 shadow-[0_4px_16px_rgba(180,83,9,0.22)]"
+            : "bg-slate-900/95 hover:bg-slate-800 border-amber-400/85 text-amber-300 shadow-[0_4px_18px_rgba(245,158,11,0.35)]"
         }`}
       >
-        <ChevronDown className="w-3.5 h-3.5 animate-bounce shrink-0" />
-        {!compact && <span>{label || "More"}</span>}
+        <ChevronDown className="w-6 h-6 stroke-[2.5] animate-bounce shrink-0" />
+        {!compact && (
+          <span className="text-xs sm:text-sm font-extrabold uppercase tracking-wider">
+            {label || "More"}
+          </span>
+        )}
       </button>
     </>
   );
