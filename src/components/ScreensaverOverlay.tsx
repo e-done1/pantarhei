@@ -15,6 +15,7 @@ import {
   DEFAULT_OFFLINE_SCREENSAVER_IMAGES,
 } from "../services/screensaverImageStore.ts";
 import { dispatchCanvasRepaint } from "../hooks/useCanvasRepaintSignal.ts";
+import { playSoundEvent } from "../services/soundEngine.ts";
 
 interface ScreensaverOverlayProps {
   config: ScreensaverConfig;
@@ -58,6 +59,9 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
   const brandMode = normalizeScreensaverCafeBrandMode(config.cafeBrandMode);
   const clockBubbleRef = useRef<HTMLDivElement | null>(null);
   const brandBubbleRef = useRef<HTMLDivElement | null>(null);
+  const collisionSoundEnabledRef = useRef<boolean>(config.collisionSoundEnabled !== false);
+  collisionSoundEnabledRef.current = config.collisionSoundEnabled !== false;
+  const lastCollisionSoundAtRef = useRef<number>(0);
 
   const lastActivityRef = useRef<number>(Date.now());
   const wakingLockRef = useRef<boolean>(false);
@@ -314,13 +318,17 @@ export const ScreensaverOverlay: React.FC<ScreensaverOverlayProps> = ({
         if (h > 0) bodies[1].height = h;
       }
 
-      stepScreensaverBubbles(bodies, dt, getBounds(), 16);
+      const { pairCollided } = stepScreensaverBubbles(bodies, dt, getBounds());
+      if (pairCollided && collisionSoundEnabledRef.current && nowTs - lastCollisionSoundAtRef.current >= 350) {
+        lastCollisionSoundAtRef.current = nowTs;
+        playSoundEvent("screensaver_collide");
+      }
       applyTransforms();
       rafId = requestAnimationFrame(tick);
     };
 
     const onResize = () => {
-      stepScreensaverBubbles(bodies, 0, getBounds(), 16);
+      stepScreensaverBubbles(bodies, 0, getBounds());
       applyTransforms();
     };
     const onVisibility = () => {

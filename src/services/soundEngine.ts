@@ -24,7 +24,8 @@ export type SoundEventId =
   | "machine_ready"
   | "water_low"
   | "cleaning_due"
-  | "deviation_alert";
+  | "deviation_alert"
+  | "screensaver_collide";
 
 export type SoundVariantChoice = "pack" | SoundPackId | "off";
 
@@ -78,6 +79,7 @@ export const SOUND_EVENT_META: readonly SoundEventMeta[] = [
   { id: "water_low", label: "Water Low", description: "Gentle refill alert", primary: false },
   { id: "cleaning_due", label: "Cleaning Due", description: "Subtle maintenance reminder", primary: false },
   { id: "deviation_alert", label: "Ref Deviation Alert", description: "Subtle dual-tone cue when live shot drifts from reference band", primary: false },
+  { id: "screensaver_collide", label: "Screensaver Bounce", description: "Soft chime when separate screensaver bubbles collide", primary: false },
 ] as const;
 
 const VALID_PACK_IDS = new Set<SoundPackId>(SOUND_PACKS.map((p) => p.id));
@@ -460,6 +462,22 @@ function buildPattern(event: SoundEventId, pack: SoundPackId, isMajor = false): 
       return [
         { freq: base, delay: 0, dur: 0.12, gain: 0.24 * volMul, type: wave },
         { freq: base, delay: 0.16, dur: 0.15, gain: 0.24 * volMul, type: wave },
+      ];
+    }
+    case "screensaver_collide": {
+      const base =
+        pack === "zen_woodblock"
+          ? 587.33
+          : pack === "mechanical_brass"
+          ? 783.99
+          : pack === "analog_espresso"
+          ? 523.25
+          : pack === "minimal_tactile"
+          ? 659.25
+          : 739.99;
+      return [
+        { freq: base, endFreq: base * 1.02, delay: 0, dur: 0.085, gain: 0.18 * volMul, type: wave },
+        { freq: base * 1.498, endFreq: base * 1.46, delay: 0.022, dur: 0.095, gain: 0.11 * volMul, type: "sine" },
       ];
     }
   }

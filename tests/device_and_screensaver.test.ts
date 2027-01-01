@@ -11,10 +11,12 @@ import {
   type ScreensaverConfig,
 } from "../src/types/screensaver.ts";
 import {
+  DEFAULT_BUBBLE_COLLISION_GAP_PX,
   createInitialScreensaverBubbles,
   resolveScreensaverDriftSpeedPx,
   stepScreensaverBubbles,
 } from "../src/utils/screensaverPhysics.ts";
+import { SOUND_EVENT_META } from "../src/services/soundEngine.ts";
 import {
   DEFAULT_OFFLINE_SCREENSAVER_IMAGES,
   loadScreensaverImages,
@@ -862,6 +864,21 @@ test("Canvas Repaint Recovery: dispatches wake signal and is wired into all 6 gr
   assert.ok(ss.includes("screensaver-brand-bubble"), "ScreensaverOverlay must render separate cafe brand bubble");
   assert.ok(ss.includes("screensaver-brand-inline"), "ScreensaverOverlay must support combined cafe brand mode");
   assert.ok(ss.includes("stepScreensaverBubbles"), "ScreensaverOverlay must drive 2D wall-bounce physics");
+  assert.ok(
+    ss.includes('playSoundEvent("screensaver_collide")'),
+    "ScreensaverOverlay must trigger screensaver_collide sound on bounce"
+  );
+  assert.equal(DEFAULT_BUBBLE_COLLISION_GAP_PX, 0, "Default collision gap must be flush 0px");
+  assert.equal(DEFAULT_SCREENSAVER_CONFIG.collisionSoundEnabled, true);
+  assert.ok(
+    SOUND_EVENT_META.some((e) => e.id === "screensaver_collide"),
+    "soundEngine must expose screensaver_collide event"
+  );
+  const settingsSrc = fs.readFileSync(path.join(root, "src/components/SettingsModal.tsx"), "utf8");
+  assert.ok(
+    settingsSrc.includes("screensaver-collision-sound-toggle"),
+    "SettingsModal must expose screensaver collision sound toggle"
+  );
 
   // 2D DVD-style wall-bounce physics checks
   assert.ok(
@@ -873,31 +890,40 @@ test("Canvas Repaint Recovery: dispatches wake signal and is wired into all 6 gr
   const testBounds = { minX: 16, minY: 16, maxX: 1000, maxY: 600 };
   // All 4 wall reflections
   const wallRight = [{ x: 895, y: 100, vx: 200, vy: 0, width: 100, height: 80 }];
-  stepScreensaverBubbles(wallRight, 0.05, testBounds, 16);
+  stepScreensaverBubbles(wallRight, 0.05, testBounds);
   assert.equal(wallRight[0].x, 900);
   assert.ok(wallRight[0].vx < 0, "Right wall must reverse vx");
 
   const wallLeft = [{ x: 20, y: 100, vx: -200, vy: 0, width: 100, height: 80 }];
-  stepScreensaverBubbles(wallLeft, 0.05, testBounds, 16);
+  stepScreensaverBubbles(wallLeft, 0.05, testBounds);
   assert.equal(wallLeft[0].x, 16);
   assert.ok(wallLeft[0].vx > 0, "Left wall must reverse vx");
 
   const wallBottom = [{ x: 100, y: 515, vx: 0, vy: 200, width: 100, height: 80 }];
-  stepScreensaverBubbles(wallBottom, 0.05, testBounds, 16);
+  stepScreensaverBubbles(wallBottom, 0.05, testBounds);
   assert.equal(wallBottom[0].y, 520);
   assert.ok(wallBottom[0].vy < 0, "Bottom wall must reverse vy");
 
   const wallTop = [{ x: 100, y: 20, vx: 0, vy: -200, width: 100, height: 80 }];
-  stepScreensaverBubbles(wallTop, 0.05, testBounds, 16);
+  stepScreensaverBubbles(wallTop, 0.05, testBounds);
   assert.equal(wallTop[0].y, 16);
   assert.ok(wallTop[0].vy > 0, "Top wall must reverse vy");
 
-  // Elastic head-on collision keeps pair separated and reverses velocity
+  // Non-touching bubbles with a small 4px gap must NOT prematurely collide
+  const pairNear = [
+    { x: 300, y: 200, vx: 0, vy: 0, width: 100, height: 80 },
+    { x: 404, y: 200, vx: 0, vy: 0, width: 100, height: 80 },
+  ];
+  const nearRes = stepScreensaverBubbles(pairNear, 0.05, testBounds);
+  assert.equal(nearRes.pairCollided, false, "4px apart bubbles must not trigger premature collision");
+
+  // Flush touching / overlapping bubbles collide, return pairCollided: true, and bounce apart
   const pairCollide = [
     { x: 300, y: 200, vx: 120, vy: 0, width: 100, height: 80 },
-    { x: 420, y: 200, vx: -120, vy: 0, width: 100, height: 80 },
+    { x: 408, y: 200, vx: -120, vy: 0, width: 100, height: 80 },
   ];
-  stepScreensaverBubbles(pairCollide, 0.05, testBounds, 16);
+  const colRes = stepScreensaverBubbles(pairCollide, 0.05, testBounds);
+  assert.equal(colRes.pairCollided, true, "Touching bubbles must report pairCollided: true");
   assert.ok(pairCollide[0].vx < 0 && pairCollide[1].vx > 0, "Colliding bubbles must bounce apart");
   assert.ok(
     pairCollide[1].x >= pairCollide[0].x + pairCollide[0].width,
@@ -916,7 +942,7 @@ test("Canvas Repaint Recovery: dispatches wake signal and is wired into all 6 gr
   });
   const initPos = sim.map((b) => ({ x: b.x, y: b.y }));
   for (let step = 0; step < 500; step++) {
-    stepScreensaverBubbles(sim, 0.05, testBounds, 16);
+    stepScreensaverBubbles(sim, 0.05, testBounds);
     for (const b of sim) {
       assert.ok(b.x >= testBounds.minX - 0.1 && b.x + b.width <= testBounds.maxX + 0.1);
       assert.ok(b.y >= testBounds.minY - 0.1 && b.y + b.height <= testBounds.maxY + 0.1);

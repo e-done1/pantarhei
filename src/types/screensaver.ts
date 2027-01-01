@@ -20,6 +20,7 @@ export interface ScreensaverConfig {
   antiBurnInDrift: boolean;             // Drifting clock across quadrants
   driftSpeed: "slow" | "medium" | "dynamic";
   cafeBrandMode?: ScreensaverCafeBrandMode; // Show cafe title/subtitle/emblem as separate bubble, combined with clock, or off
+  collisionSoundEnabled?: boolean;      // Play subtle chime when separate screensaver bubbles collide
   fontFamily: string;
   dateColor: string;
   hoursColor: string;
@@ -53,6 +54,7 @@ export const DEFAULT_SCREENSAVER_CONFIG: ScreensaverConfig = {
   antiBurnInDrift: true,
   driftSpeed: "slow",
   cafeBrandMode: "separate",
+  collisionSoundEnabled: true,
   fontFamily: "ui-monospace, 'SF Mono', monospace",
   dateColor: "#94a3b8",
   hoursColor: "#38bdf8",
@@ -76,6 +78,7 @@ export function loadScreensaverConfigFromStorage(): ScreensaverConfig {
         ...DEFAULT_SCREENSAVER_CONFIG,
         ...parsed,
         cafeBrandMode: normalizeScreensaverCafeBrandMode(parsed?.cafeBrandMode),
+        collisionSoundEnabled: parsed?.collisionSoundEnabled !== false,
       };
     }
   } catch {}

@@ -3319,6 +3319,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 )}
 
+                {screensaver.antiBurnInDrift && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-decent-border/40">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        data-testid="screensaver-collision-sound-toggle"
+                        checked={screensaver.collisionSoundEnabled !== false}
+                        onChange={(e) =>
+                          updateScreensaver({ collisionSoundEnabled: e.target.checked })
+                        }
+                        className="rounded bg-decent-dark border-decent-border accent-amber-400"
+                      />
+                      <div>
+                        <div className="text-xs font-semibold text-white">Bubble Collision Sound</div>
+                        <div className="text-[10.5px] text-decent-muted">
+                          Play a soft chime when separate bubbles kiss &amp; bounce
+                        </div>
+                      </div>
+                    </label>
+                    <button
+                      type="button"
+                      data-silent-click="true"
+                      onClick={() => playSoundEvent("screensaver_collide", { forceEnable: true })}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-amber-500/25 border border-slate-700 hover:border-amber-400/60 text-amber-300 text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-all"
+                      title="Preview bubble collision chime"
+                    >
+                      <Play className="w-3 h-3" />
+                      <span>Test</span>
+                    </button>
+                  </div>
+                )}
+
                 {/* Per-Section Color Pickers */}
                 <div>
                   <label className="text-xs text-decent-muted block mb-2">

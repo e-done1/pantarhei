@@ -22,6 +22,12 @@ export interface ScreensaverBounceBounds {
 
 export type ScreensaverDriftSpeed = "slow" | "medium" | "dynamic";
 
+export const DEFAULT_BUBBLE_COLLISION_GAP_PX = 0;
+
+export interface ScreensaverStepResult {
+  pairCollided: boolean;
+}
+
 /**
  * Returns diagonal travel speed in CSS pixels per second.
  */
@@ -107,10 +113,10 @@ export function stepScreensaverBubbles(
   bodies: FloatingBubbleBody[],
   dtSeconds: number,
   bounds: ScreensaverBounceBounds,
-  minGapPx = 16
-): void {
+  minGapPx = DEFAULT_BUBBLE_COLLISION_GAP_PX
+): ScreensaverStepResult {
   const dt = Math.max(0, Math.min(0.05, Number.isFinite(dtSeconds) ? dtSeconds : 0));
-  if (bodies.length === 0) return;
+  if (bodies.length === 0) return { pairCollided: false };
 
   for (let i = 0; i < bodies.length; i++) {
     const b = bodies[i];
@@ -119,7 +125,7 @@ export function stepScreensaverBubbles(
     clampBubbleToWalls(b, bounds);
   }
 
-  const halfGap = Math.max(0, minGapPx) / 2;
+  let pairCollided = false;
   for (let i = 0; i < bodies.length; i++) {
     for (let j = i + 1; j < bodies.length; j++) {
       const a = bodies[i];
@@ -134,9 +140,10 @@ export function stepScreensaverBubbles(
       const overlapY = a.height / 2 + b.height / 2 + minGapPx - Math.abs(bCenterY - aCenterY);
 
       if (overlapX > 0 && overlapY > 0) {
+        pairCollided = true;
         if (overlapX < overlapY) {
           const dir = bCenterX >= aCenterX ? 1 : -1;
-          const push = overlapX / 2 + 0.25;
+          const push = overlapX / 2 + 0.1;
           a.x -= dir * push;
           b.x += dir * push;
           const tempVx = a.vx;
@@ -150,7 +157,7 @@ export function stepScreensaverBubbles(
           }
         } else {
           const dir = bCenterY >= aCenterY ? 1 : -1;
-          const push = overlapY / 2 + 0.25;
+          const push = overlapY / 2 + 0.1;
           a.y -= dir * push;
           b.y += dir * push;
           const tempVy = a.vy;
@@ -166,8 +173,7 @@ export function stepScreensaverBubbles(
         clampBubbleToWalls(a, bounds);
         clampBubbleToWalls(b, bounds);
       }
-      // Unused halfGap kept implicit in minGapPx symmetric split above
-      void halfGap;
     }
   }
+  return { pairCollided };
 }
