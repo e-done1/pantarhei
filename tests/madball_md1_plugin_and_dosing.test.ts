@@ -61,6 +61,8 @@ function createFakeGattSession(opts: {
     "CFGS,UID1234,NAMMD1-Pro,HDV1.2,FMV2.4,BRT75,MOD0,TGM1,TG118.0,TG220.5,OFF120,BUZ1,MIS0,CUP1,CLR0,ADJ-0.10,KWN100.0,SLW1.5,FNK1,EDR0,";
   let weightAscii = opts.weightRead ?? "0.0";
 
+  let reportDisconnectedCount = 0;
+  let writeError: Error | null = null;
   const gatt = {
     async discoverServices() {
       return services;
@@ -77,6 +79,7 @@ function createFakeGattSession(opts: {
       throw new Error("unknown char");
     },
     async writeWithResponse(service: string, characteristic: string, b64: string) {
+      if (writeError) throw writeError;
       if (opts.rejectWriteWithResponse) {
         throw new Error("characteristicDoesNotSupportWriteWithResponse");
       }
@@ -88,6 +91,7 @@ function createFakeGattSession(opts: {
       });
     },
     async writeWithoutResponse(service: string, characteristic: string, b64: string) {
+      if (writeError) throw writeError;
       writes.push({
         mode: "withoutResponse",
         service,
@@ -115,10 +119,18 @@ function createFakeGattSession(opts: {
         assertValidSnapshotSchema(snapshot, pluginMod.MADBALL_DATA_CHANNELS);
         published.push(snapshot);
       },
-      async reportDisconnected() {},
+      async reportDisconnected() {
+        reportDisconnectedCount += 1;
+      },
     },
     writes,
     published,
+    getReportDisconnectedCount() {
+      return reportDisconnectedCount;
+    },
+    setWriteError(err: Error | null) {
+      writeError = err;
+    },
     setConfigAscii(val: string) {
       configAscii = val;
     },
@@ -236,8 +248,18 @@ async function runTests() {
   assert.ok(fake1.published.length >= 1, "Initial snapshot must be published before connect resolves");
   assert.equal(fake1.published[0].firmwareVersion, "2.4");
 
+  // Default AutoCupDefaultOn=true must auto-send MOD1 on connect when CFGS reports MOD0
+  assert.equal(fake1.writes[0].ascii, "MOD1");
+  assert.equal(fake1.published[0].autoMode, true);
+
   await fake1.notifyWeight("12.3");
   assert.equal(fake1.published[fake1.published.length - 1].weight, 12.3);
+  const emitsAfterFirstWeight = emitted.length;
+  await fake1.notifyWeight("12.3");
+  await fake1.notifyWeight("12.3");
+  assert.equal(emitted.length, emitsAfterFirstWeight, "Identical weight heartbeats must NOT spam emitLive");
+  await fake1.notifyWeight("12.4");
+  assert.equal(emitted.length, emitsAfterFirstWeight + 1, "Changed weight MUST emitLive");
 
   await fake1.notifyConfig("MIS2");
   assert.equal(fake1.published[fake1.published.length - 1].taskState, "paused");
@@ -254,15 +276,17 @@ async function runTests() {
   const startRes = await handler1.execute({ commandId: "start", params: { weight: 19.2 } });
   assert.equal(startRes.ok, true);
   assert.equal(startRes.command, "STA19.2");
-  assert.equal(fake1.writes[0].ascii, "STA19.2");
+  assert.equal(fake1.writes[1].ascii, "STA19.2");
 
   // Second device with writeWithResponse fallback & screen-off weight read error
   const handler2 = boundFactory.create({ id: "AA:BB:CC:00:00:02", name: "MD1-Lab", advertisement: {} });
   const fake2 = createFakeGattSession({ rejectWriteWithResponse: true, weightRead: "__FAIL__" });
   await handler2.connect(fake2.session);
-  await handler2.execute({ commandId: "tare", params: {} });
   assert.equal(fake2.writes[0].mode, "withoutResponse");
-  assert.equal(fake2.writes[0].ascii, "TAR");
+  assert.equal(fake2.writes[0].ascii, "MOD1");
+  await handler2.execute({ commandId: "tare", params: {} });
+  assert.equal(fake2.writes[1].mode, "withoutResponse");
+  assert.equal(fake2.writes[1].ascii, "TAR");
 
   // HTTP endpoints
   const statusRes = await plugin.handleHttpRequest({ endpoint: "status", method: "GET", query: {} });
@@ -312,15 +336,42 @@ async function runTests() {
   assert.ok(uiRes.body.includes('id="calScaleBtn"'), "UI must have separate KWN scale calibration button");
   assert.ok(uiRes.body.includes('id="calFeedBtn"'), "UI must have separate ADC feedrate calibration button");
   assert.ok(uiRes.body.includes("Calibrate Scale (KWN)"));
-  assert.ok(uiRes.body.includes("Calibrate Feedrate (ADC)"));
+  assert.ok(uiRes.body.includes("Calibrate Dose / Feedrate (ADC)"));
+  assert.ok(!uiRes.body.includes("Start Clear (EDR1)"), "UI must NOT label EDR1 as Start Clear");
+  assert.ok(uiRes.body.includes("EDR0") && uiRes.body.includes("EDR1"), "UI must expose EDR0/EDR1 Error Direction");
+  assert.ok(uiRes.body.includes('<option value="1">Preset 1 (TG1)</option>'), "cfgTgm must use 1-based TGM values");
+  assert.ok(uiRes.body.includes('<option value="2">Preset 2 (TG2)</option>'), "cfgTgm must use 1-based TGM values");
+  assert.ok(uiRes.body.includes("2: Scale Calibration (KWN)"), "cfgFnk must have labeled FNK options");
+  const saveCfgBlock = uiRes.body.split('el("saveCfgBtn").onclick')[1]?.split("});")[0] || "";
+  assert.ok(!saveCfgBlock.includes("servoReverse"), "saveCfgBtn must NOT overwrite servoReverse (SER)");
 
-  // Disconnect isolation
+  const setConfigCmd = pluginMod.MADBALL_COMMANDS.find((c: any) => c.id === "setConfig");
+  assert.equal(setConfigCmd.paramsSchema.properties.targetMode.minimum, 1);
+  assert.equal(setConfigCmd.paramsSchema.properties.targetMode.maximum, 2);
+
+  // Disconnect isolation + reportDisconnected invoked
   fake1.fireDisconnect();
+  assert.equal(fake1.getReportDisconnectedCount(), 1, "onDisconnect must call session.reportDisconnected()");
   const statusAfter = JSON.parse((await plugin.handleHttpRequest({ endpoint: "status", method: "GET", query: {} })).body);
   assert.equal(statusAfter.devices.length, 1);
   assert.equal(statusAfter.devices[0].id, "AA:BB:CC:00:00:02");
-  handler2.disconnect();
+
+  // Transport disconnect error on write must clean up & reportDisconnected
+  fake2.setWriteError(new Error("GATT status 133 disconnected"));
+  await assert.rejects(() => handler2.execute({ commandId: "tare", params: {} }));
+  assert.equal(fake2.getReportDisconnectedCount(), 1, "GATT disconnect error must call session.reportDisconnected()");
+  const statusAfterErr = JSON.parse((await plugin.handleHttpRequest({ endpoint: "status", method: "GET", query: {} })).body);
+  assert.equal(statusAfterErr.devices.length, 0, "Dead GATT session must be removed from bindings");
   assert.ok(emitted.length > 0);
+
+  // AutoCupDefaultOn=false skips automatic MOD1 on connect
+  const pluginNoAuto = pluginMod.createPlugin(host);
+  await pluginNoAuto.onLoad({ AutoCupDefaultOn: false });
+  const hNoAuto = boundFactory.create({ id: "AA:BB:CC:00:00:08", name: "MD1-Manual", advertisement: {} });
+  const fNoAuto = createFakeGattSession({});
+  await hNoAuto.connect(fNoAuto.session);
+  assert.equal(fNoAuto.writes.length, 0, "AutoCupDefaultOn=false must NOT write MOD1 on connect");
+  hNoAuto.disconnect();
 
   // 4. Reject missing primary service
   const badHandler = boundFactory.create({ id: "AA:BB:CC:00:00:03", name: "NotMD1", advertisement: {} });
@@ -506,7 +557,96 @@ async function runTests() {
   const settingsSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/SettingsModal.tsx"), "utf8");
   assert.ok(settingsSrc.includes("Madball MD1 Single Doser (BLE)"), "Settings Pairing MD1 card missing");
 
-  console.log("PASS: madball_md1_plugin_and_dosing.test.ts (manifest, codecs, fake GATT, HTTP/skin, multi-device isolation, dose tracker, 3 modes, gating & official BLE_Protocol_en.md EDR/CLR/STP/TGM rules)");
+  // MadballPrefs defaults & handleSaveSettings SER guard
+  const { DEFAULT_MADBALL_PREFS, reconnectMadballDevice } = await import("../src/services/madballDoser.ts");
+  assert.equal(DEFAULT_MADBALL_PREFS.autoCupDefaultOn, true);
+  assert.equal(DEFAULT_MADBALL_PREFS.autoConnectOnLaunch, true);
+  assert.equal(DEFAULT_MADBALL_PREFS.autoReconnect, true);
+
+  const handleSaveBlock = modalSrc.split("const handleSaveSettings = async")[1]?.split("const handleCalibrateScale")[0] || "";
+  assert.ok(!/servoReverse\s*[:=]/.test(handleSaveBlock) && !/\.servoReverse\b/.test(handleSaveBlock), "MadballDoserModal handleSaveSettings must NOT send servoReverse");
+
+  const appSrc = fs.readFileSync(path.resolve(process.cwd(), "src/App.tsx"), "utf8");
+  assert.ok(appSrc.includes('act.view === "madball-doser"'), "App.tsx must handle madball-doser header chip action");
+
+  // reconnectMadballDevice resets stale non-sensor-ready connection and succeeds on single scan pass
+  const origFetch = globalThis.fetch;
+  try {
+    const devId = "plugin:madball-md1.reaplugin:madball-md1:80:45:6b:18:a7:56";
+    let step = 0;
+    const calls: string[] = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method || "GET"} ${url}`);
+      if (url.includes("/api/v1/devices/disconnect")) {
+        step = 1;
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url.includes("/api/v1/devices/scan")) {
+        step = 2;
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url.includes("/api/v1/devices/connect")) {
+        step = 3;
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url.includes("/api/v1/devices")) {
+        const list =
+          step === 0
+            ? [{ id: devId, name: "MD-1", state: "connected" }]
+            : step === 1
+            ? []
+            : step === 2
+            ? [{ id: devId, name: "MD-1", state: "discovered" }]
+            : [{ id: devId, name: "MD-1", state: "connected" }];
+        return new Response(JSON.stringify(list), { status: 200 });
+      }
+      if (url.includes("/api/v1/sensors")) {
+        const sensors = step === 3 ? [{ id: devId, info: { name: "MD-1", vendor: "Madball" } }] : [];
+        return new Response(JSON.stringify(sensors), { status: 200 });
+      }
+      return new Response("[]", { status: 200 });
+    }) as typeof fetch;
+
+    const reconRes = await reconnectMadballDevice("http://127.0.0.1:8080", {
+      preferredDeviceId: devId,
+      waitMs: 500,
+      pollMs: 50,
+    });
+    assert.equal(reconRes.ok, true);
+    assert.equal(reconRes.device?.id, devId);
+    assert.ok(calls.some((c) => c.includes("/api/v1/devices/disconnect")), "Stale connected device must be reset via disconnect");
+    assert.ok(calls.some((c) => c.includes("/api/v1/devices/scan")), "Must scan after stale disconnect");
+    assert.ok(calls.some((c) => c.includes("/api/v1/devices/connect")), "Must connect after discovering device");
+
+    // PluginSurfaceManager skips /skin fetches for plugins whose api omits "skin"
+    const { PluginSurfaceManager } = await import("../src/services/pluginSurfaces.ts");
+    const skinCalls: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      if (url.endsWith("/api/v1/plugins")) {
+        return new Response(
+          JSON.stringify([
+            { id: "no-skin.reaplugin", api: [{ id: "status", type: "http" }] },
+            { id: "has-skin.reaplugin", api: [{ id: "skin", type: "http" }] },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/skin")) {
+        skinCalls.push(url);
+        return new Response(JSON.stringify({ version: 1, surfaces: [] }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    const mgr = new PluginSurfaceManager();
+    mgr.start("http://127.0.0.1:8080");
+    await new Promise((r) => setTimeout(r, 50));
+    mgr.stop();
+    assert.deepEqual(skinCalls, ["http://127.0.0.1:8080/api/v1/plugins/has-skin.reaplugin/skin"]);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  console.log("PASS: madball_md1_plugin_and_dosing.test.ts (manifest, codecs, fake GATT, AutoCupDefaultOn, reportDisconnected, live emit throttle, HTTP/skin, multi-device isolation, reconnect, 3 modes, gating & official BLE_Protocol_en.md EDR/CLR/STP/TGM rules)");
 }
 
 runTests().catch((err) => {

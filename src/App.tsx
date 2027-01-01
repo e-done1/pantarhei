@@ -127,6 +127,7 @@ import { BeanDrawer, type NewBagFormPayload } from "./components/BeanDrawer.tsx"
 import { ProfileDrawer } from "./components/ProfileDrawer.tsx";
 import { ShotHistoryDrawer } from "./components/ShotHistoryDrawer.tsx";
 import { SettingsModal } from "./components/SettingsModal.tsx";
+import type { SettingsTabId } from "./utils/settingsNavigation.ts";
 import {
   REF_ALERT_CONFIG_STORE_KEY,
   REF_PINNED_REGISTRY_STORE_KEY,
@@ -145,8 +146,15 @@ import { MadballDoserModal, type MadballApplyResult } from "./components/Madball
 import {
   checkMadballPluginStatus,
   isMadballAvailable,
+  isMadballDeviceRecord,
   loadMadballEnabledPref,
+  loadMadballPrefs,
   saveMadballEnabledPref,
+  saveMadballPrefs,
+  rememberMadballDevice,
+  reconnectMadballDevice,
+  listMadballDevices,
+  type MadballPrefs,
 } from "./services/madballDoser.ts";
 import { ScreensaverOverlay } from "./components/ScreensaverOverlay.tsx";
 import { dispatchCanvasRepaint } from "./hooks/useCanvasRepaintSignal.ts";
@@ -892,8 +900,16 @@ export function App() {
   const [manualScreensaverCount, setManualScreensaverCount] = useState(0);
   const [isDevicePopoverOpen, setIsDevicePopoverOpen] = useState(false);
   const [isMadballDoserOpen, setIsMadballDoserOpen] = useState(false);
+  const [madballInitialTab, setMadballInitialTab] = useState<"dosing" | "calibration">("dosing");
   const [madballEnabledPref, setMadballEnabledPref] = useState<boolean>(() => loadMadballEnabledPref());
+  const [madballPrefs, setMadballPrefs] = useState<MadballPrefs>(() => loadMadballPrefs());
   const [madballPluginInstalled, setMadballPluginInstalled] = useState<boolean>(false);
+  const madballManualDisconnectRef = useRef(false);
+  const madballBgReconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const madballBgInFlightRef = useRef(false);
+  const madballBgAttemptsRef = useRef(0);
+  const madballBgStartupTriedRef = useRef(false);
+  const madballLastConnectedRef = useRef(false);
   const showMadballDoser = isMadballAvailable({
     enabledPref: madballEnabledPref,
     pluginInstalled: madballPluginInstalled,
@@ -915,6 +931,116 @@ export function App() {
   const [machineStatus, setMachineStatus] = useState<MachineConnectionStatus>(() => decaid.getMachineStatus());
   const [scaleStatus, setScaleStatus] = useState<ScaleConnectionStatus>(() => decaid.getScaleStatus());
 
+  // Background Madball MD1 connection watcher & auto-reconnect (pauses while MadballDoserModal is open)
+  useEffect(() => {
+    const clearBgTimer = () => {
+      if (madballBgReconnectTimerRef.current) {
+        clearTimeout(madballBgReconnectTimerRef.current);
+        madballBgReconnectTimerRef.current = null;
+      }
+    };
+    if (machineStatus === "disconnected" || !madballPluginInstalled) {
+      clearBgTimer();
+      return;
+    }
+
+    const baseUrl = decaid.getBaseUrl();
+    if (!baseUrl) return;
+    let cancelled = false;
+
+    const scheduleBgReconnect = () => {
+      if (cancelled || isMadballDoserOpen || madballManualDisconnectRef.current) return;
+      if (!madballPrefs.autoReconnect || !madballPrefs.preferredDeviceId) return;
+      if (madballBgAttemptsRef.current >= madballPrefs.maxReconnectAttempts) return;
+      if (madballBgReconnectTimerRef.current || madballBgInFlightRef.current) return;
+      madballBgReconnectTimerRef.current = setTimeout(() => {
+        madballBgReconnectTimerRef.current = null;
+        if (cancelled || isMadballDoserOpen || madballManualDisconnectRef.current || madballBgInFlightRef.current) return;
+        madballBgInFlightRef.current = true;
+        madballBgAttemptsRef.current += 1;
+        const attempt = madballBgAttemptsRef.current;
+        void reconnectMadballDevice(baseUrl, {
+          preferredDeviceId: madballPrefs.preferredDeviceId,
+          forceResetStale: attempt > 1,
+        })
+          .then((res) => {
+            if (cancelled) return;
+            if (res.ok && res.device) {
+              madballLastConnectedRef.current = true;
+              madballBgAttemptsRef.current = 0;
+            } else {
+              scheduleBgReconnect();
+            }
+          })
+          .finally(() => {
+            madballBgInFlightRef.current = false;
+          });
+      }, madballPrefs.reconnectIntervalSec * 1000);
+    };
+
+    const handleDevices = (rawList: any[]) => {
+      if (cancelled) return;
+      const mdList = rawList.filter((d) =>
+        isMadballDeviceRecord({ id: d?.id, name: d?.name, vendor: d?.vendor })
+      );
+      const connected = mdList.find((d) => String(d?.state || "").toLowerCase() === "connected");
+      if (connected && connected.id) {
+        const wasConnected = madballLastConnectedRef.current;
+        madballLastConnectedRef.current = true;
+        madballBgAttemptsRef.current = 0;
+        clearBgTimer();
+        if (
+          !wasConnected &&
+          (madballPrefs.preferredDeviceId !== connected.id ||
+            (connected.name && madballPrefs.preferredDeviceName !== connected.name))
+        ) {
+          setMadballPrefs(rememberMadballDevice(String(connected.id), connected.name ? String(connected.name) : undefined));
+        }
+      } else if (madballLastConnectedRef.current) {
+        madballLastConnectedRef.current = false;
+        scheduleBgReconnect();
+      }
+    };
+
+    const unsubRaw = decaid.subscribeRawDevicesList(handleDevices);
+
+    // One-shot startup auto-connect if enabled & a preferred MD1 is remembered
+    if (
+      madballPrefs.autoConnectOnLaunch &&
+      madballPrefs.preferredDeviceId &&
+      !madballBgStartupTriedRef.current &&
+      !isMadballDoserOpen &&
+      !madballManualDisconnectRef.current
+    ) {
+      madballBgStartupTriedRef.current = true;
+      void listMadballDevices(baseUrl).then((list) => {
+        if (cancelled) return;
+        const connected = list.find((d) => d.state === "connected");
+        if (connected) {
+          madballLastConnectedRef.current = true;
+          return;
+        }
+        if (madballBgInFlightRef.current || isMadballDoserOpen || madballManualDisconnectRef.current) return;
+        madballBgInFlightRef.current = true;
+        void reconnectMadballDevice(baseUrl, { preferredDeviceId: madballPrefs.preferredDeviceId })
+          .then((res) => {
+            if (!cancelled && res.ok && res.device) {
+              madballLastConnectedRef.current = true;
+            }
+          })
+          .finally(() => {
+            madballBgInFlightRef.current = false;
+          });
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      clearBgTimer();
+      unsubRaw();
+    };
+  }, [machineStatus, madballPluginInstalled, isMadballDoserOpen, madballPrefs]);
+
   // Screensaver Configuration
   const [screensaverConfig, setScreensaverConfig] = useState<ScreensaverConfig>(() => loadScreensaverConfigFromStorage());
   const [ulNotice, setUlNotice] = useState<string | null>(null);
@@ -931,9 +1057,7 @@ export function App() {
   // Equipment Inventory & Active Extraction Gear Selection
   const [equipmentInventory, setEquipmentInventory] = useState<EquipmentInventory>(loadEquipmentInventory);
   const [activeEquipment, setActiveEquipment] = useState<ActiveEquipmentSelection>(loadActiveEquipment);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<
-    "appearance" | "png_card" | "baristas" | "customers" | "screensaver" | "pairing" | "plugins" | "ai" | "backup" | "equipment"
-  >("appearance");
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>("appearance");
   const [settingsFocusSection, setSettingsFocusSection] = useState<"water" | null>(null);
   const [aiConfig, setAiConfig] = useState<AiConfig>(() => loadAiConfig());
   const pendingVoiceTxRef = useRef<VoiceBatchTransaction | null>(null);
@@ -2158,9 +2282,7 @@ export function App() {
     markSetupConfigured("gearConfigured");
   };
 
-  const handleOpenSettingsWithTab = (
-    tab: "appearance" | "png_card" | "baristas" | "customers" | "screensaver" | "pairing" | "plugins" | "ai" | "backup" | "equipment"
-  ) => {
+  const handleOpenSettingsWithTab = (tab: SettingsTabId) => {
     setSettingsInitialTab(tab);
     setIsSettingsOpen(true);
   };
@@ -3530,6 +3652,9 @@ export function App() {
           setMainPaneView(act.view);
         } else if (act.view === "settings") {
           handleOpenSettingsWithTab("plugins");
+        } else if (act.view === "madball-doser") {
+          setMadballInitialTab("dosing");
+          setIsMadballDoserOpen(true);
         }
       } else if (act.type === "set" && act.field) {
         if (act.field === "dose" && typeof act.value === "number") {
@@ -4430,6 +4555,9 @@ export function App() {
           }
           if (typeof hydrated.madballEnabled === "boolean") {
             setMadballEnabledPref(loadMadballEnabledPref());
+          }
+          if (hydrated.madballPrefs) {
+            setMadballPrefs(loadMadballPrefs());
           }
           if (hydrated.fluidDockConfig) {
             setFluidDockConfig(loadFluidDockConfig());
@@ -6313,7 +6441,7 @@ export function App() {
             onOpenSettings={() => handleOpenSettingsWithTab("appearance")}
             clockPaletteId={clockPaletteId}
             hasUpdateAvailable={hasUpdateAvailable}
-            onOpenUpdates={() => handleOpenSettingsWithTab("pairing")}
+            onOpenUpdates={() => handleOpenSettingsWithTab("machine_care")}
             maintenanceStatus={maintenanceStatus}
             onNavigateToMaintenance={handleNavigateToMaintenanceContext}
             isMachineConnected={machineStatus === "connected"}
@@ -6642,7 +6770,7 @@ export function App() {
                     onOpenInComparator={handleOpenInMultiShotComparator}
                     isSimplicityMode={isSimplicityMode}
                     onOpenWaterSettings={() => {
-                      setSettingsInitialTab("pairing");
+                      setSettingsInitialTab("machine_care");
                       setSettingsFocusSection("water");
                       setIsSettingsOpen(true);
                     }}
@@ -7318,10 +7446,16 @@ export function App() {
           setMadballEnabledPref(v);
           saveMadballEnabledPref(v);
         }}
+        madballPrefs={madballPrefs}
+        onMadballPrefsChange={(next) => {
+          setMadballPrefs(next);
+          saveMadballPrefs(next);
+        }}
         onMadballPluginStatusChange={setMadballPluginInstalled}
-        onOpenMadballDoser={() => {
+        onOpenMadballDoser={(tab) => {
           setMadballEnabledPref(true);
           saveMadballEnabledPref(true);
+          setMadballInitialTab(tab ?? "dosing");
           setIsSettingsOpen(false);
           setIsMadballDoserOpen(true);
         }}
@@ -7633,7 +7767,10 @@ export function App() {
         isOpen={isDevicePopoverOpen}
         onClose={() => setIsDevicePopoverOpen(false)}
         onOpenConnectionSettings={() => handleOpenSettingsWithTab("pairing")}
-        onOpenMadballDoser={() => setIsMadballDoserOpen(true)}
+        onOpenMadballDoser={() => {
+          setMadballInitialTab("dosing");
+          setIsMadballDoserOpen(true);
+        }}
         showMadballDoser={showMadballDoser}
         theme={theme}
         onToggleTheme={handleToggleTheme}
@@ -7643,6 +7780,15 @@ export function App() {
       <MadballDoserModal
         isOpen={isMadballDoserOpen}
         onClose={() => setIsMadballDoserOpen(false)}
+        initialTab={madballInitialTab}
+        madballPrefs={madballPrefs}
+        onMadballPrefsChange={(next) => {
+          setMadballPrefs(next);
+          saveMadballPrefs(next);
+        }}
+        onManualDisconnectChange={(paused) => {
+          madballManualDisconnectRef.current = paused;
+        }}
         onPluginInstalled={() => {
           setMadballPluginInstalled(true);
           setMadballEnabledPref(true);

@@ -292,4 +292,46 @@ for (const rel of [
   assert.ok(src.includes("ScrollHintArea"), `${rel} must wire ScrollHintArea`);
 }
 
+// 9. SettingsModal 2-level navigation hierarchy (4 main groups + 12 sub-tabs)
+const {
+  SETTINGS_GROUPS,
+  getSettingsGroupForTab,
+  getSubTabsForGroup,
+  getDefaultTabForGroup,
+} = await import("../src/utils/settingsNavigation.ts");
+assert.equal(SETTINGS_GROUPS.length, 4, "SETTINGS_GROUPS must have exactly 4 primary groups");
+assert.deepEqual(
+  SETTINGS_GROUPS.map((g) => g.id),
+  ["hardware", "cockpit", "people", "system"]
+);
+const allSubTabIds = SETTINGS_GROUPS.flatMap((g) => g.subTabs.map((s) => s.id));
+assert.equal(allSubTabIds.length, 12, "Must expose 12 total sub-tabs");
+assert.equal(new Set(allSubTabIds).size, 12, "All 12 sub-tab IDs must be unique");
+assert.equal(getSettingsGroupForTab("pairing"), "hardware");
+assert.equal(getSettingsGroupForTab("machine_care"), "hardware");
+assert.equal(getSettingsGroupForTab("equipment"), "hardware");
+assert.equal(getSettingsGroupForTab("brewing"), "cockpit");
+assert.equal(getSettingsGroupForTab("appearance"), "cockpit");
+assert.equal(getSettingsGroupForTab("screensaver"), "cockpit");
+assert.equal(getSettingsGroupForTab("png_card"), "cockpit");
+assert.equal(getSettingsGroupForTab("baristas"), "people");
+assert.equal(getSettingsGroupForTab("customers"), "people");
+assert.equal(getSettingsGroupForTab("plugins"), "system");
+assert.equal(getSettingsGroupForTab("ai"), "system");
+assert.equal(getSettingsGroupForTab("backup"), "system");
+assert.equal(getSubTabsForGroup("hardware").length, 3);
+assert.equal(getDefaultTabForGroup("hardware"), "pairing");
+assert.ok(settingsSrc.includes('activeTab === "machine_care"'), "SettingsModal must render machine_care tab");
+assert.ok(settingsSrc.includes('activeTab === "brewing"'), "SettingsModal must render brewing tab");
+assert.ok(settingsSrc.includes("data-settings-group={group.id}"), "SettingsModal must render 4 group tabs");
+assert.ok(settingsSrc.includes("CollapsibleSection"), "SettingsModal must use CollapsibleSection for secondary blocks");
+assert.ok(
+  appSrc.includes('onOpenUpdates={() => handleOpenSettingsWithTab("machine_care")}'),
+  "App onOpenUpdates must route to machine_care"
+);
+assert.ok(
+  appSrc.includes('setSettingsInitialTab("machine_care")'),
+  "App water settings link must route to machine_care"
+);
+
 console.log("✅ audit_regression_fixes.test.ts passed!");

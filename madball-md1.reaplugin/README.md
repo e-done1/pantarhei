@@ -36,11 +36,15 @@ Supported `commandId` values:
 - `resume` — `RES`
 - `tare` — `TAR` (**executes only while MD1 screen is on**)
 - `clear` — `CLR`
-- `setConfig` (`brightness`, `targetMode`, `targetWeight1`, `targetWeight2`, `buzzer`, `autoMode`, `manualOffset`, `servoReverse`, `calibrationWeight`, `slowDownWeight`, `errorDirection`, `fnKeyFunction`, `autoOffSeconds`, `deviceName`) — single `CMD+VAL` or `CFGS,...` batch (`errorDirection` maps to the `EDR` clear command: `EDR1` starts executing the clear command, `EDR0` stops it; the MD1 decides internally when clearing finishes)
+- `setConfig` (`brightness`, `targetMode`, `targetWeight1`, `targetWeight2`, `buzzer`, `autoMode`, `manualOffset`, `servoReverse`, `calibrationWeight`, `slowDownWeight`, `errorDirection`, `fnKeyFunction`, `autoOffSeconds`, `deviceName`) — single `CMD+VAL` or `CFGS,...` batch (`errorDirection` maps to `EDR` Error Direction: `EDR0` = ±0.1g bidirectional stop tolerance, default; `EDR1` = +0g positive-only stop, never under-dispense. Hopper clearing is controlled separately via `CLR` to start and `STP` to stop.)
 - `autoCalibrate` — `ADC` (**executes only while MD1 screen is on**)
 - `refreshConfig` — reads the `CFGS` snapshot
 
-> Note: Setting `BRT`, `TGM`, `TG1`, `TG2`, `BUZ`, `ADJ`, `SER`, `SLW`, `FNK`, or `OFF` triggers the MD1 buzzer. `EDR` (`EDR1` / `EDR0`) is a start/stop clear command, not a persistent weight or bias setting.
+> Note: Setting `BRT`, `TGM`, `TG1`, `TG2`, `BUZ`, `ADJ`, `SER`, `SLW`, `EDR`, `FNK`, or `OFF` triggers the MD1 buzzer. `MOD` (`Auto-Cup`), `TGM`, `KWN`, and `ADC` are not persisted to NVS across power cycles.
+
+## Plugin Settings
+
+- **`AutoCupDefaultOn`** (boolean, default `true`): Automatically sends `MOD1` when the MD1 connects (if `CFGS` reports `MOD0`) so placing a cup auto-tares before dosing.
 
 ## Embedded Plugin HTTP Endpoints
 

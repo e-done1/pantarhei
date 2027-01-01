@@ -285,7 +285,13 @@ export class PluginSurfaceManager {
       if (!Array.isArray(list) || !this.active) return;
 
       const enabledSkinPlugins = list
-        .filter((p: any) => p && typeof p.id === "string" && p.enabled !== false)
+        .filter((p: any) => {
+          if (!p || typeof p.id !== "string" || p.enabled === false) return false;
+          if (Array.isArray(p.api)) {
+            return p.api.some((ep: any) => ep && ep.id === "skin");
+          }
+          return true;
+        })
         .map((p: any) => String(p.id));
 
       const results = await Promise.all(
@@ -340,10 +346,10 @@ export class PluginSurfaceManager {
         `${wsProtocol}//${wsHost}/ws/v1/plugins/${encodeURIComponent(pluginId)}/${encodeURIComponent(endpoint)}`
       );
       ws.onopen = () => {
-        this.scheduleCoalescedRefresh(sockKey);
+        this.scheduleCoalescedRefresh(sockKey, pluginId);
       };
       ws.onmessage = () => {
-        this.scheduleCoalescedRefresh(sockKey);
+        this.scheduleCoalescedRefresh(sockKey, pluginId);
       };
       ws.onclose = () => {
         this.sockets.delete(sockKey);
@@ -357,13 +363,25 @@ export class PluginSurfaceManager {
     } catch {}
   }
 
-  private scheduleCoalescedRefresh(sockKey: string): void {
+  public async refreshSinglePlugin(pluginId: string): Promise<void> {
+    if (!this.active || !this.baseUrl || !pluginId) return;
+    const skin = await fetchPluginSkinSurfaces(this.baseUrl, pluginId, 2000);
+    if (!this.active) return;
+    const next = this.surfaces.filter((s) => s.pluginId !== pluginId);
+    if (skin && skin.surfaces.length > 0) {
+      next.push(...skin.surfaces);
+    }
+    this.surfaces = next;
+    this.emit();
+  }
+
+  private scheduleCoalescedRefresh(sockKey: string, pluginId: string): void {
     if (!this.active) return;
     if (this.refreshTimers.has(sockKey)) return;
     const timer = setTimeout(() => {
       this.refreshTimers.delete(sockKey);
-      void this.refreshAll(true);
-    }, 300);
+      void this.refreshSinglePlugin(pluginId);
+    }, 250);
     this.refreshTimers.set(sockKey, timer);
   }
 }

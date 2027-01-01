@@ -49,6 +49,7 @@ const KEYS = {
   activeBeanId: "pantarhei_active_bean_id",
   activeProfileTitle: "pantarhei_active_profile_title",
   madballEnabled: "pantarhei_madball_enabled_v1",
+  madballPrefs: "pantarhei_madball_prefs_v1",
 } as const;
 
 export interface VisualizerNonSecretPrefs {
@@ -99,6 +100,7 @@ export interface PersistedSettingsBundle {
     activeProfileTitle?: string;
   };
   madballEnabled?: boolean;
+  madballPrefs?: Record<string, unknown>;
 }
 
 function readRaw(key: string): string | null {
@@ -193,6 +195,9 @@ export function collectLocalSettingsBundle(): PersistedSettingsBundle {
   if (mb === "true" || mb === "false") {
     bundle.madballEnabled = mb === "true";
   }
+
+  const mbp = readJson<Record<string, unknown>>(KEYS.madballPrefs);
+  if (mbp && typeof mbp === "object") bundle.madballPrefs = mbp;
 
   const sp = readJson<Record<string, unknown>>(KEYS.stopPrediction);
   if (sp && typeof sp === "object") bundle.stopPredictionStore = sp;
@@ -314,6 +319,9 @@ export function applySettingsBundleToLocal(
   }
   if (typeof bundle.madballEnabled === "boolean") {
     writeRaw(KEYS.madballEnabled, bundle.madballEnabled ? "true" : "false");
+  }
+  if (bundle.madballPrefs && typeof bundle.madballPrefs === "object") {
+    writeRaw(KEYS.madballPrefs, JSON.stringify(bundle.madballPrefs));
   }
   if (bundle.stopPredictionStore && typeof bundle.stopPredictionStore === "object") {
     writeRaw(KEYS.stopPrediction, JSON.stringify(bundle.stopPredictionStore));

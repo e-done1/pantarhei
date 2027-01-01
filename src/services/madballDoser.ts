@@ -11,6 +11,91 @@ import { scheduleSettingsBundleSync } from "./settingsPersistence.ts";
 export const MADBALL_PLUGIN_ID = "madball-md1.reaplugin";
 export const MADBALL_DRIVER_ID = "madball-md1";
 export const MADBALL_ENABLED_STORAGE_KEY = "pantarhei_madball_enabled_v1";
+export const MADBALL_PREFS_STORAGE_KEY = "pantarhei_madball_prefs_v1";
+
+export interface MadballPrefs {
+  autoCupDefaultOn: boolean;
+  autoConnectOnLaunch: boolean;
+  autoReconnect: boolean;
+  preferredDeviceId: string | null;
+  preferredDeviceName: string | null;
+  reconnectIntervalSec: number;
+  maxReconnectAttempts: number;
+}
+
+export const DEFAULT_MADBALL_PREFS: MadballPrefs = {
+  autoCupDefaultOn: true,
+  autoConnectOnLaunch: true,
+  autoReconnect: true,
+  preferredDeviceId: null,
+  preferredDeviceName: null,
+  reconnectIntervalSec: 5,
+  maxReconnectAttempts: 12,
+};
+
+function normalizeMadballPrefs(raw: unknown): MadballPrefs {
+  const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const intervalRaw = Number(obj.reconnectIntervalSec);
+  const maxRaw = Number(obj.maxReconnectAttempts);
+  return {
+    autoCupDefaultOn: typeof obj.autoCupDefaultOn === "boolean" ? obj.autoCupDefaultOn : DEFAULT_MADBALL_PREFS.autoCupDefaultOn,
+    autoConnectOnLaunch: typeof obj.autoConnectOnLaunch === "boolean" ? obj.autoConnectOnLaunch : DEFAULT_MADBALL_PREFS.autoConnectOnLaunch,
+    autoReconnect: typeof obj.autoReconnect === "boolean" ? obj.autoReconnect : DEFAULT_MADBALL_PREFS.autoReconnect,
+    preferredDeviceId:
+      typeof obj.preferredDeviceId === "string" && obj.preferredDeviceId.trim()
+        ? obj.preferredDeviceId.trim()
+        : null,
+    preferredDeviceName:
+      typeof obj.preferredDeviceName === "string" && obj.preferredDeviceName.trim()
+        ? obj.preferredDeviceName.trim()
+        : null,
+    reconnectIntervalSec: Number.isFinite(intervalRaw)
+      ? Math.max(3, Math.min(60, Math.round(intervalRaw)))
+      : DEFAULT_MADBALL_PREFS.reconnectIntervalSec,
+    maxReconnectAttempts: Number.isFinite(maxRaw)
+      ? Math.max(1, Math.min(50, Math.round(maxRaw)))
+      : DEFAULT_MADBALL_PREFS.maxReconnectAttempts,
+  };
+}
+
+export function loadMadballPrefs(): MadballPrefs {
+  try {
+    if (typeof localStorage === "undefined") return { ...DEFAULT_MADBALL_PREFS };
+    const raw = localStorage.getItem(MADBALL_PREFS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_MADBALL_PREFS };
+    return normalizeMadballPrefs(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_MADBALL_PREFS };
+  }
+}
+
+export function saveMadballPrefs(patch: Partial<MadballPrefs>): MadballPrefs {
+  const merged = normalizeMadballPrefs({ ...loadMadballPrefs(), ...patch });
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(MADBALL_PREFS_STORAGE_KEY, JSON.stringify(merged));
+      scheduleSettingsBundleSync();
+    }
+  } catch {}
+  return merged;
+}
+
+export function rememberMadballDevice(id: string, name?: string): MadballPrefs {
+  const trimmedId = id.trim();
+  const trimmedName = typeof name === "string" && name.trim() ? name.trim() : null;
+  if (!trimmedId) return loadMadballPrefs();
+  return saveMadballPrefs({
+    preferredDeviceId: trimmedId,
+    ...(trimmedName ? { preferredDeviceName: trimmedName } : {}),
+  });
+}
+
+export function isMadballTransportDisconnectError(message?: string | null): boolean {
+  if (!message) return false;
+  return /not connected|disconnected|gatt|status\s*(?:8|19|22|133)|closed|device not found|peripheral/i.test(
+    String(message)
+  );
+}
 
 export function loadMadballEnabledPref(): boolean {
   try {
@@ -174,19 +259,19 @@ export function createDefaultMadballSnapshot(deviceName = "Madball MD1"): Madbal
     taskState: "stopped",
     cupPresent: false,
     clearing: false,
-    autoMode: false,
+    autoMode: true,
     targetMode: 1,
     targetWeight1: 18.0,
     targetWeight2: 20.0,
     brightness: 80,
     buzzer: true,
     manualOffset: 0.0,
-    servoReverse: false,
-    calibrationWeight: 100.0,
+    servoReverse: true,
+    calibrationWeight: 20.0,
     slowDownWeight: 1.5,
     errorDirection: 0,
-    fnKeyFunction: 0,
-    autoOffSeconds: 120,
+    fnKeyFunction: 1,
+    autoOffSeconds: 180,
     deviceName,
     hardwareVersion: "",
     firmwareVersion: "",
@@ -384,6 +469,93 @@ export async function scanForMadballDevices(baseUrl: string, timeoutMs = 6000): 
   } catch {
     return false;
   }
+}
+
+export async function scanAndWaitForMadballDevices(
+  baseUrl: string,
+  opts: {
+    waitMs?: number;
+    pollMs?: number;
+    targetDeviceId?: string | null;
+    scanTimeoutMs?: number;
+  } = {}
+): Promise<MadballDeviceSummary[]> {
+  const waitMs = Math.max(0, opts.waitMs ?? 3500);
+  const pollMs = Math.max(100, opts.pollMs ?? 650);
+  const targetId = opts.targetDeviceId || null;
+
+  await scanForMadballDevices(baseUrl, opts.scanTimeoutMs ?? 6000);
+  const deadline = Date.now() + waitMs;
+  let list = await listMadballDevices(baseUrl);
+  const hasMatch = (items: MadballDeviceSummary[]) =>
+    targetId ? items.some((d) => d.id === targetId) : items.length > 0;
+
+  while (!hasMatch(list) && Date.now() < deadline) {
+    const remaining = Math.max(0, deadline - Date.now());
+    await new Promise((r) => setTimeout(r, Math.min(pollMs, remaining)));
+    list = await listMadballDevices(baseUrl);
+  }
+  return list;
+}
+
+export async function reconnectMadballDevice(
+  baseUrl: string,
+  opts: {
+    preferredDeviceId?: string | null;
+    forceResetStale?: boolean;
+    waitMs?: number;
+    pollMs?: number;
+  } = {}
+): Promise<{ ok: boolean; device?: MadballDeviceSummary; devices: MadballDeviceSummary[]; error?: string }> {
+  const preferredId = opts.preferredDeviceId || null;
+  let devices = await listMadballDevices(baseUrl);
+  const pickTarget = (items: MadballDeviceSummary[]) =>
+    (preferredId ? items.find((d) => d.id === preferredId) : undefined) || items[0] || null;
+
+  let target = pickTarget(devices);
+
+  if (target && target.state === "connected" && target.isSensorReady && !opts.forceResetStale) {
+    return { ok: true, device: target, devices };
+  }
+
+  if (target && (target.state === "connected" && (!target.isSensorReady || opts.forceResetStale))) {
+    await disconnectMadballDevice(baseUrl, target.id);
+    devices = await listMadballDevices(baseUrl);
+    target = pickTarget(devices);
+  }
+
+  if (target && target.state !== "connected") {
+    const directRes = await connectMadballDevice(baseUrl, target.id);
+    if (directRes.ok) {
+      devices = await listMadballDevices(baseUrl);
+      const updated = pickTarget(devices);
+      if (updated && updated.state === "connected") {
+        return { ok: true, device: updated, devices };
+      }
+      return { ok: true, device: target, devices };
+    }
+  }
+
+  // Fallback: run a single scan-and-wait pass (covers MD1's ~0.6s BLE advertising interval)
+  devices = await scanAndWaitForMadballDevices(baseUrl, {
+    targetDeviceId: preferredId,
+    waitMs: opts.waitMs ?? 3500,
+    pollMs: opts.pollMs ?? 650,
+  });
+  target = pickTarget(devices);
+  if (!target) {
+    return { ok: false, devices, error: "Madball MD1 not found during BLE scan" };
+  }
+  if (target.state === "connected" && target.isSensorReady && !opts.forceResetStale) {
+    return { ok: true, device: target, devices };
+  }
+  const connRes = await connectMadballDevice(baseUrl, target.id);
+  if (!connRes.ok) {
+    return { ok: false, device: target, devices, error: connRes.error || "Connect failed" };
+  }
+  devices = await listMadballDevices(baseUrl);
+  const connected = pickTarget(devices) || target;
+  return { ok: true, device: connected, devices };
 }
 
 export async function connectMadballDevice(
@@ -843,7 +1015,7 @@ export class MadballSimulator {
     const desired =
       typeof weight === "number" && Number.isFinite(weight) && weight > 0
         ? round1(weight)
-        : this.snapshot.targetMode === 1
+        : this.snapshot.targetMode === 2
         ? this.snapshot.targetWeight2
         : this.snapshot.targetWeight1;
     this.targetWeight = desired;

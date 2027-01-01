@@ -1,5 +1,13 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { ScrollHintArea } from "./ScrollHintArea.tsx";
+import {
+  SETTINGS_GROUPS,
+  getDefaultTabForGroup,
+  getSettingsGroupForTab,
+  getSubTabsForGroup,
+  type SettingsMainGroupId,
+  type SettingsTabId,
+} from "../utils/settingsNavigation.ts";
 import type { CafeHeaderConfig } from "../types/header.ts";
 import { calculateHeaderFit } from "../services/headerFit.ts";
 import { CLOCK_PALETTES } from "./DigitalClock.tsx";
@@ -208,6 +216,7 @@ import {
   Play,
   RotateCcw,
   Archive,
+  ChevronDown,
 } from "lucide-react";
 import {
   SOUND_EVENT_META,
@@ -281,8 +290,13 @@ import type { DecaidGrinder } from "../services/grindersService.ts";
 import {
   checkMadballPluginStatus,
   installMadballPluginFromGitHub,
+  isMadballDeviceRecord,
   listMadballDevices,
+  loadMadballPrefs,
+  reconnectMadballDevice,
+  saveMadballPrefs,
   type MadballDeviceSummary,
+  type MadballPrefs,
 } from "../services/madballDoser.ts";
 import { buildIdentityQrFilename, downloadDataUrlPng, generateIdentityQrPng } from "../utils/baristaAvatars.ts";
 import type { ChannelSensitivity, GraphSeriesVisibility } from "../utils/graphAnalytics.ts";
@@ -345,7 +359,7 @@ interface SettingsModalProps {
   gatewayMode?: "disabled" | "full" | "tracking" | null;
   onSetGatewayMode?: (mode: "disabled" | "full" | "tracking") => Promise<{ ok: boolean; error?: string }>;
   activePluginSurfaceCount?: number;
-  initialTab?: "appearance" | "png_card" | "baristas" | "customers" | "screensaver" | "pairing" | "plugins" | "ai" | "backup" | "equipment";
+  initialTab?: SettingsTabId;
   focusSection?: "water" | null;
   onImportData?: (data: any) => void;
   pngCardConfig?: PngCardConfig;
@@ -391,10 +405,71 @@ interface SettingsModalProps {
   onReloadFromDecaidKv?: () => void;
   isMadballEnabled?: boolean;
   onMadballEnabledChange?: (enabled: boolean) => void;
-  onOpenMadballDoser?: () => void;
+  madballPrefs?: MadballPrefs;
+  onMadballPrefsChange?: (next: MadballPrefs) => void;
+  onOpenMadballDoser?: (tab?: "dosing" | "calibration") => void;
   onMadballPluginStatusChange?: (installed: boolean) => void;
   canViewPrivateDetails?: boolean;
 }
+
+interface CollapsibleSectionProps {
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  icon?: React.ReactNode;
+  defaultOpen?: boolean;
+  children: React.ReactNode;
+}
+
+const CollapsibleSection: React.FC<CollapsibleSectionProps> = ({
+  title,
+  subtitle,
+  badge,
+  icon,
+  defaultOpen = false,
+  children,
+}) => {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="rounded-2xl bg-decent-card border border-decent-border/60 overflow-hidden">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/5 transition-colors cursor-pointer"
+      >
+        <div className="flex items-center space-x-2 min-w-0">
+          {icon}
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
+              <span className="truncate">{title}</span>
+              {badge && (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-white/10 text-slate-300 font-normal normal-case shrink-0">
+                  {badge}
+                </span>
+              )}
+            </div>
+            {subtitle && (
+              <div className="text-[10.5px] text-decent-muted truncate mt-0.5">
+                {subtitle}
+              </div>
+            )}
+          </div>
+        </div>
+        <ChevronDown
+          className={`w-4 h-4 text-decent-muted shrink-0 transition-transform duration-150 ${
+            open ? "rotate-180 text-white" : ""
+          }`}
+        />
+      </button>
+      {open && (
+        <div className="px-4 pb-4 pt-2 border-t border-decent-border/40 space-y-3">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+};
 
 const FONT_OPTIONS = [
   { label: "Modern Sans", value: "system-ui, -apple-system, sans-serif" },
@@ -485,14 +560,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onReloadFromDecaidKv,
   isMadballEnabled = false,
   onMadballEnabledChange,
+  madballPrefs: propsMadballPrefs,
+  onMadballPrefsChange,
   onOpenMadballDoser,
   onMadballPluginStatusChange,
   canViewPrivateDetails = false,
 }) => {
-  // Navigation: 2-row tabs (Appearance, Shot Card PNG, Baristas, Customers, Screensaver / Equipment, Pairing, Plugins, AI & Voice, Backup)
-  const [activeTab, setActiveTab] = useState<
-    "appearance" | "png_card" | "baristas" | "customers" | "screensaver" | "pairing" | "plugins" | "ai" | "backup" | "equipment"
-  >(initialTab);
+  // Navigation: 4 Main Group Tabs + Contextual Sub-Tab Bar
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
+  const lastTabByGroupRef = useRef<Record<SettingsMainGroupId, SettingsTabId>>({
+    hardware: "pairing",
+    cockpit: "brewing",
+    people: "baristas",
+    system: "plugins",
+  });
+  const activeGroup = getSettingsGroupForTab(activeTab);
+  const activeSubTabs = getSubTabsForGroup(activeGroup);
+
+  const handleSelectTab = (tab: SettingsTabId) => {
+    lastTabByGroupRef.current[getSettingsGroupForTab(tab)] = tab;
+    setActiveTab(tab);
+    setSelectedPluginConfigId(null);
+  };
+
+  const handleSelectGroup = (group: SettingsMainGroupId) => {
+    const target = lastTabByGroupRef.current[group] || getDefaultTabForGroup(group);
+    setActiveTab(target);
+    setSelectedPluginConfigId(null);
+  };
 
   // PNG Card Config & Live Preview
   const [localPngConfig, setLocalPngConfig] = useState<PngCardConfig>(() =>
@@ -589,6 +684,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     if (isOpen && initialTab) {
+      lastTabByGroupRef.current[getSettingsGroupForTab(initialTab)] = initialTab;
       setActiveTab(initialTab);
     }
   }, [isOpen, initialTab]);
@@ -974,7 +1070,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [md1PluginInstalled, setMd1PluginInstalled] = useState<boolean>(false);
   const [md1Devices, setMd1Devices] = useState<MadballDeviceSummary[]>([]);
   const [md1Installing, setMd1Installing] = useState<boolean>(false);
+  const [md1Reconnecting, setMd1Reconnecting] = useState<boolean>(false);
   const [md1StatusMsg, setMd1StatusMsg] = useState<string | null>(null);
+  const [localMd1Prefs, setLocalMd1Prefs] = useState<MadballPrefs>(() => loadMadballPrefs());
+  const effectiveMd1Prefs = propsMadballPrefs ?? localMd1Prefs;
+  const updateMd1Prefs = (patch: Partial<MadballPrefs>) => {
+    const next = saveMadballPrefs(patch);
+    setLocalMd1Prefs(next);
+    onMadballPrefsChange?.(next);
+  };
   const [deviceLinkTarget, setDeviceLinkTarget] = useState<DeviceLinkTarget | null>(null);
 
   // AI & Voice Configuration State (strictly on-tablet)
@@ -1060,7 +1164,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [isOpen]);
 
   useEffect(() => {
-    if (isOpen && activeTab === "pairing" && focusSection === "water") {
+    if (isOpen && activeTab === "machine_care" && focusSection === "water") {
       const t = window.setTimeout(() => {
         waterRefillSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       }, 150);
@@ -1102,7 +1206,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         if (!cancelled) setScalePowerMode(mode);
       });
       const baseUrl = decaid.getBaseUrl();
-      void (async () => {
+      let lastSig = "";
+      const refreshMd1 = async () => {
         const status = await checkMadballPluginStatus(baseUrl);
         if (cancelled) return;
         setMd1PluginInstalled(status.installed);
@@ -1113,9 +1218,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         } else {
           setMd1Devices([]);
         }
-      })();
+      };
+      void refreshMd1();
+      const unsubRaw = decaid.subscribeRawDevicesList((rawList) => {
+        const mdList = rawList.filter((d) =>
+          isMadballDeviceRecord({ id: d?.id, name: d?.name, vendor: d?.vendor })
+        );
+        const sig = mdList
+          .map((d) => `${String(d?.id || "")}:${String(d?.state || "")}`)
+          .sort()
+          .join("|");
+        if (sig !== lastSig) {
+          lastSig = sig;
+          void refreshMd1();
+        }
+      });
       return () => {
         cancelled = true;
+        unsubRaw();
       };
     }
   }, [isOpen, activeTab]);
@@ -2082,168 +2202,679 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        {/* 2-Row Main Settings Tabs */}
-        <div className="space-y-1 p-1.5 bg-decent-dark/80 rounded-2xl border border-decent-border/60 my-3 shrink-0 text-xs">
-          <div className="grid grid-cols-5 gap-1">
-            <button
-              type="button"
-              onClick={() => { setActiveTab("appearance"); setSelectedPluginConfigId(null); }}
-              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
-                activeTab === "appearance"
-                  ? "bg-amber-500/30 text-amber-300 border border-amber-500/50 shadow-sm"
-                  : "text-decent-muted hover:text-white"
-              }`}
-            >
-              <Type className="w-3.5 h-3.5" />
-              <span>Appearance</span>
-            </button>
 
-            <button
-              type="button"
-              onClick={() => { setActiveTab("png_card"); setSelectedPluginConfigId(null); }}
-              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
-                activeTab === "png_card"
-                  ? "bg-amber-500/30 text-amber-300 border border-amber-500/50 shadow-sm"
-                  : "text-decent-muted hover:text-white"
-              }`}
-            >
-              <ImageIcon className="w-3.5 h-3.5" />
-              <span>Shot Card PNG</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => { setActiveTab("baristas"); setSelectedPluginConfigId(null); }}
-              className={`relative py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
-                activeTab === "baristas"
-                  ? "bg-amber-500/30 text-amber-300 border border-amber-500/50 shadow-sm"
-                  : "text-decent-muted hover:text-white"
-              }`}
-            >
-              {setupIndicators?.barista && (
-                <span
-                  aria-hidden="true"
-                  className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-slate-950 pointer-events-none"
-                />
-              )}
-              <User className="w-3.5 h-3.5" />
-              <span>Baristas ({baristas.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => { setActiveTab("customers"); setSelectedPluginConfigId(null); }}
-              className={`relative py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
-                activeTab === "customers"
-                  ? "bg-emerald-500/30 text-emerald-300 border border-emerald-500/50 shadow-sm"
-                  : "text-decent-muted hover:text-white"
-              }`}
-            >
-              {setupIndicators?.customers && (
-                <span
-                  aria-hidden="true"
-                  className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-slate-950 pointer-events-none"
-                />
-              )}
-              <Users className="w-3.5 h-3.5" />
-              <span>Customers ({customers.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => { setActiveTab("screensaver"); setSelectedPluginConfigId(null); }}
-              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
-                activeTab === "screensaver"
-                  ? "bg-amber-500/30 text-amber-300 border border-amber-500/50 shadow-sm"
-                  : "text-decent-muted hover:text-white"
-              }`}
-            >
-              <Monitor className="w-3.5 h-3.5" />
-              <span>Screensaver</span>
-            </button>
+        {/* 2-Level Settings Navigation: 4 Main Category Tabs + Contextual Sub-Tab Bar */}
+        <div className="space-y-1.5 p-1.5 bg-decent-dark/80 rounded-2xl border border-decent-border/60 my-3 shrink-0 text-xs">
+          {/* Row 1: 4 Primary Group Tabs */}
+          <div className="grid grid-cols-4 gap-1.5">
+            {SETTINGS_GROUPS.map((group) => {
+              const isGroupActive = activeGroup === group.id;
+              const groupHasAlert =
+                (group.id === "hardware" && Boolean(setupIndicators?.gear || setupIndicators?.maintenance)) ||
+                (group.id === "people" && Boolean(setupIndicators?.barista || setupIndicators?.customers));
+              const activeStyles =
+                group.id === "hardware"
+                  ? "bg-sky-500/25 text-sky-200 border border-sky-400/60 shadow-sm"
+                  : group.id === "cockpit"
+                  ? "bg-amber-500/25 text-amber-200 border border-amber-400/60 shadow-sm"
+                  : group.id === "people"
+                  ? "bg-emerald-500/25 text-emerald-200 border border-emerald-400/60 shadow-sm"
+                  : "bg-purple-500/25 text-purple-200 border border-purple-400/60 shadow-sm";
+              const groupIcon =
+                group.id === "hardware" ? (
+                  <Cpu className="w-3.5 h-3.5" />
+                ) : group.id === "cockpit" ? (
+                  <Sliders className="w-3.5 h-3.5" />
+                ) : group.id === "people" ? (
+                  <Users className="w-3.5 h-3.5" />
+                ) : (
+                  <Puzzle className="w-3.5 h-3.5" />
+                );
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  data-settings-group={group.id}
+                  onClick={() => handleSelectGroup(group.id)}
+                  className={`relative py-2 px-2 rounded-xl font-bold flex items-center justify-center space-x-1.5 transition-all cursor-pointer ${
+                    isGroupActive
+                      ? activeStyles
+                      : "text-decent-muted hover:text-white border border-transparent hover:bg-white/5"
+                  }`}
+                >
+                  {groupHasAlert && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-slate-950 pointer-events-none"
+                    />
+                  )}
+                  {groupIcon}
+                  <span>{group.label}</span>
+                </button>
+              );
+            })}
           </div>
 
-          <div className="grid grid-cols-5 gap-1">
-            <button
-              type="button"
-              onClick={() => { setActiveTab("equipment"); setSelectedPluginConfigId(null); }}
-              className={`relative py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
-                activeTab === "equipment"
-                  ? "bg-amber-500/30 text-amber-300 border border-amber-500/50 shadow-sm"
-                  : "text-decent-muted hover:text-white"
-              }`}
-            >
-              {setupIndicators?.gear && (
-                <span
-                  aria-hidden="true"
-                  className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-slate-950 pointer-events-none"
-                />
-              )}
-              <Wrench className="w-3.5 h-3.5" />
-              <span>Equipment</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => { setActiveTab("pairing"); setSelectedPluginConfigId(null); }}
-              className={`relative py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
-                activeTab === "pairing"
-                  ? "bg-sky-500/30 text-sky-300 border border-sky-500/50 shadow-sm"
-                  : "text-decent-muted hover:text-white"
-              }`}
-            >
-              {setupIndicators?.maintenance && (
-                <span
-                  aria-hidden="true"
-                  className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-slate-950 pointer-events-none"
-                />
-              )}
-              <Bluetooth className="w-3.5 h-3.5" />
-              <span>Pairing</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => { setActiveTab("plugins"); setSelectedPluginConfigId(null); }}
-              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
-                activeTab === "plugins"
-                  ? "bg-emerald-500/30 text-emerald-300 border border-emerald-500/50 shadow-sm"
-                  : "text-decent-muted hover:text-white"
-              }`}
-            >
-              <Puzzle className="w-3.5 h-3.5" />
-              <span>Plugins</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => { setActiveTab("ai"); setSelectedPluginConfigId(null); }}
-              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
-                activeTab === "ai"
-                  ? "bg-sky-500/30 text-sky-300 border border-sky-500/50 shadow-sm"
-                  : "text-decent-muted hover:text-white"
-              }`}
-            >
-              <Mic className="w-3.5 h-3.5" />
-              <span>AI &amp; Voice</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => { setActiveTab("backup"); setSelectedPluginConfigId(null); }}
-              className={`py-2 px-1 rounded-lg font-semibold flex items-center justify-center space-x-1 transition-all cursor-pointer ${
-                activeTab === "backup"
-                  ? "bg-purple-500/30 text-purple-300 border border-purple-500/50 shadow-sm"
-                  : "text-decent-muted hover:text-white"
-              }`}
-            >
-              <Database className="w-3.5 h-3.5" />
-              <span>Backup &amp; Sync</span>
-            </button>
+          {/* Row 2: Contextual Sub-Tabs for Active Group */}
+          <div className="flex flex-wrap gap-1 pt-1 border-t border-decent-border/40">
+            {activeSubTabs.map((sub) => {
+              const isSubActive = activeTab === sub.id;
+              const hasSubAlert =
+                (sub.id === "machine_care" && Boolean(setupIndicators?.maintenance)) ||
+                (sub.id === "equipment" && Boolean(setupIndicators?.gear)) ||
+                (sub.id === "baristas" && Boolean(setupIndicators?.barista)) ||
+                (sub.id === "customers" && Boolean(setupIndicators?.customers));
+              const subIcon =
+                sub.id === "pairing" ? (
+                  <Bluetooth className="w-3 h-3" />
+                ) : sub.id === "machine_care" ? (
+                  <Droplets className="w-3 h-3" />
+                ) : sub.id === "equipment" ? (
+                  <Wrench className="w-3 h-3" />
+                ) : sub.id === "brewing" ? (
+                  <Volume2 className="w-3 h-3" />
+                ) : sub.id === "appearance" ? (
+                  <Type className="w-3 h-3" />
+                ) : sub.id === "screensaver" ? (
+                  <Monitor className="w-3 h-3" />
+                ) : sub.id === "png_card" ? (
+                  <ImageIcon className="w-3 h-3" />
+                ) : sub.id === "baristas" ? (
+                  <User className="w-3 h-3" />
+                ) : sub.id === "customers" ? (
+                  <Users className="w-3 h-3" />
+                ) : sub.id === "plugins" ? (
+                  <Puzzle className="w-3 h-3" />
+                ) : sub.id === "ai" ? (
+                  <Mic className="w-3 h-3" />
+                ) : (
+                  <Database className="w-3 h-3" />
+                );
+              const labelText =
+                sub.id === "baristas"
+                  ? `${sub.label} (${baristas.length})`
+                  : sub.id === "customers"
+                  ? `${sub.label} (${customers.length})`
+                  : sub.label;
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  data-settings-tab={sub.id}
+                  onClick={() => handleSelectTab(sub.id)}
+                  className={`relative flex-1 min-w-[120px] py-1.5 px-2.5 rounded-lg font-semibold flex items-center justify-center space-x-1.5 transition-all cursor-pointer text-[11.5px] ${
+                    isSubActive
+                      ? "bg-white/10 text-white border border-white/25 shadow-sm"
+                      : "text-decent-muted hover:text-white border border-transparent hover:bg-white/5"
+                  }`}
+                >
+                  {hasSubAlert && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-slate-950 pointer-events-none"
+                    />
+                  )}
+                  {subIcon}
+                  <span className="truncate">{labelText}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* TAB 1: APPEARANCE (Theme, Home Cafe Header, Clock Palettes & Fluid Background) */}
+        {/* TAB: BREWING & AUDIO (Cockpit) */}
+        {activeTab === "brewing" && (
+          <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs" theme={theme}>
+            {barDisplayPrefs && onBarDisplayPrefsChange && (
+              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
+                <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                  Bar Ergonomics, Scale &amp; Audio
+                </h3>
+
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <div className="font-semibold text-white">UI Scale</div>
+                    <div className="text-[11px] text-decent-muted">Adjust tablet density (85% – 115%)</div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range"
+                      min="85"
+                      max="115"
+                      step="5"
+                      value={barDisplayPrefs.uiScalePercent}
+                      onChange={(e) =>
+                        onBarDisplayPrefsChange({
+                          ...barDisplayPrefs,
+                          uiScalePercent: Number(e.target.value),
+                        })
+                      }
+                      className="w-28 accent-amber-400 cursor-pointer"
+                    />
+                    <span className="font-mono font-bold text-amber-300 w-10 text-right">
+                      {barDisplayPrefs.uiScalePercent}%
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-4 pt-2 border-t border-decent-border/40">
+                  <div>
+                    <div className="font-semibold text-white">Bag Shortcut Pills</div>
+                    <div className="text-[11px] text-decent-muted">Quick-switch dock above active bean card</div>
+                  </div>
+                  <select
+                    value={barDisplayPrefs.bagShortcutsMode}
+                    onChange={(e) =>
+                      onBarDisplayPrefsChange({
+                        ...barDisplayPrefs,
+                        bagShortcutsMode: e.target.value as BarDisplayPrefs["bagShortcutsMode"],
+                      })
+                    }
+                    className="px-2.5 py-1.5 rounded-lg bg-decent-dark border border-decent-border text-xs text-white"
+                  >
+                    <option value="favorites_recent">Favorites + Recent</option>
+                    <option value="favorites_only">Favorites Only</option>
+                    <option value="off">Hidden</option>
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-decent-border/40">
+                  <div>
+                    <div className="font-semibold text-white">Post-Shot Summary Auto-Close</div>
+                    <div className="text-[11px] text-decent-muted">
+                      Auto-return to cockpit after a shot — always reachable via top-left QR card
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {POST_SHOT_AUTO_CLOSE_OPTIONS.map((secs: PostShotAutoCloseSeconds) => {
+                      const active = barDisplayPrefs.postShotAutoCloseSeconds === secs;
+                      return (
+                        <button
+                          key={secs}
+                          type="button"
+                          onClick={() =>
+                            onBarDisplayPrefsChange({
+                              ...barDisplayPrefs,
+                              postShotAutoCloseSeconds: secs,
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold border transition cursor-pointer ${
+                            active
+                              ? "bg-amber-500/25 border-amber-400/80 text-amber-200"
+                              : "bg-decent-dark/70 border-decent-border/60 text-slate-300 hover:text-white"
+                          }`}
+                        >
+                          {secs === 0 ? "Manual" : `${secs}s`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-decent-border/40">
+                  <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={soundPrefs ? soundPrefs.enabled : barDisplayPrefs.audioCuesEnabled}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        onBarDisplayPrefsChange({
+                          ...barDisplayPrefs,
+                          audioCuesEnabled: checked,
+                        });
+                        if (soundPrefs && onSoundPrefsChange) {
+                          onSoundPrefsChange({ ...soundPrefs, enabled: checked });
+                        }
+                      }}
+                      className="accent-amber-400 rounded"
+                    />
+                    <span>Enable tactile sounds &amp; audio cues</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={barDisplayPrefs.showFullscreenPrompt}
+                      onChange={(e) =>
+                        onBarDisplayPrefsChange({
+                          ...barDisplayPrefs,
+                          showFullscreenPrompt: e.target.checked,
+                        })
+                      }
+                      className="accent-amber-400 rounded"
+                    />
+                    <span>Show fullscreen prompt (WebView)</span>
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {/* Decaid Gateway Mode & Stop-Prediction Precision */}
+            {(gatewayMode !== null || (stopPredictionStore && onStopPredictionStoreChange)) && (
+              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
+                {gatewayMode !== null && (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                        <span>Decaid Gateway Mode</span>
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-bold border ${
+                            gatewayMode === "tracking"
+                              ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/50"
+                              : "bg-amber-500/20 text-amber-300 border-amber-500/50"
+                          }`}
+                        >
+                          {gatewayMode.toUpperCase()}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-decent-muted mt-0.5">
+                        {gatewayMode === "tracking"
+                          ? "Tracking mode active — Decaid handles Stop-at-Weight while PantaRhei renders live telemetry."
+                          : "Warning: Stop-at-Weight requires Tracking mode (Disabled hides skin shots; Full skips auto-stop)."}
+                      </p>
+                    </div>
+                    {gatewayMode !== "tracking" && onSetGatewayMode && (
+                      <button
+                        type="button"
+                        onClick={() => void onSetGatewayMode("tracking")}
+                        className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer shrink-0"
+                      >
+                        Switch to Tracking
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {stopPredictionStore && onStopPredictionStoreChange && (
+                  <div className={`space-y-2 ${gatewayMode !== null ? "pt-3 border-t border-decent-border/50" : ""}`}>
+                    <div className="text-xs font-bold text-white uppercase tracking-wider">
+                      Stop-Early Learning &amp; Virtual Scale Fallback
+                    </div>
+                    <label className="flex items-center justify-between gap-3 text-xs text-slate-200 cursor-pointer">
+                      <span>
+                        Auto-learn drip-after-stop offset per profile{" "}
+                        <span className="text-[10px] font-mono text-slate-400">
+                          ({Object.keys(stopPredictionStore.stopEarlyModels).length} learned)
+                        </span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={stopPredictionStore.stopEarlyAutoTune}
+                        onChange={(e) =>
+                          onStopPredictionStoreChange({
+                            ...stopPredictionStore,
+                            stopEarlyAutoTune: e.target.checked,
+                          })
+                        }
+                        className="accent-sky-400 rounded"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-3 text-xs text-slate-200 cursor-pointer">
+                      <span>
+                        Enable Virtual Scale (learned water-volume cutoff if scale offline){" "}
+                        <span className="text-[10px] font-mono text-slate-400">
+                          ({Object.keys(stopPredictionStore.virtualScaleModels).length} models)
+                        </span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={stopPredictionStore.virtualScaleEnabled}
+                        onChange={(e) =>
+                          onStopPredictionStoreChange({
+                            ...stopPredictionStore,
+                            virtualScaleEnabled: e.target.checked,
+                          })
+                        }
+                        className="accent-sky-400 rounded"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Reference Envelope & % Deviation Alerts */}
+            {refAlertConfig && onUpdateRefAlertConfig && (
+              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                      Reference Envelope &amp; % Deviation Alerts
+                    </h3>
+                    <p className="text-[11px] text-decent-muted mt-0.5">
+                      Compare live &amp; static shots against 2–3 matching (Bean + Profile) references using percentage thresholds.
+                    </p>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={refAlertConfig.enabled}
+                      onChange={(e) =>
+                        onUpdateRefAlertConfig({ ...refAlertConfig, enabled: e.target.checked })
+                      }
+                      className="accent-amber-400 rounded"
+                    />
+                    <span>Enabled</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                  {(["strict", "normal", "relaxed"] as const).map((preset: Exclude<ReferenceAlertPreset, "custom">) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() =>
+                        onUpdateRefAlertConfig({
+                          ...refAlertConfig,
+                          preset,
+                          pressurePct: REF_PRESET_THRESHOLDS[preset].pressurePct,
+                          flowPct: REF_PRESET_THRESHOLDS[preset].flowPct,
+                        })
+                      }
+                      className={`px-3 py-1 rounded-lg border font-bold capitalize cursor-pointer ${
+                        refAlertConfig.preset === preset
+                          ? "bg-amber-500/25 border-amber-400 text-amber-200"
+                          : "bg-decent-dark border-decent-border text-decent-muted hover:text-white"
+                      }`}
+                    >
+                      {preset} ({REF_PRESET_THRESHOLDS[preset].pressurePct}%/{REF_PRESET_THRESHOLDS[preset].flowPct}%)
+                    </button>
+                  ))}
+                  <label className="flex items-center gap-1.5 ml-auto text-slate-200 cursor-pointer text-xs font-sans">
+                    <input
+                      type="checkbox"
+                      checked={refAlertConfig.liveSoundEnabled}
+                      onChange={(e) =>
+                        onUpdateRefAlertConfig({
+                          ...refAlertConfig,
+                          liveSoundEnabled: e.target.checked,
+                        })
+                      }
+                      className="accent-sky-400 rounded"
+                    />
+                    <span>Live Audio Cue</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 text-xs text-slate-200">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={refAlertConfig.showTunnelOnLive}
+                      onChange={(e) =>
+                        onUpdateRefAlertConfig({
+                          ...refAlertConfig,
+                          showTunnelOnLive: e.target.checked,
+                        })
+                      }
+                      className="accent-emerald-400 rounded"
+                    />
+                    <span>Live Guardrail Tunnel</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={refAlertConfig.showTunnelOnStatic}
+                      onChange={(e) =>
+                        onUpdateRefAlertConfig({
+                          ...refAlertConfig,
+                          showTunnelOnStatic: e.target.checked,
+                        })
+                      }
+                      className="accent-emerald-400 rounded"
+                    />
+                    <span>Static Guardrail Tunnel</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono">
+                  <label className="space-y-1">
+                    <div className="flex justify-between">
+                      <span className="text-decent-muted">Pressure Threshold</span>
+                      <span className="font-bold text-emerald-400">±{refAlertConfig.pressurePct}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={5}
+                      max={40}
+                      step={1}
+                      value={refAlertConfig.pressurePct}
+                      onChange={(e) =>
+                        onUpdateRefAlertConfig({
+                          ...refAlertConfig,
+                          preset: "custom",
+                          pressurePct: parseInt(e.target.value, 10),
+                        })
+                      }
+                      className="w-full accent-emerald-400 cursor-pointer"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <div className="flex justify-between">
+                      <span className="text-decent-muted">Flow Threshold</span>
+                      <span className="font-bold text-sky-400">±{refAlertConfig.flowPct}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={5}
+                      max={50}
+                      step={1}
+                      value={refAlertConfig.flowPct}
+                      onChange={(e) =>
+                        onUpdateRefAlertConfig({
+                          ...refAlertConfig,
+                          preset: "custom",
+                          flowPct: parseInt(e.target.value, 10),
+                        })
+                      }
+                      className="w-full accent-sky-400 cursor-pointer"
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {/* Tactile Sound Library (5 Packs + Per-Event Overrides) */}
+            {soundPrefs && onSoundPrefsChange && (
+              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                      <Volume2 className="w-4 h-4 text-amber-400" />
+                      <span>Tactile Sound Library</span>
+                    </h3>
+                    <p className="text-[11px] text-decent-muted mt-0.5">
+                      Offline synthesized Web Audio feedback for buttons, precision rulers, barista/drinker check-in, and shots.
+                    </p>
+                  </div>
+                  <div className="flex items-center flex-wrap gap-2">
+                    <span
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                        getSoundEngineStatus().state === "running"
+                          ? "bg-emerald-500/15 border-emerald-400/50 text-emerald-300"
+                          : "bg-amber-500/15 border-amber-400/50 text-amber-300"
+                      }`}
+                    >
+                      Audio: {getSoundEngineStatus().state}
+                    </span>
+                    <button
+                      type="button"
+                      data-silent-click="true"
+                      onClick={() => {
+                        primeSoundEngine();
+                        playSoundEvent("barista_load", {
+                          forceEnable: true,
+                          volumeOverride: soundPrefs.volume,
+                          packOverride: soundPrefs.pack,
+                        });
+                        // Force light refresh so status pill reflects resumed AudioContext state
+                        onSoundPrefsChange({ ...soundPrefs });
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-amber-200 text-[11px] font-bold cursor-pointer"
+                    >
+                      Test Sound
+                    </button>
+                    <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                      <span>Vol</span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="5"
+                        value={soundPrefs.volume}
+                        onChange={(e) =>
+                          onSoundPrefsChange({ ...soundPrefs, volume: Number(e.target.value) })
+                        }
+                        className="w-24 accent-amber-400 cursor-pointer"
+                      />
+                      <span className="font-mono font-bold text-amber-300 w-9 text-right">
+                        {soundPrefs.volume}%
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      data-silent-click="true"
+                      onClick={() => onSoundPrefsChange({ ...soundPrefs, enabled: !soundPrefs.enabled })}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                        soundPrefs.enabled
+                          ? "bg-emerald-500/20 border-emerald-400 text-emerald-300"
+                          : "bg-slate-800 border-slate-700 text-slate-400"
+                      }`}
+                    >
+                      {soundPrefs.enabled ? "ON" : "MUTED"}
+                    </button>
+                  </div>
+                </div>
+
+                {activeBarista?.preferences.soundOverride &&
+                  activeBarista.preferences.soundOverride.mode !== "inherit" && (
+                    <div className="px-3 py-2 rounded-xl bg-sky-950/50 border border-sky-500/40 text-[11px] text-sky-200 flex items-center justify-between gap-2">
+                      <span>
+                        Active barista <strong>{activeBarista.name}</strong> is using a personal{" "}
+                        <strong>{activeBarista.preferences.soundOverride.mode}</strong> sound profile
+                        {activeBarista.preferences.soundOverride.mode === "custom" &&
+                        activeBarista.preferences.soundOverride.pack
+                          ? ` (${SOUND_PACKS.find((p) => p.id === activeBarista.preferences.soundOverride?.pack)?.name || ""})`
+                          : ""}.
+                      </span>
+                      {onEditBarista && (
+                        <button
+                          type="button"
+                          onClick={() => onEditBarista(activeBarista)}
+                          className="px-2 py-0.5 rounded bg-sky-500/25 hover:bg-sky-500/40 border border-sky-400/50 text-sky-100 text-[10px] font-bold cursor-pointer shrink-0"
+                        >
+                          Edit
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                {/* 5 Curated Sound Packs */}
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {SOUND_PACKS.map((pack) => {
+                    const isSelected = soundPrefs.pack === pack.id;
+                    return (
+                      <button
+                        key={pack.id}
+                        type="button"
+                        data-silent-click="true"
+                        onClick={() => {
+                          onSoundPrefsChange({ ...soundPrefs, pack: pack.id });
+                          playSoundEvent("barista_load", {
+                            packOverride: pack.id,
+                            volumeOverride: soundPrefs.volume,
+                            forceEnable: true,
+                          });
+                        }}
+                        className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                          isSelected
+                            ? "bg-amber-500/20 border-amber-400 text-amber-100 shadow-sm"
+                            : "bg-decent-dark border-decent-border text-slate-300 hover:border-slate-500"
+                        }`}
+                      >
+                        <div className="text-xs font-bold leading-tight">{pack.name}</div>
+                        <div className="text-[10px] text-decent-muted mt-0.5 leading-snug">
+                          {pack.tagline}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <CollapsibleSection
+                  title="Per-Event Sound Overrides"
+                  subtitle="Customize individual sounds or mute specific events"
+                  badge={Object.keys(soundPrefs.eventOverrides).length > 0 ? `${Object.keys(soundPrefs.eventOverrides).length} custom` : undefined}
+                  defaultOpen={false}
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {SOUND_EVENT_META.map((ev) => {
+                      const overrideVal: SoundVariantChoice = soundPrefs.eventOverrides[ev.id] || "pack";
+                      const previewPack: SoundPackId =
+                        overrideVal !== "pack" && overrideVal !== "off"
+                          ? overrideVal
+                          : soundPrefs.pack;
+                      return (
+                        <div
+                          key={ev.id}
+                          className="p-2 rounded-xl bg-decent-dark/80 border border-decent-border/60 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[11.5px] font-semibold text-white truncate">
+                              {ev.label}
+                            </div>
+                            <div className="text-[9.5px] text-decent-muted truncate">
+                              {ev.description}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <select
+                              value={overrideVal}
+                              onChange={(e) => {
+                                const val = e.target.value as SoundVariantChoice;
+                                const nextOv = { ...soundPrefs.eventOverrides };
+                                if (val === "pack") delete nextOv[ev.id];
+                                else nextOv[ev.id] = val;
+                                onSoundPrefsChange({ ...soundPrefs, eventOverrides: nextOv });
+                              }}
+                              className="px-1.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[10px] text-slate-200 max-w-[112px]"
+                            >
+                              <option value="pack">Pack Default</option>
+                              {SOUND_PACKS.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name}
+                                </option>
+                              ))}
+                              <option value="off">Off</option>
+                            </select>
+                            <button
+                              type="button"
+                              disabled={overrideVal === "off"}
+                              data-silent-click="true"
+                              onClick={() =>
+                                playSoundEvent(ev.id as SoundEventId, {
+                                  packOverride: previewPack,
+                                  volumeOverride: soundPrefs.volume,
+                                  isMajor: ev.id === "ruler_tick",
+                                  forceEnable: true,
+                                })
+                              }
+                              title={`Preview ${ev.label}`}
+                              className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-amber-500/25 border border-slate-700 hover:border-amber-400/60 text-amber-300 flex items-center justify-center cursor-pointer disabled:opacity-35"
+                            >
+                              <Play className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </CollapsibleSection>
+              </div>
+            )}
+          </ScrollHintArea>
+        )}
+
+        {/* TAB: APPEARANCE (Cockpit) */}
         {activeTab === "appearance" && (
           <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs" theme={theme}>
             {/* Dark / Light UI & Exported PNG Theme */}
@@ -2613,472 +3244,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               );
             })()}
-
-            {barDisplayPrefs && onBarDisplayPrefsChange && (
-              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
-                <h3 className="text-sm font-bold text-white uppercase tracking-wider">
-                  Bar Ergonomics, Scale &amp; Audio
-                </h3>
-
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <div className="font-semibold text-white">UI Scale</div>
-                    <div className="text-[11px] text-decent-muted">Adjust tablet density (85% – 115%)</div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="range"
-                      min="85"
-                      max="115"
-                      step="5"
-                      value={barDisplayPrefs.uiScalePercent}
-                      onChange={(e) =>
-                        onBarDisplayPrefsChange({
-                          ...barDisplayPrefs,
-                          uiScalePercent: Number(e.target.value),
-                        })
-                      }
-                      className="w-28 accent-amber-400 cursor-pointer"
-                    />
-                    <span className="font-mono font-bold text-amber-300 w-10 text-right">
-                      {barDisplayPrefs.uiScalePercent}%
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-4 pt-2 border-t border-decent-border/40">
-                  <div>
-                    <div className="font-semibold text-white">Bag Shortcut Pills</div>
-                    <div className="text-[11px] text-decent-muted">Quick-switch dock above active bean card</div>
-                  </div>
-                  <select
-                    value={barDisplayPrefs.bagShortcutsMode}
-                    onChange={(e) =>
-                      onBarDisplayPrefsChange({
-                        ...barDisplayPrefs,
-                        bagShortcutsMode: e.target.value as BarDisplayPrefs["bagShortcutsMode"],
-                      })
-                    }
-                    className="px-2.5 py-1.5 rounded-lg bg-decent-dark border border-decent-border text-xs text-white"
-                  >
-                    <option value="favorites_recent">Favorites + Recent</option>
-                    <option value="favorites_only">Favorites Only</option>
-                    <option value="off">Hidden</option>
-                  </select>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-decent-border/40">
-                  <div>
-                    <div className="font-semibold text-white">Post-Shot Summary Auto-Close</div>
-                    <div className="text-[11px] text-decent-muted">
-                      Auto-return to cockpit after a shot — always reachable via top-left QR card
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {POST_SHOT_AUTO_CLOSE_OPTIONS.map((secs: PostShotAutoCloseSeconds) => {
-                      const active = barDisplayPrefs.postShotAutoCloseSeconds === secs;
-                      return (
-                        <button
-                          key={secs}
-                          type="button"
-                          onClick={() =>
-                            onBarDisplayPrefsChange({
-                              ...barDisplayPrefs,
-                              postShotAutoCloseSeconds: secs,
-                            })
-                          }
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold border transition cursor-pointer ${
-                            active
-                              ? "bg-amber-500/25 border-amber-400/80 text-amber-200"
-                              : "bg-decent-dark/70 border-decent-border/60 text-slate-300 hover:text-white"
-                          }`}
-                        >
-                          {secs === 0 ? "Manual" : `${secs}s`}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-decent-border/40">
-                  <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={soundPrefs ? soundPrefs.enabled : barDisplayPrefs.audioCuesEnabled}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        onBarDisplayPrefsChange({
-                          ...barDisplayPrefs,
-                          audioCuesEnabled: checked,
-                        });
-                        if (soundPrefs && onSoundPrefsChange) {
-                          onSoundPrefsChange({ ...soundPrefs, enabled: checked });
-                        }
-                      }}
-                      className="accent-amber-400 rounded"
-                    />
-                    <span>Enable tactile sounds &amp; audio cues</span>
-                  </label>
-                  <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={barDisplayPrefs.showFullscreenPrompt}
-                      onChange={(e) =>
-                        onBarDisplayPrefsChange({
-                          ...barDisplayPrefs,
-                          showFullscreenPrompt: e.target.checked,
-                        })
-                      }
-                      className="accent-amber-400 rounded"
-                    />
-                    <span>Show fullscreen prompt (WebView)</span>
-                  </label>
-                </div>
-              </div>
-            )}
-
-            {/* Reference Envelope & % Deviation Alerts */}
-            {refAlertConfig && onUpdateRefAlertConfig && (
-              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-bold text-white uppercase tracking-wider">
-                      Reference Envelope &amp; % Deviation Alerts
-                    </h3>
-                    <p className="text-[11px] text-decent-muted mt-0.5">
-                      Compare live &amp; static shots against 2–3 matching (Bean + Profile) references using percentage thresholds.
-                    </p>
-                  </div>
-                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={refAlertConfig.enabled}
-                      onChange={(e) =>
-                        onUpdateRefAlertConfig({ ...refAlertConfig, enabled: e.target.checked })
-                      }
-                      className="accent-amber-400 rounded"
-                    />
-                    <span>Enabled</span>
-                  </label>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
-                  {(["strict", "normal", "relaxed"] as const).map((preset: Exclude<ReferenceAlertPreset, "custom">) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() =>
-                        onUpdateRefAlertConfig({
-                          ...refAlertConfig,
-                          preset,
-                          pressurePct: REF_PRESET_THRESHOLDS[preset].pressurePct,
-                          flowPct: REF_PRESET_THRESHOLDS[preset].flowPct,
-                        })
-                      }
-                      className={`px-3 py-1 rounded-lg border font-bold capitalize cursor-pointer ${
-                        refAlertConfig.preset === preset
-                          ? "bg-amber-500/25 border-amber-400 text-amber-200"
-                          : "bg-decent-dark border-decent-border text-decent-muted hover:text-white"
-                      }`}
-                    >
-                      {preset} ({REF_PRESET_THRESHOLDS[preset].pressurePct}%/{REF_PRESET_THRESHOLDS[preset].flowPct}%)
-                    </button>
-                  ))}
-                  <label className="flex items-center gap-1.5 ml-auto text-slate-200 cursor-pointer text-xs font-sans">
-                    <input
-                      type="checkbox"
-                      checked={refAlertConfig.liveSoundEnabled}
-                      onChange={(e) =>
-                        onUpdateRefAlertConfig({
-                          ...refAlertConfig,
-                          liveSoundEnabled: e.target.checked,
-                        })
-                      }
-                      className="accent-sky-400 rounded"
-                    />
-                    <span>Live Audio Cue</span>
-                  </label>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-4 text-xs text-slate-200">
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={refAlertConfig.showTunnelOnLive}
-                      onChange={(e) =>
-                        onUpdateRefAlertConfig({
-                          ...refAlertConfig,
-                          showTunnelOnLive: e.target.checked,
-                        })
-                      }
-                      className="accent-emerald-400 rounded"
-                    />
-                    <span>Live Guardrail Tunnel</span>
-                  </label>
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={refAlertConfig.showTunnelOnStatic}
-                      onChange={(e) =>
-                        onUpdateRefAlertConfig({
-                          ...refAlertConfig,
-                          showTunnelOnStatic: e.target.checked,
-                        })
-                      }
-                      className="accent-emerald-400 rounded"
-                    />
-                    <span>Static Guardrail Tunnel</span>
-                  </label>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono">
-                  <label className="space-y-1">
-                    <div className="flex justify-between">
-                      <span className="text-decent-muted">Pressure Threshold</span>
-                      <span className="font-bold text-emerald-400">±{refAlertConfig.pressurePct}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={5}
-                      max={40}
-                      step={1}
-                      value={refAlertConfig.pressurePct}
-                      onChange={(e) =>
-                        onUpdateRefAlertConfig({
-                          ...refAlertConfig,
-                          preset: "custom",
-                          pressurePct: parseInt(e.target.value, 10),
-                        })
-                      }
-                      className="w-full accent-emerald-400 cursor-pointer"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <div className="flex justify-between">
-                      <span className="text-decent-muted">Flow Threshold</span>
-                      <span className="font-bold text-sky-400">±{refAlertConfig.flowPct}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={5}
-                      max={50}
-                      step={1}
-                      value={refAlertConfig.flowPct}
-                      onChange={(e) =>
-                        onUpdateRefAlertConfig({
-                          ...refAlertConfig,
-                          preset: "custom",
-                          flowPct: parseInt(e.target.value, 10),
-                        })
-                      }
-                      className="w-full accent-sky-400 cursor-pointer"
-                    />
-                  </label>
-                </div>
-              </div>
-            )}
-
-            {/* Tactile Sound Library (5 Packs + Per-Event Overrides) */}
-            {soundPrefs && onSoundPrefsChange && (
-              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
-                      <Volume2 className="w-4 h-4 text-amber-400" />
-                      <span>Tactile Sound Library</span>
-                    </h3>
-                    <p className="text-[11px] text-decent-muted mt-0.5">
-                      Offline synthesized Web Audio feedback for buttons, precision rulers, barista/drinker check-in, and shots.
-                    </p>
-                  </div>
-                  <div className="flex items-center flex-wrap gap-2">
-                    <span
-                      className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
-                        getSoundEngineStatus().state === "running"
-                          ? "bg-emerald-500/15 border-emerald-400/50 text-emerald-300"
-                          : "bg-amber-500/15 border-amber-400/50 text-amber-300"
-                      }`}
-                    >
-                      Audio: {getSoundEngineStatus().state}
-                    </span>
-                    <button
-                      type="button"
-                      data-silent-click="true"
-                      onClick={() => {
-                        primeSoundEngine();
-                        playSoundEvent("barista_load", {
-                          forceEnable: true,
-                          volumeOverride: soundPrefs.volume,
-                          packOverride: soundPrefs.pack,
-                        });
-                        // Force light refresh so status pill reflects resumed AudioContext state
-                        onSoundPrefsChange({ ...soundPrefs });
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-amber-200 text-[11px] font-bold cursor-pointer"
-                    >
-                      Test Sound
-                    </button>
-                    <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-                      <span>Vol</span>
-                      <input
-                        type="range"
-                        min="0"
-                        max="100"
-                        step="5"
-                        value={soundPrefs.volume}
-                        onChange={(e) =>
-                          onSoundPrefsChange({ ...soundPrefs, volume: Number(e.target.value) })
-                        }
-                        className="w-24 accent-amber-400 cursor-pointer"
-                      />
-                      <span className="font-mono font-bold text-amber-300 w-9 text-right">
-                        {soundPrefs.volume}%
-                      </span>
-                    </label>
-                    <button
-                      type="button"
-                      data-silent-click="true"
-                      onClick={() => onSoundPrefsChange({ ...soundPrefs, enabled: !soundPrefs.enabled })}
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
-                        soundPrefs.enabled
-                          ? "bg-emerald-500/20 border-emerald-400 text-emerald-300"
-                          : "bg-slate-800 border-slate-700 text-slate-400"
-                      }`}
-                    >
-                      {soundPrefs.enabled ? "ON" : "MUTED"}
-                    </button>
-                  </div>
-                </div>
-
-                {activeBarista?.preferences.soundOverride &&
-                  activeBarista.preferences.soundOverride.mode !== "inherit" && (
-                    <div className="px-3 py-2 rounded-xl bg-sky-950/50 border border-sky-500/40 text-[11px] text-sky-200 flex items-center justify-between gap-2">
-                      <span>
-                        Active barista <strong>{activeBarista.name}</strong> is using a personal{" "}
-                        <strong>{activeBarista.preferences.soundOverride.mode}</strong> sound profile
-                        {activeBarista.preferences.soundOverride.mode === "custom" &&
-                        activeBarista.preferences.soundOverride.pack
-                          ? ` (${SOUND_PACKS.find((p) => p.id === activeBarista.preferences.soundOverride?.pack)?.name || ""})`
-                          : ""}.
-                      </span>
-                      {onEditBarista && (
-                        <button
-                          type="button"
-                          onClick={() => onEditBarista(activeBarista)}
-                          className="px-2 py-0.5 rounded bg-sky-500/25 hover:bg-sky-500/40 border border-sky-400/50 text-sky-100 text-[10px] font-bold cursor-pointer shrink-0"
-                        >
-                          Edit
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                {/* 5 Curated Sound Packs */}
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                  {SOUND_PACKS.map((pack) => {
-                    const isSelected = soundPrefs.pack === pack.id;
-                    return (
-                      <button
-                        key={pack.id}
-                        type="button"
-                        data-silent-click="true"
-                        onClick={() => {
-                          onSoundPrefsChange({ ...soundPrefs, pack: pack.id });
-                          playSoundEvent("barista_load", {
-                            packOverride: pack.id,
-                            volumeOverride: soundPrefs.volume,
-                            forceEnable: true,
-                          });
-                        }}
-                        className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                          isSelected
-                            ? "bg-amber-500/20 border-amber-400 text-amber-100 shadow-sm"
-                            : "bg-decent-dark border-decent-border text-slate-300 hover:border-slate-500"
-                        }`}
-                      >
-                        <div className="text-xs font-bold leading-tight">{pack.name}</div>
-                        <div className="text-[10px] text-decent-muted mt-0.5 leading-snug">
-                          {pack.tagline}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Per-Event Overrides with Instant Preview */}
-                <div className="space-y-1.5 pt-2 border-t border-decent-border/40">
-                  <div className="text-[10.5px] font-bold uppercase tracking-wider text-decent-muted">
-                    Per-Event Sound Overrides
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {SOUND_EVENT_META.map((ev) => {
-                      const overrideVal: SoundVariantChoice = soundPrefs.eventOverrides[ev.id] || "pack";
-                      const previewPack: SoundPackId =
-                        overrideVal !== "pack" && overrideVal !== "off"
-                          ? overrideVal
-                          : soundPrefs.pack;
-                      return (
-                        <div
-                          key={ev.id}
-                          className="p-2 rounded-xl bg-decent-dark/80 border border-decent-border/60 flex items-center justify-between gap-2"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-[11.5px] font-semibold text-white truncate">
-                              {ev.label}
-                            </div>
-                            <div className="text-[9.5px] text-decent-muted truncate">
-                              {ev.description}
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <select
-                              value={overrideVal}
-                              onChange={(e) => {
-                                const val = e.target.value as SoundVariantChoice;
-                                const nextOv = { ...soundPrefs.eventOverrides };
-                                if (val === "pack") delete nextOv[ev.id];
-                                else nextOv[ev.id] = val;
-                                onSoundPrefsChange({ ...soundPrefs, eventOverrides: nextOv });
-                              }}
-                              className="px-1.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[10px] text-slate-200 max-w-[112px]"
-                            >
-                              <option value="pack">Pack Default</option>
-                              {SOUND_PACKS.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.name}
-                                </option>
-                              ))}
-                              <option value="off">Off</option>
-                            </select>
-                            <button
-                              type="button"
-                              disabled={overrideVal === "off"}
-                              data-silent-click="true"
-                              onClick={() =>
-                                playSoundEvent(ev.id as SoundEventId, {
-                                  packOverride: previewPack,
-                                  volumeOverride: soundPrefs.volume,
-                                  isMajor: ev.id === "ruler_tick",
-                                  forceEnable: true,
-                                })
-                              }
-                              title={`Preview ${ev.label}`}
-                              className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-amber-500/25 border border-slate-700 hover:border-amber-400/60 text-amber-300 flex items-center justify-center cursor-pointer disabled:opacity-35"
-                            >
-                              <Play className="w-3 h-3" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            )}
           </ScrollHintArea>
         )}
 
-        {/* TAB 2: SCREENSAVER (Idle timeout, Images folder, Dimming, Moving Clock & Colors) */}
+        {/* TAB: SCREENSAVER (Cockpit) */}
         {activeTab === "screensaver" && (
           <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs" theme={theme}>
             {/* Master Toggle & Idle Timeout */}
@@ -3384,11 +3553,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 )}
 
-                {/* Per-Section Color Pickers */}
-                <div>
-                  <label className="text-xs text-decent-muted block mb-2">
-                    Per-Section Color Customization
-                  </label>
+                <CollapsibleSection
+                  title="Clock Per-Section Color Pickers"
+                  subtitle="Customize Date, Hours, Dots, Minutes & Seconds individually"
+                  defaultOpen={false}
+                >
                   <div className="grid grid-cols-5 gap-2">
                     {/* Date Color */}
                     <div className="p-2.5 rounded-xl bg-decent-dark border border-decent-border flex flex-col items-center">
@@ -3445,7 +3614,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                     </div>
                   </div>
-                </div>
+                </CollapsibleSection>
 
                 {/* Cafe Title & Emblem Display Mode */}
                 {(() => {
@@ -3558,11 +3727,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   );
                 })()}
 
-                {/* Sleep Behavior & Bar Safety Options */}
-                <div className="p-3 rounded-xl bg-decent-dark/70 border border-decent-border/60 space-y-2">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                    Sleep &amp; Wake Behavior
-                  </div>
+                <CollapsibleSection
+                  title="Sleep Behavior & Bar Safety"
+                  subtitle="Hold-to-wake, auto-return dim & native Android screensaver"
+                  defaultOpen={false}
+                >
                   <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
                     <input
                       type="checkbox"
@@ -3594,13 +3763,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                     <span>Hand off sleep screen to native Android screensaver</span>
                   </label>
-                </div>
+                </CollapsibleSection>
               </div>
             )}
           </ScrollHintArea>
         )}
 
-        {/* TAB 3: PAIRING (DE1 Machine & Bluetooth Scale) */}
+        {/* TAB: CONNECTIONS & PAIRING (Hardware) */}
         {activeTab === "pairing" && (
           <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs" theme={theme}>
             {connectionMessage && (
@@ -3759,189 +3928,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 );
               })()}
 
-              {/* DEDICATED FIRMWARE & SOFTWARE UPDATE PANEL */}
-              <div className="p-3.5 rounded-2xl bg-decent-dark/70 border border-decent-border/70 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center">
-                      <Download className="w-4 h-4 text-amber-400" />
-                    </div>
-                    <div>
-                      <div className="flex items-center space-x-2">
-                        <span className="text-xs font-bold text-white">System Updates (DE1 & Decaid)</span>
-                        <span className="text-[9.5px] px-1.5 py-0.2 rounded bg-slate-800 text-decent-muted font-mono">
-                          REST /api/v1/info · /api/v1/update
-                        </span>
-                      </div>
-                      <div className="text-[10px] text-decent-muted mt-0.5">
-                        Query Decaid Gateway for software releases and flash DE1 machine firmware via BLE
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    {/* Release Channel Selector (Simulator Demo Only — Decaid owns live update channel) */}
-                    {machineStatus === "simulator" && (
-                      <div className="flex items-center bg-slate-900/90 p-0.5 rounded-xl border border-decent-border/60">
-                        {(["stable", "beta", "nightly"] as ReleaseChannel[]).map((ch) => {
-                          const isActive = (systemVersion.targetChannel || "stable") === ch;
-                          return (
-                            <button
-                              key={ch}
-                              type="button"
-                              onClick={() => handleChannelChange(ch)}
-                              disabled={isCheckingUpdates || isUpdatingFirmware || isUpdatingSoftware}
-                              className={`px-2 py-1 rounded-lg text-[9.5px] font-bold uppercase tracking-wider transition-all cursor-pointer ${
-                                isActive
-                                  ? ch === "stable"
-                                    ? "bg-emerald-500/25 text-emerald-300 border border-emerald-500/50 shadow-sm"
-                                    : ch === "beta"
-                                    ? "bg-amber-500/25 text-amber-300 border border-amber-500/50 shadow-sm"
-                                    : "bg-purple-500/25 text-purple-300 border border-purple-500/50 shadow-sm"
-                                  : "text-decent-muted hover:text-white"
-                              }`}
-                              title={`Switch simulator update channel to ${ch.toUpperCase()}`}
-                            >
-                              {ch}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={handleCheckUpdates}
-                      disabled={isCheckingUpdates || isUpdatingFirmware || isUpdatingSoftware}
-                      className="px-3 py-1.5 rounded-xl bg-decent-surface hover:bg-slate-800 border border-decent-border text-xs font-semibold text-white flex items-center space-x-1.5 cursor-pointer disabled:opacity-50 transition-all active:scale-95 shadow-sm"
-                      title="Check Decaid REST endpoint /api/v1/update and /api/v1/machine/firmware for updates"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdates ? "animate-spin text-amber-400" : "text-decent-muted"}`} />
-                      <span>{isCheckingUpdates ? "Checking..." : "Check"}</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Update Action Buttons (Strictly active only when an update is available) */}
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmFirmwareFlash(true)}
-                    disabled={!systemVersion.firmwareUpdateAvailable || isUpdatingFirmware || isCheckingUpdates || isUpdatingSoftware}
-                    className={`p-3 rounded-xl border text-left transition-all ${
-                      systemVersion.firmwareUpdateAvailable
-                        ? "bg-amber-500/15 border-amber-500/60 hover:bg-amber-500/25 shadow-sm cursor-pointer"
-                        : "bg-decent-dark/40 border-decent-border/40 opacity-40 cursor-not-allowed"
-                    } ${isUpdatingFirmware ? "opacity-75 cursor-wait" : ""}`}
-                    title={systemVersion.firmwareUpdateAvailable ? "Flash new firmware" : "Machine firmware is up to date"}
-                  >
-                    <div>
-                      <div className="flex items-center space-x-1.5">
-                        <Cpu className={`w-3.5 h-3.5 ${systemVersion.firmwareUpdateAvailable ? "text-amber-400" : "text-decent-muted"}`} />
-                        <span className="text-xs font-bold text-white">Update DE1 Firmware</span>
-                        {systemVersion.firmwareUpdateAvailable && (
-                          <span className="text-[9.5px] px-1.5 py-0.2 rounded-full bg-amber-500/30 text-amber-300 font-mono font-bold">
-                            v{systemVersion.latestFirmwareVersion}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[10px] text-decent-muted mt-0.5 font-mono">
-                        POST /api/v1/machine/firmware/apply · OTA BLE Flash
-                      </div>
-                    </div>
-                    <div className="shrink-0 ml-2">
-                      {isUpdatingFirmware ? (
-                        <RefreshCw className="w-4 h-4 text-amber-400 animate-spin" />
-                      ) : (
-                        <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold ${
-                          systemVersion.firmwareUpdateAvailable
-                            ? "bg-amber-400 text-slate-950 shadow-sm"
-                            : "bg-slate-800 text-decent-muted"
-                        }`}>
-                          {systemVersion.firmwareUpdateAvailable ? "Flash Firmware" : "Up to Date"}
-                        </span>
-                      )}
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleUpdateSoftware}
-                    disabled={!systemVersion.softwareUpdateAvailable || isUpdatingSoftware || isCheckingUpdates || isUpdatingFirmware}
-                    className={`p-3 rounded-xl border text-left transition-all ${
-                      systemVersion.softwareUpdateAvailable
-                        ? "bg-sky-500/15 border-sky-500/60 hover:bg-sky-500/25 shadow-sm cursor-pointer"
-                        : "bg-decent-dark/40 border-decent-border/40 opacity-40 cursor-not-allowed"
-                    } ${isUpdatingSoftware ? "opacity-75 cursor-wait" : ""}`}
-                    title={systemVersion.softwareUpdateAvailable ? "Install Decaid software update" : "Decaid software is up to date"}
-                  >
-                    <div>
-                      <div className="flex items-center space-x-1.5">
-                        <Layers className={`w-3.5 h-3.5 ${systemVersion.softwareUpdateAvailable ? "text-sky-400" : "text-decent-muted"}`} />
-                        <span className="text-xs font-bold text-white">Update Decaid Software</span>
-                        {systemVersion.softwareUpdateAvailable && (
-                          <span className="text-[9.5px] px-1.5 py-0.2 rounded-full bg-sky-500/30 text-sky-300 font-mono font-bold">
-                            v{systemVersion.latestSoftwareVersion}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[10px] text-decent-muted mt-0.5 font-mono">
-                        GET /api/v1/update · Tablet Gateway
-                      </div>
-                    </div>
-                    <div className="shrink-0 ml-2">
-                      {isUpdatingSoftware ? (
-                        <RefreshCw className="w-4 h-4 text-sky-400 animate-spin" />
-                      ) : (
-                        <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold ${
-                          systemVersion.softwareUpdateAvailable
-                            ? "bg-sky-400 text-slate-950 shadow-sm"
-                            : "bg-slate-800 text-decent-muted"
-                        }`}>
-                          {systemVersion.softwareUpdateAvailable ? "Update Decaid" : "Up to Date"}
-                        </span>
-                      )}
-                    </div>
-                  </button>
-                </div>
-
-                {/* Release Notes Hint for Pending DE1 Firmware */}
-                {systemVersion.firmwareUpdateAvailable &&
-                  systemVersion.latestFirmwareReleaseNotes &&
-                  !confirmFirmwareFlash &&
-                  !isUpdatingFirmware && (
-                    <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-100/90 leading-snug">
-                      <span className="font-bold text-amber-300">v{systemVersion.latestFirmwareVersion} notes: </span>
-                      {systemVersion.latestFirmwareReleaseNotes}
-                    </div>
-                  )}
-
-                {/* Inline Release Notes Hint (confirmation & live progress render in centered modal below) */}
-
-                {/* Feedback & Status Message Banner */}
-                {updateFeedback && (
-                  <div
-                    ref={firmwareStatusRef}
-                    className={`p-2.5 rounded-xl text-xs flex items-center space-x-2 border animate-in fade-in duration-150 ${
-                    updateFeedback.type === "success"
-                      ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
-                      : updateFeedback.type === "error"
-                      ? "bg-rose-500/15 border-rose-500/40 text-rose-300"
-                      : "bg-amber-500/15 border-amber-500/40 text-amber-200"
-                  }`}>
-                    {updateFeedback.type === "success" ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    ) : updateFeedback.type === "error" ? (
-                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-                    ) : updateFeedback.type === "loading" ? (
-                      <RefreshCw className="w-4 h-4 text-amber-400 animate-spin shrink-0" />
-                    ) : (
-                      <Download className="w-4 h-4 text-amber-400 shrink-0" />
-                    )}
-                    <span className="flex-1 font-medium">{updateFeedback.message}</span>
-                  </div>
-                )}
-              </div>
-
               {/* Power Controls & Machine Scan */}
               <div className="flex items-center justify-between pt-2 border-t border-decent-border/40">
                 <div className="flex items-center space-x-2">
@@ -4011,90 +3997,346 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
             </div>
 
-            {/* Decaid Gateway Mode & Stop-Prediction Precision */}
-            {(gatewayMode !== null || (stopPredictionStore && onStopPredictionStoreChange)) && (
-              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
-                {gatewayMode !== null && (
-                  <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center space-x-2">
+                  <Scale className="w-4 h-4 text-sky-400" />
+                  <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                    Bluetooth Scale Pairing
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleScanScales}
+                  disabled={isScanningScales}
+                  className="px-2.5 py-1 rounded-lg bg-decent-dark border border-decent-border text-xs text-slate-300 hover:text-white flex items-center space-x-1 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isScanningScales ? "animate-spin text-sky-400" : ""}`} />
+                  <span>{isScanningScales ? "Checking Decaid..." : "Check Scale Status"}</span>
+                </button>
+              </div>
+
+              {pairedScale ? (
+                <div className="p-3 rounded-xl bg-decent-dark border border-decent-border/60 space-y-2">
+                  <div className="flex items-center justify-between">
                     <div>
-                      <div className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
-                        <span>Decaid Gateway Mode</span>
-                        <span
-                          className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-bold border ${
-                            gatewayMode === "tracking"
-                              ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/50"
-                              : "bg-amber-500/20 text-amber-300 border-amber-500/50"
-                          }`}
-                        >
-                          {gatewayMode.toUpperCase()}
+                      <div className="text-sm font-bold text-white flex items-center space-x-2">
+                        <span>{pairedScale.name}</span>
+                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-400 font-mono">
+                          CONNECTED
                         </span>
                       </div>
-                      <p className="text-[11px] text-decent-muted mt-0.5">
-                        {gatewayMode === "tracking"
-                          ? "Tracking mode active — Decaid handles Stop-at-Weight while PantaRhei renders live telemetry."
-                          : "Warning: Stop-at-Weight requires Tracking mode (Disabled hides skin shots; Full skips auto-stop)."}
-                      </p>
+                      <div className="text-[10px] text-decent-muted font-mono mt-0.5">{pairedScale.address}</div>
                     </div>
-                    {gatewayMode !== "tracking" && onSetGatewayMode && (
+                    <div className="flex items-center space-x-2">
+                      <span className="text-xs font-mono text-emerald-400 flex items-center space-x-1">
+                        <Battery className="w-4 h-4" />
+                        <span>{pairedScale.batteryPercentage}%</span>
+                      </span>
                       <button
                         type="button"
-                        onClick={() => void onSetGatewayMode("tracking")}
-                        className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer shrink-0"
+                        onClick={() => decaid.tareScale()}
+                        className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer"
                       >
-                        Switch to Tracking
+                        Tare (0.0g)
                       </button>
-                    )}
-                  </div>
-                )}
-
-                {stopPredictionStore && onStopPredictionStoreChange && (
-                  <div className={`space-y-2 ${gatewayMode !== null ? "pt-3 border-t border-decent-border/50" : ""}`}>
-                    <div className="text-xs font-bold text-white uppercase tracking-wider">
-                      Stop-Early Learning &amp; Virtual Scale Fallback
+                      <button
+                        type="button"
+                        onClick={() => decaid.disconnectScale()}
+                        className="px-2.5 py-1 rounded-lg bg-rose-950/40 hover:bg-rose-900/40 text-rose-300 border border-rose-800/40 text-xs font-semibold cursor-pointer"
+                      >
+                        Unpair
+                      </button>
                     </div>
-                    <label className="flex items-center justify-between gap-3 text-xs text-slate-200 cursor-pointer">
-                      <span>
-                        Auto-learn drip-after-stop offset per profile{" "}
-                        <span className="text-[10px] font-mono text-slate-400">
-                          ({Object.keys(stopPredictionStore.stopEarlyModels).length} learned)
-                        </span>
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={stopPredictionStore.stopEarlyAutoTune}
-                        onChange={(e) =>
-                          onStopPredictionStoreChange({
-                            ...stopPredictionStore,
-                            stopEarlyAutoTune: e.target.checked,
-                          })
-                        }
-                        className="accent-sky-400 rounded"
-                      />
-                    </label>
-                    <label className="flex items-center justify-between gap-3 text-xs text-slate-200 cursor-pointer">
-                      <span>
-                        Enable Virtual Scale (learned water-volume cutoff if scale offline){" "}
-                        <span className="text-[10px] font-mono text-slate-400">
-                          ({Object.keys(stopPredictionStore.virtualScaleModels).length} models)
-                        </span>
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={stopPredictionStore.virtualScaleEnabled}
-                        onChange={(e) =>
-                          onStopPredictionStoreChange({
-                            ...stopPredictionStore,
-                            virtualScaleEnabled: e.target.checked,
-                          })
-                        }
-                        className="accent-sky-400 rounded"
-                      />
-                    </label>
                   </div>
-                )}
-              </div>
-            )}
+                </div>
+              ) : preferredScaleId ? (
+                <div className="p-3.5 rounded-xl bg-decent-dark border border-amber-500/40 space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-bold text-white flex items-center space-x-2">
+                        <span>{knownScaleName || "Registered Scale"}</span>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
+                            isReconnectingScale
+                              ? "bg-sky-500/20 text-sky-300"
+                              : "bg-amber-500/20 text-amber-300"
+                          }`}
+                        >
+                          {isReconnectingScale ? "RECONNECTING..." : "DISCONNECTED"}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-decent-muted font-mono mt-0.5">
+                        {preferredScaleId}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleReconnectPreferredScale}
+                      disabled={isReconnectingScale}
+                      className="px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs flex items-center space-x-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isReconnectingScale ? "animate-spin" : ""}`} />
+                      <span>{isReconnectingScale ? "Reconnecting..." : "Reconnect Scale"}</span>
+                    </button>
+                  </div>
+                  {scaleReconnectFeedback && (
+                    <div className="text-[11px] text-amber-300 leading-snug">
+                      {scaleReconnectFeedback}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="p-4 rounded-xl bg-decent-dark/60 border border-decent-border/60 text-center py-3.5 text-decent-muted text-xs leading-relaxed">
+                  No Bluetooth scale is currently connected. Turn on your scale and pair it in <span className="text-sky-300 font-semibold">Decaid Settings → Devices → Scale</span>.
+                </div>
+              )}
 
+              {/* Scale Sleep Mode (Decaid scalePowerMode) */}
+              <div className="p-3 rounded-xl bg-decent-dark/70 border border-decent-border/60 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-white">Scale Sleep Mode (On DE1 Sleep)</span>
+                  <div className="flex items-center space-x-1.5">
+                    {(
+                      [
+                        { id: "displayOff", label: "Display Sleep" },
+                        { id: "disconnect", label: "Disconnect" },
+                        { id: "disabled", label: "Keep On" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={isSavingScalePowerMode}
+                        onClick={async () => {
+                          setIsSavingScalePowerMode(true);
+                          try {
+                            await decaid.setScalePowerMode(opt.id);
+                          } finally {
+                            setIsSavingScalePowerMode(false);
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                          scalePowerMode === opt.id
+                            ? "bg-sky-500/20 text-sky-300 border-sky-400/60"
+                            : "bg-decent-surface/70 text-slate-300 border-decent-border/60 hover:text-white"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p className="text-[11px] text-decent-muted leading-snug">
+                  <span className="text-sky-300 font-medium">Display Sleep</span> dims the scale screen on DE1 sleep while keeping BLE connected so the Decent Scale wakes automatically with the machine.
+                </p>
+              </div>
+
+              {discoveredScales.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  {discoveredScales.map((s) => (
+                    <div
+                      key={s.id}
+                      className="p-2.5 rounded-xl bg-decent-dark/80 border border-decent-border/60 flex items-center justify-between"
+                    >
+                      <div className="flex items-center space-x-2">
+                        <Scale className="w-4 h-4 text-sky-400" />
+                        <div>
+                          <div className="text-xs font-bold text-white">{s.name}</div>
+                          <div className="text-[10px] text-decent-muted font-mono">{s.address} · {s.rssi} dBm</div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handlePairScale(s)}
+                        className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 text-xs font-bold cursor-pointer"
+                      >
+                        Pair Scale
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Decaid-Managed Shot Sequencing */}
+              <div className="pt-2 border-t border-decent-border/40">
+                <div className="text-[11px] text-decent-muted leading-snug">
+                  Pre-shot auto-tare and Stop-at-Weight are managed natively by Decaid&apos;s ShotSequencer during extraction.
+                </div>
+              </div>
+
+              {/* Supported Bluetooth Scale Models */}
+              <CollapsibleSection
+                title="Supported Bluetooth Scale Models"
+                subtitle={`${SUPPORTED_SCALE_MODELS.length} supported BLE & USB scale protocols`}
+                defaultOpen={false}
+              >
+                <div className="flex flex-wrap gap-1">
+                  {SUPPORTED_SCALE_MODELS.map((m) => (
+                    <span
+                      key={m.id}
+                      className="text-[10px] px-2 py-0.5 rounded-md bg-decent-dark text-slate-300 border border-decent-border"
+                    >
+                      {m.name}
+                    </span>
+                  ))}
+                </div>
+              </CollapsibleSection>
+            </div>
+
+            {/* Madball MD1 Single Doser (BLE) */}
+            <div className="p-4 rounded-2xl bg-decent-card border border-decent-border space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center space-x-2">
+                  <Scale className="w-4 h-4 text-cyan-400" />
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Madball MD1 Single Doser (BLE)
+                  </h4>
+                </div>
+                <span
+                  className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
+                    md1Devices.some((d) => d.state === "connected")
+                      ? "bg-emerald-950/60 border-emerald-500/50 text-emerald-300"
+                      : md1PluginInstalled
+                      ? "bg-cyan-950/60 border-cyan-500/50 text-cyan-300"
+                      : "bg-slate-900 border-slate-700 text-slate-400"
+                  }`}
+                >
+                  {md1Devices.some((d) => d.state === "connected")
+                    ? "CONNECTED"
+                    : md1PluginInstalled
+                    ? "PLUGIN READY"
+                    : "NOT INSTALLED"}
+                </span>
+              </div>
+              <p className="text-[11px] text-decent-muted leading-snug">
+                Optional Bluetooth single-dose station. Bean Cellar <span className="font-mono text-cyan-300">MD1</span> buttons and the hardware popover shortcut stay hidden until the plugin is installed or enabled here.
+              </p>
+
+              <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-decent-dark border border-decent-border cursor-pointer">
+                <span className="text-[11px] text-slate-200 font-semibold">
+                  Show MD1 Controls (Bean Cellar &amp; Hardware Bar)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(isMadballEnabled || md1PluginInstalled)}
+                  onChange={(e) => onMadballEnabledChange?.(e.target.checked)}
+                  className="accent-cyan-400 w-4 h-4 cursor-pointer"
+                />
+              </label>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <label className="flex items-center justify-between gap-2 p-2 rounded-xl bg-decent-dark border border-decent-border cursor-pointer">
+                  <span className="text-[10.5px] text-slate-200 font-semibold leading-tight">
+                    Auto-Connect on Startup
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={effectiveMd1Prefs.autoConnectOnLaunch}
+                    onChange={(e) => updateMd1Prefs({ autoConnectOnLaunch: e.target.checked })}
+                    className="accent-emerald-400 w-4 h-4 cursor-pointer shrink-0"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 p-2 rounded-xl bg-decent-dark border border-decent-border cursor-pointer">
+                  <span className="text-[10.5px] text-slate-200 font-semibold leading-tight">
+                    Auto-Reconnect on Power Loss
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={effectiveMd1Prefs.autoReconnect}
+                    onChange={(e) => updateMd1Prefs({ autoReconnect: e.target.checked })}
+                    className="accent-emerald-400 w-4 h-4 cursor-pointer shrink-0"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 p-2 rounded-xl bg-decent-dark border border-decent-border cursor-pointer">
+                  <span className="text-[10.5px] text-slate-200 font-semibold leading-tight">
+                    Auto-Cup ON by Default (Auto-Tare)
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={effectiveMd1Prefs.autoCupDefaultOn}
+                    onChange={(e) => updateMd1Prefs({ autoCupDefaultOn: e.target.checked })}
+                    className="accent-emerald-400 w-4 h-4 cursor-pointer shrink-0"
+                  />
+                </label>
+              </div>
+
+              {md1StatusMsg && (
+                <div className="text-[11px] text-cyan-300 bg-cyan-950/30 border border-cyan-500/30 rounded-lg px-2.5 py-1.5">
+                  {md1StatusMsg}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                {!md1PluginInstalled && (
+                  <button
+                    type="button"
+                    disabled={md1Installing}
+                    onClick={async () => {
+                      setMd1Installing(true);
+                      setMd1StatusMsg("Installing madball-md1.reaplugin…");
+                      const res = await installMadballPluginFromGitHub(decaid.getBaseUrl(), {
+                        mode: "release",
+                        assetName: "madball-md1.reaplugin.zip",
+                      });
+                      setMd1Installing(false);
+                      if (res.ok) {
+                        setMd1PluginInstalled(true);
+                        onMadballPluginStatusChange?.(true);
+                        onMadballEnabledChange?.(true);
+                        setMd1StatusMsg("Plugin installed! Tap Open MD1 Station & Calibration to connect over BLE.");
+                      } else {
+                        setMd1StatusMsg(`Install failed: ${res.error || "Unknown error"}`);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {md1Installing ? "Installing…" : "Install MD1 Plugin"}
+                  </button>
+                )}
+                {md1PluginInstalled && !md1Devices.some((d) => d.state === "connected") && (
+                  <button
+                    type="button"
+                    disabled={md1Reconnecting}
+                    onClick={async () => {
+                      setMd1Reconnecting(true);
+                      setMd1StatusMsg("Scanning & reconnecting to Madball MD1…");
+                      const res = await reconnectMadballDevice(decaid.getBaseUrl(), {
+                        preferredDeviceId: effectiveMd1Prefs.preferredDeviceId,
+                        forceResetStale: true,
+                      });
+                      setMd1Reconnecting(false);
+                      setMd1Devices(res.devices);
+                      if (res.ok) {
+                        setMd1StatusMsg(`Connected to ${res.device?.name || "MD1"}!`);
+                      } else {
+                        setMd1StatusMsg(res.error || "MD1 not found nearby.");
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {md1Reconnecting ? "Reconnecting…" : "Reconnect Now"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onMadballEnabledChange?.(true);
+                    onClose();
+                    onOpenMadballDoser?.("calibration");
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-decent-dark hover:bg-slate-800 border border-cyan-500/50 text-cyan-200 font-bold text-xs cursor-pointer"
+                >
+                  Open MD1 Station &amp; Calibration
+                </button>
+              </div>
+            </div>
+          </ScrollHintArea>
+        )}
+
+        {/* TAB: MACHINE CARE & UPDATES (Hardware) */}
+        {activeTab === "machine_care" && (
+          <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs" theme={theme}>
             {/* Water Tank & Refill Warning (DE1 Hardware Cutoff + 2-Stage Refill Soon) */}
             <div
               ref={waterRefillSectionRef}
@@ -4566,278 +4808,188 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
             </div>
-            <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-2">
-                  <Scale className="w-4 h-4 text-sky-400" />
-                  <h3 className="text-sm font-bold text-white uppercase tracking-wider">
-                    Bluetooth Scale Pairing
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleScanScales}
-                  disabled={isScanningScales}
-                  className="px-2.5 py-1 rounded-lg bg-decent-dark border border-decent-border text-xs text-slate-300 hover:text-white flex items-center space-x-1 cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3 h-3 ${isScanningScales ? "animate-spin text-sky-400" : ""}`} />
-                  <span>{isScanningScales ? "Checking Decaid..." : "Check Scale Status"}</span>
-                </button>
-              </div>
 
-              {pairedScale ? (
-                <div className="p-3 rounded-xl bg-decent-dark border border-decent-border/60 space-y-2">
-                  <div className="flex items-center justify-between">
+            {/* System Updates (DE1 Firmware & Decaid Software) */}
+            <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center">
+                      <Download className="w-4 h-4 text-amber-400" />
+                    </div>
                     <div>
-                      <div className="text-sm font-bold text-white flex items-center space-x-2">
-                        <span>{pairedScale.name}</span>
-                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-400 font-mono">
-                          CONNECTED
+                      <div className="flex items-center space-x-2">
+                        <span className="text-xs font-bold text-white">System Updates (DE1 & Decaid)</span>
+                        <span className="text-[9.5px] px-1.5 py-0.2 rounded bg-slate-800 text-decent-muted font-mono">
+                          REST /api/v1/info · /api/v1/update
                         </span>
                       </div>
-                      <div className="text-[10px] text-decent-muted font-mono mt-0.5">{pairedScale.address}</div>
-                    </div>
-                    <div className="flex items-center space-x-2">
-                      <span className="text-xs font-mono text-emerald-400 flex items-center space-x-1">
-                        <Battery className="w-4 h-4" />
-                        <span>{pairedScale.batteryPercentage}%</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => decaid.tareScale()}
-                        className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer"
-                      >
-                        Tare (0.0g)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => decaid.disconnectScale()}
-                        className="px-2.5 py-1 rounded-lg bg-rose-950/40 hover:bg-rose-900/40 text-rose-300 border border-rose-800/40 text-xs font-semibold cursor-pointer"
-                      >
-                        Unpair
-                      </button>
+                      <div className="text-[10px] text-decent-muted mt-0.5">
+                        Query Decaid Gateway for software releases and flash DE1 machine firmware via BLE
+                      </div>
                     </div>
                   </div>
-                </div>
-              ) : preferredScaleId ? (
-                <div className="p-3.5 rounded-xl bg-decent-dark border border-amber-500/40 space-y-2">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <div className="text-sm font-bold text-white flex items-center space-x-2">
-                        <span>{knownScaleName || "Registered Scale"}</span>
-                        <span
-                          className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
-                            isReconnectingScale
-                              ? "bg-sky-500/20 text-sky-300"
-                              : "bg-amber-500/20 text-amber-300"
-                          }`}
-                        >
-                          {isReconnectingScale ? "RECONNECTING..." : "DISCONNECTED"}
-                        </span>
+                  <div className="flex items-center space-x-2">
+                    {/* Release Channel Selector (Simulator Demo Only — Decaid owns live update channel) */}
+                    {machineStatus === "simulator" && (
+                      <div className="flex items-center bg-slate-900/90 p-0.5 rounded-xl border border-decent-border/60">
+                        {(["stable", "beta", "nightly"] as ReleaseChannel[]).map((ch) => {
+                          const isActive = (systemVersion.targetChannel || "stable") === ch;
+                          return (
+                            <button
+                              key={ch}
+                              type="button"
+                              onClick={() => handleChannelChange(ch)}
+                              disabled={isCheckingUpdates || isUpdatingFirmware || isUpdatingSoftware}
+                              className={`px-2 py-1 rounded-lg text-[9.5px] font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                                isActive
+                                  ? ch === "stable"
+                                    ? "bg-emerald-500/25 text-emerald-300 border border-emerald-500/50 shadow-sm"
+                                    : ch === "beta"
+                                    ? "bg-amber-500/25 text-amber-300 border border-amber-500/50 shadow-sm"
+                                    : "bg-purple-500/25 text-purple-300 border border-purple-500/50 shadow-sm"
+                                  : "text-decent-muted hover:text-white"
+                              }`}
+                              title={`Switch simulator update channel to ${ch.toUpperCase()}`}
+                            >
+                              {ch}
+                            </button>
+                          );
+                        })}
                       </div>
-                      <div className="text-[10px] text-decent-muted font-mono mt-0.5">
-                        {preferredScaleId}
-                      </div>
-                    </div>
+                    )}
+
                     <button
                       type="button"
-                      onClick={handleReconnectPreferredScale}
-                      disabled={isReconnectingScale}
-                      className="px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs flex items-center space-x-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+                      onClick={handleCheckUpdates}
+                      disabled={isCheckingUpdates || isUpdatingFirmware || isUpdatingSoftware}
+                      className="px-3 py-1.5 rounded-xl bg-decent-surface hover:bg-slate-800 border border-decent-border text-xs font-semibold text-white flex items-center space-x-1.5 cursor-pointer disabled:opacity-50 transition-all active:scale-95 shadow-sm"
+                      title="Check Decaid REST endpoint /api/v1/update and /api/v1/machine/firmware for updates"
                     >
-                      <RefreshCw className={`w-3.5 h-3.5 ${isReconnectingScale ? "animate-spin" : ""}`} />
-                      <span>{isReconnectingScale ? "Reconnecting..." : "Reconnect Scale"}</span>
+                      <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdates ? "animate-spin text-amber-400" : "text-decent-muted"}`} />
+                      <span>{isCheckingUpdates ? "Checking..." : "Check"}</span>
                     </button>
                   </div>
-                  {scaleReconnectFeedback && (
-                    <div className="text-[11px] text-amber-300 leading-snug">
-                      {scaleReconnectFeedback}
-                    </div>
-                  )}
                 </div>
-              ) : (
-                <div className="p-4 rounded-xl bg-decent-dark/60 border border-decent-border/60 text-center py-3.5 text-decent-muted text-xs leading-relaxed">
-                  No Bluetooth scale is currently connected. Turn on your scale and pair it in <span className="text-sky-300 font-semibold">Decaid Settings → Devices → Scale</span>.
-                </div>
-              )}
 
-              {/* Scale Sleep Mode (Decaid scalePowerMode) */}
-              <div className="p-3 rounded-xl bg-decent-dark/70 border border-decent-border/60 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white">Scale Sleep Mode (On DE1 Sleep)</span>
-                  <div className="flex items-center space-x-1.5">
-                    {(
-                      [
-                        { id: "displayOff", label: "Display Sleep" },
-                        { id: "disconnect", label: "Disconnect" },
-                        { id: "disabled", label: "Keep On" },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        disabled={isSavingScalePowerMode}
-                        onClick={async () => {
-                          setIsSavingScalePowerMode(true);
-                          try {
-                            await decaid.setScalePowerMode(opt.id);
-                          } finally {
-                            setIsSavingScalePowerMode(false);
-                          }
-                        }}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
-                          scalePowerMode === opt.id
-                            ? "bg-sky-500/20 text-sky-300 border-sky-400/60"
-                            : "bg-decent-surface/70 text-slate-300 border-decent-border/60 hover:text-white"
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <p className="text-[11px] text-decent-muted leading-snug">
-                  <span className="text-sky-300 font-medium">Display Sleep</span> dims the scale screen on DE1 sleep while keeping BLE connected so the Decent Scale wakes automatically with the machine.
-                </p>
-              </div>
-
-              {discoveredScales.length > 0 && (
-                <div className="space-y-1.5 pt-1">
-                  {discoveredScales.map((s) => (
-                    <div
-                      key={s.id}
-                      className="p-2.5 rounded-xl bg-decent-dark/80 border border-decent-border/60 flex items-center justify-between"
-                    >
-                      <div className="flex items-center space-x-2">
-                        <Scale className="w-4 h-4 text-sky-400" />
-                        <div>
-                          <div className="text-xs font-bold text-white">{s.name}</div>
-                          <div className="text-[10px] text-decent-muted font-mono">{s.address} · {s.rssi} dBm</div>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handlePairScale(s)}
-                        className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 text-xs font-bold cursor-pointer"
-                      >
-                        Pair Scale
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Decaid-Managed Shot Sequencing */}
-              <div className="pt-2 border-t border-decent-border/40">
-                <div className="text-[11px] text-decent-muted leading-snug">
-                  Pre-shot auto-tare and Stop-at-Weight are managed natively by Decaid&apos;s ShotSequencer during extraction.
-                </div>
-              </div>
-
-              {/* Supported Bluetooth Scale Models */}
-              <div className="pt-2 border-t border-decent-border/40 space-y-1.5">
-                <span className="text-[10px] text-decent-muted block uppercase tracking-wider font-semibold">
-                  Supported Scale Protocols
-                </span>
-                <div className="flex flex-wrap gap-1">
-                  {SUPPORTED_SCALE_MODELS.map((m) => (
-                    <span
-                      key={m.id}
-                      className="text-[10px] px-2 py-0.5 rounded-md bg-decent-dark text-slate-300 border border-decent-border"
-                    >
-                      {m.name}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Madball MD1 Single Doser (BLE) */}
-            <div className="p-4 rounded-2xl bg-decent-card border border-decent-border space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center space-x-2">
-                  <Scale className="w-4 h-4 text-cyan-400" />
-                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
-                    Madball MD1 Single Doser (BLE)
-                  </h4>
-                </div>
-                <span
-                  className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
-                    md1Devices.some((d) => d.state === "connected")
-                      ? "bg-emerald-950/60 border-emerald-500/50 text-emerald-300"
-                      : md1PluginInstalled
-                      ? "bg-cyan-950/60 border-cyan-500/50 text-cyan-300"
-                      : "bg-slate-900 border-slate-700 text-slate-400"
-                  }`}
-                >
-                  {md1Devices.some((d) => d.state === "connected")
-                    ? "CONNECTED"
-                    : md1PluginInstalled
-                    ? "PLUGIN READY"
-                    : "NOT INSTALLED"}
-                </span>
-              </div>
-              <p className="text-[11px] text-decent-muted leading-snug">
-                Optional Bluetooth single-dose station. Bean Cellar <span className="font-mono text-cyan-300">MD1</span> buttons and the hardware popover shortcut stay hidden until the plugin is installed or enabled here.
-              </p>
-
-              <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-decent-dark border border-decent-border cursor-pointer">
-                <span className="text-[11px] text-slate-200 font-semibold">
-                  Show MD1 Controls (Bean Cellar &amp; Hardware Bar)
-                </span>
-                <input
-                  type="checkbox"
-                  checked={Boolean(isMadballEnabled || md1PluginInstalled)}
-                  onChange={(e) => onMadballEnabledChange?.(e.target.checked)}
-                  className="accent-cyan-400 w-4 h-4 cursor-pointer"
-                />
-              </label>
-
-              {md1StatusMsg && (
-                <div className="text-[11px] text-cyan-300 bg-cyan-950/30 border border-cyan-500/30 rounded-lg px-2.5 py-1.5">
-                  {md1StatusMsg}
-                </div>
-              )}
-
-              <div className="flex flex-wrap gap-2">
-                {!md1PluginInstalled && (
+                {/* Update Action Buttons (Strictly active only when an update is available) */}
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
-                    disabled={md1Installing}
-                    onClick={async () => {
-                      setMd1Installing(true);
-                      setMd1StatusMsg("Installing madball-md1.reaplugin…");
-                      const res = await installMadballPluginFromGitHub(decaid.getBaseUrl(), {
-                        mode: "release",
-                        assetName: "madball-md1.reaplugin.zip",
-                      });
-                      setMd1Installing(false);
-                      if (res.ok) {
-                        setMd1PluginInstalled(true);
-                        onMadballPluginStatusChange?.(true);
-                        onMadballEnabledChange?.(true);
-                        setMd1StatusMsg("Plugin installed! Tap Open MD1 Station & Pair to connect over BLE.");
-                      } else {
-                        setMd1StatusMsg(`Install failed: ${res.error || "Unknown error"}`);
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                    onClick={() => setConfirmFirmwareFlash(true)}
+                    disabled={!systemVersion.firmwareUpdateAvailable || isUpdatingFirmware || isCheckingUpdates || isUpdatingSoftware}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      systemVersion.firmwareUpdateAvailable
+                        ? "bg-amber-500/15 border-amber-500/60 hover:bg-amber-500/25 shadow-sm cursor-pointer"
+                        : "bg-decent-dark/40 border-decent-border/40 opacity-40 cursor-not-allowed"
+                    } ${isUpdatingFirmware ? "opacity-75 cursor-wait" : ""}`}
+                    title={systemVersion.firmwareUpdateAvailable ? "Flash new firmware" : "Machine firmware is up to date"}
                   >
-                    {md1Installing ? "Installing…" : "Install MD1 Plugin"}
+                    <div>
+                      <div className="flex items-center space-x-1.5">
+                        <Cpu className={`w-3.5 h-3.5 ${systemVersion.firmwareUpdateAvailable ? "text-amber-400" : "text-decent-muted"}`} />
+                        <span className="text-xs font-bold text-white">Update DE1 Firmware</span>
+                        {systemVersion.firmwareUpdateAvailable && (
+                          <span className="text-[9.5px] px-1.5 py-0.2 rounded-full bg-amber-500/30 text-amber-300 font-mono font-bold">
+                            v{systemVersion.latestFirmwareVersion}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-decent-muted mt-0.5 font-mono">
+                        POST /api/v1/machine/firmware/apply · OTA BLE Flash
+                      </div>
+                    </div>
+                    <div className="shrink-0 ml-2">
+                      {isUpdatingFirmware ? (
+                        <RefreshCw className="w-4 h-4 text-amber-400 animate-spin" />
+                      ) : (
+                        <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold ${
+                          systemVersion.firmwareUpdateAvailable
+                            ? "bg-amber-400 text-slate-950 shadow-sm"
+                            : "bg-slate-800 text-decent-muted"
+                        }`}>
+                          {systemVersion.firmwareUpdateAvailable ? "Flash Firmware" : "Up to Date"}
+                        </span>
+                      )}
+                    </div>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={handleUpdateSoftware}
+                    disabled={!systemVersion.softwareUpdateAvailable || isUpdatingSoftware || isCheckingUpdates || isUpdatingFirmware}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      systemVersion.softwareUpdateAvailable
+                        ? "bg-sky-500/15 border-sky-500/60 hover:bg-sky-500/25 shadow-sm cursor-pointer"
+                        : "bg-decent-dark/40 border-decent-border/40 opacity-40 cursor-not-allowed"
+                    } ${isUpdatingSoftware ? "opacity-75 cursor-wait" : ""}`}
+                    title={systemVersion.softwareUpdateAvailable ? "Install Decaid software update" : "Decaid software is up to date"}
+                  >
+                    <div>
+                      <div className="flex items-center space-x-1.5">
+                        <Layers className={`w-3.5 h-3.5 ${systemVersion.softwareUpdateAvailable ? "text-sky-400" : "text-decent-muted"}`} />
+                        <span className="text-xs font-bold text-white">Update Decaid Software</span>
+                        {systemVersion.softwareUpdateAvailable && (
+                          <span className="text-[9.5px] px-1.5 py-0.2 rounded-full bg-sky-500/30 text-sky-300 font-mono font-bold">
+                            v{systemVersion.latestSoftwareVersion}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-decent-muted mt-0.5 font-mono">
+                        GET /api/v1/update · Tablet Gateway
+                      </div>
+                    </div>
+                    <div className="shrink-0 ml-2">
+                      {isUpdatingSoftware ? (
+                        <RefreshCw className="w-4 h-4 text-sky-400 animate-spin" />
+                      ) : (
+                        <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold ${
+                          systemVersion.softwareUpdateAvailable
+                            ? "bg-sky-400 text-slate-950 shadow-sm"
+                            : "bg-slate-800 text-decent-muted"
+                        }`}>
+                          {systemVersion.softwareUpdateAvailable ? "Update Decaid" : "Up to Date"}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                </div>
+
+                {/* Release Notes Hint for Pending DE1 Firmware */}
+                {systemVersion.firmwareUpdateAvailable &&
+                  systemVersion.latestFirmwareReleaseNotes &&
+                  !confirmFirmwareFlash &&
+                  !isUpdatingFirmware && (
+                    <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-100/90 leading-snug">
+                      <span className="font-bold text-amber-300">v{systemVersion.latestFirmwareVersion} notes: </span>
+                      {systemVersion.latestFirmwareReleaseNotes}
+                    </div>
+                  )}
+
+                {/* Inline Release Notes Hint (confirmation & live progress render in centered modal below) */}
+
+                {/* Feedback & Status Message Banner */}
+                {updateFeedback && (
+                  <div
+                    ref={firmwareStatusRef}
+                    className={`p-2.5 rounded-xl text-xs flex items-center space-x-2 border animate-in fade-in duration-150 ${
+                    updateFeedback.type === "success"
+                      ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                      : updateFeedback.type === "error"
+                      ? "bg-rose-500/15 border-rose-500/40 text-rose-300"
+                      : "bg-amber-500/15 border-amber-500/40 text-amber-200"
+                  }`}>
+                    {updateFeedback.type === "success" ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    ) : updateFeedback.type === "error" ? (
+                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                    ) : updateFeedback.type === "loading" ? (
+                      <RefreshCw className="w-4 h-4 text-amber-400 animate-spin shrink-0" />
+                    ) : (
+                      <Download className="w-4 h-4 text-amber-400 shrink-0" />
+                    )}
+                    <span className="flex-1 font-medium">{updateFeedback.message}</span>
+                  </div>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    onMadballEnabledChange?.(true);
-                    onClose();
-                    onOpenMadballDoser?.();
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-decent-dark hover:bg-slate-800 border border-cyan-500/50 text-cyan-200 font-bold text-xs cursor-pointer"
-                >
-                  Open MD1 Station &amp; Pair
-                </button>
-              </div>
             </div>
           </ScrollHintArea>
         )}
@@ -6146,6 +6298,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               </button>
                             )}
 
+                            {plugin.id === "madball-md1.reaplugin" && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onMadballEnabledChange?.(true);
+                                    onClose();
+                                    onOpenMadballDoser?.("dosing");
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 hover:text-white border border-cyan-500/40 flex items-center space-x-1 text-[11px] font-semibold transition-colors cursor-pointer"
+                                  title="Open Madball MD1 Dosing Station"
+                                >
+                                  <span>Open MD1 Station</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onMadballEnabledChange?.(true);
+                                    onClose();
+                                    onOpenMadballDoser?.("calibration");
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-white border border-amber-500/40 flex items-center space-x-1 text-[11px] font-semibold transition-colors cursor-pointer"
+                                  title="Open Madball MD1 Calibration & Error Direction (EDR)"
+                                >
+                                  <span>Calibration &amp; EDR</span>
+                                </button>
+                              </>
+                            )}
+
                             {plugin.id.includes("dye2") && (
                               <a
                                 href={`http://${hostInput}:${portInput}/api/v1/plugins/dye2.reaplugin/dashboard`}
@@ -6191,9 +6372,107 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </ScrollHintArea>
         )}
 
-        {/* TAB: AI & VOICE HUB, ANDROID APK QR & IPHONE SIRI SHORTCUT */}
+        {/* TAB: COMPANION & AI (System) */}
         {activeTab === "ai" && (
           <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs" theme={theme}>
+            {/* 3. Android Companion APK Download QR + iPhone Siri Shortcut Guide */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {/* Android Wrapper APK QR */}
+              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-2.5">
+                <div className="flex items-center space-x-2">
+                  <Smartphone className="w-4 h-4 text-amber-400" />
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Android Companion Wrapper APK
+                  </h4>
+                </div>
+                <p className="text-[11px] text-decent-muted leading-snug">
+                  Scan QR on your Android phone to download the tiny LAN WebView wrapper (native Mic &amp; Camera over plain HTTP, zero HTTPS certs).
+                </p>
+                <div className="flex items-center gap-3">
+                  <div className="w-36 h-36 rounded-2xl bg-white p-2 shrink-0 flex items-center justify-center shadow-md">
+                    {apkQrDataUrl ? (
+                      <img
+                        src={apkQrDataUrl}
+                        alt="Android APK Download QR"
+                        style={{ imageRendering: "pixelated" }}
+                        className="w-full h-full"
+                      />
+                    ) : (
+                      <span className="text-[10px] text-slate-500">Generating…</span>
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="text-[10px] font-mono text-slate-300 truncate bg-decent-dark border border-decent-border rounded-lg px-2 py-1">
+                      {apkDownloadUrl}
+                    </div>
+                    <a
+                      href="./downloads/pantarhei-companion.apk"
+                      download="pantarhei-companion.apk"
+                      className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px]"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download APK</span>
+                    </a>
+                    {apkAvailableOnTablet === false && (
+                      <div className="text-[10px] text-amber-300">
+                        Build APK via GitHub Actions or <code>scripts/build-companion-apk.ps1</code> to host it locally.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* iPhone Siri Shortcut Setup Card */}
+              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-2">
+                <div className="flex items-center space-x-2">
+                  <Mic className="w-4 h-4 text-sky-400" />
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    iPhone Siri &amp; Safari Setup (Plain LAN HTTP)
+                  </h4>
+                </div>
+                <p className="text-[11px] text-decent-muted leading-snug">
+                  Safari already supports bag scanning &amp; keyboard dictation. For hands-free <strong>&quot;Hey Siri&quot;</strong> over LAN Wi-Fi:
+                </p>
+                {(() => {
+                  const guide = buildIosSiriShortcutGuide({
+                    hostIp:
+                      decaid.getGatewayLocalIp() ||
+                      (typeof window !== "undefined" ? window.location.hostname : "localhost"),
+                    protocol: typeof window !== "undefined" ? window.location.protocol : "http:",
+                    fallbackHostname:
+                      typeof window !== "undefined" ? window.location.hostname : "localhost",
+                    gatewayPort: Number(decaid.getPort() || 8080),
+                    nonce: siriSessionNonce,
+                  });
+                  return (
+                    <div className="space-y-1.5">
+                      <ol className="list-decimal list-inside text-[10.5px] text-slate-300 space-y-0.5">
+                        {guide.steps.map((s, i) => (
+                          <li key={i}>{s}</li>
+                        ))}
+                      </ol>
+                      <div className="flex gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => void copyTextWithFeedback("siri-url", guide.inboxEndpoint)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-sky-300 cursor-pointer"
+                        >
+                          {copiedFeedbackKey === "siri-url" ? "Copied!" : "Copy Inbox URL"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void copyTextWithFeedback("siri-json", guide.sampleBodyJson)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-emerald-300 cursor-pointer"
+                        >
+                          {copiedFeedbackKey === "siri-json" ? "Copied!" : "Copy JSON Template"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+
             {/* 1. Tablet-Only Gemini Key & Provider */}
             <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
               <div className="flex items-center justify-between gap-3">
@@ -6411,8 +6690,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
-            {/* 2. Tool Permissions & Quotas */}
-            <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-3">
+            <CollapsibleSection
+              title="Exposed Cockpit Tools & Access Control"
+              subtitle="Per-tool AI permissions & daily request quota"
+              defaultOpen={false}
+            >
               <div className="flex items-center justify-between">
                 <div>
                   <h4 className="text-xs font-bold text-white uppercase tracking-wider flex items-center space-x-1.5">
@@ -6479,109 +6761,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   );
                 })}
               </div>
-            </div>
-
-            {/* 3. Android Companion APK Download QR + iPhone Siri Shortcut Guide */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {/* Android Wrapper APK QR */}
-              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-2.5">
-                <div className="flex items-center space-x-2">
-                  <Smartphone className="w-4 h-4 text-amber-400" />
-                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
-                    Android Companion Wrapper APK
-                  </h4>
-                </div>
-                <p className="text-[11px] text-decent-muted leading-snug">
-                  Scan QR on your Android phone to download the tiny LAN WebView wrapper (native Mic &amp; Camera over plain HTTP, zero HTTPS certs).
-                </p>
-                <div className="flex items-center gap-3">
-                  <div className="w-36 h-36 rounded-2xl bg-white p-2 shrink-0 flex items-center justify-center shadow-md">
-                    {apkQrDataUrl ? (
-                      <img
-                        src={apkQrDataUrl}
-                        alt="Android APK Download QR"
-                        style={{ imageRendering: "pixelated" }}
-                        className="w-full h-full"
-                      />
-                    ) : (
-                      <span className="text-[10px] text-slate-500">Generating…</span>
-                    )}
-                  </div>
-                  <div className="flex-1 min-w-0 space-y-2">
-                    <div className="text-[10px] font-mono text-slate-300 truncate bg-decent-dark border border-decent-border rounded-lg px-2 py-1">
-                      {apkDownloadUrl}
-                    </div>
-                    <a
-                      href="./downloads/pantarhei-companion.apk"
-                      download="pantarhei-companion.apk"
-                      className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px]"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Download APK</span>
-                    </a>
-                    {apkAvailableOnTablet === false && (
-                      <div className="text-[10px] text-amber-300">
-                        Build APK via GitHub Actions or <code>scripts/build-companion-apk.ps1</code> to host it locally.
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* iPhone Siri Shortcut Setup Card */}
-              <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-2">
-                <div className="flex items-center space-x-2">
-                  <Mic className="w-4 h-4 text-sky-400" />
-                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
-                    iPhone Siri &amp; Safari Setup (Plain LAN HTTP)
-                  </h4>
-                </div>
-                <p className="text-[11px] text-decent-muted leading-snug">
-                  Safari already supports bag scanning &amp; keyboard dictation. For hands-free <strong>&quot;Hey Siri&quot;</strong> over LAN Wi-Fi:
-                </p>
-                {(() => {
-                  const guide = buildIosSiriShortcutGuide({
-                    hostIp:
-                      decaid.getGatewayLocalIp() ||
-                      (typeof window !== "undefined" ? window.location.hostname : "localhost"),
-                    protocol: typeof window !== "undefined" ? window.location.protocol : "http:",
-                    fallbackHostname:
-                      typeof window !== "undefined" ? window.location.hostname : "localhost",
-                    gatewayPort: Number(decaid.getPort() || 8080),
-                    nonce: siriSessionNonce,
-                  });
-                  return (
-                    <div className="space-y-1.5">
-                      <ol className="list-decimal list-inside text-[10.5px] text-slate-300 space-y-0.5">
-                        {guide.steps.map((s, i) => (
-                          <li key={i}>{s}</li>
-                        ))}
-                      </ol>
-                      <div className="flex gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => void copyTextWithFeedback("siri-url", guide.inboxEndpoint)}
-                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-sky-300 cursor-pointer"
-                        >
-                          {copiedFeedbackKey === "siri-url" ? "Copied!" : "Copy Inbox URL"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void copyTextWithFeedback("siri-json", guide.sampleBodyJson)}
-                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-emerald-300 cursor-pointer"
-                        >
-                          {copiedFeedbackKey === "siri-json" ? "Copied!" : "Copy JSON Template"}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-            </div>
+            </CollapsibleSection>
           </ScrollHintArea>
         )}
 
-        {/* TAB 5: BACKUP & SYNC */}
+        {/* TAB: BACKUP & SYNC (System) */}
         {activeTab === "backup" && (
           <ScrollHintArea className="flex-1 overflow-y-auto space-y-4 py-1 pr-1 text-xs" theme={theme}>
             {/* Header / Intro */}
@@ -6841,156 +7025,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
             </div>
 
-            {/* 2. Transfer to Another Device on Local Network */}
-            <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/80 space-y-3">
-              <div className="flex items-center space-x-2">
-                <Send className="w-4 h-4 text-sky-400" />
-                <h4 className="text-xs font-bold text-white uppercase tracking-wider">
-                  Transfer to Device on Network
-                </h4>
-              </div>
-              <p className="text-[11px] text-decent-muted">
-                Pushes a full backup snapshot directly to another DE1 tablet running Decaid on your local Wi-Fi.
-              </p>
-
-              <div className="grid grid-cols-[1fr_90px_140px] gap-2 items-center">
-                <div>
-                  <label className="text-[10px] text-decent-muted block mb-0.5 uppercase tracking-wider">
-                    Target Device IP Address
-                  </label>
-                  <input
-                    type="text"
-                    value={networkTargetHost}
-                    onChange={(e) => setNetworkTargetHost(e.target.value)}
-                    placeholder="192.168.1.X"
-                    className="w-full px-3 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-white text-xs font-mono focus:outline-none focus:border-sky-400"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] text-decent-muted block mb-0.5 uppercase tracking-wider">
-                    Port
-                  </label>
-                  <input
-                    type="number"
-                    value={networkTargetPort}
-                    onChange={(e) => setNetworkTargetPort(parseInt(e.target.value, 10) || 8080)}
-                    className="w-full px-2.5 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-white text-xs font-mono focus:outline-none focus:border-sky-400"
-                  />
-                </div>
-                <div className="pt-3.5">
-                  <button
-                    type="button"
-                    onClick={handlePushBackupToNetwork}
-                    disabled={isPushingNetwork}
-                    className="w-full py-1.5 px-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs shadow-md flex items-center justify-center space-x-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>{isPushingNetwork ? "Pushing..." : "Push to Device"}</span>
-                  </button>
-                </div>
-              </div>
-
-              {networkPushResult && (
-                <div className={`p-2.5 rounded-xl text-xs flex items-center space-x-2 ${
-                  networkPushResult.success ? "bg-emerald-950/40 text-emerald-300 border border-emerald-500/50" : "bg-rose-950/40 text-rose-300 border border-rose-500/50"
-                }`}>
-                  {networkPushResult.success ? <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" /> : <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />}
-                  <span>{networkPushResult.message}</span>
-                </div>
-              )}
-            </div>
-
-            {/* 2b. Send Backup to Phone (LAN Link / Mail) */}
-            <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/80 space-y-3">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center space-x-2">
-                  <Smartphone className="w-4 h-4 text-amber-400" />
-                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
-                    Send Backup to Phone (LAN Link / Mail)
-                  </h4>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handlePreparePhoneBackupTransfer("settings")}
-                    disabled={isGeneratingPhoneBackup}
-                    className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-400/50 text-amber-200 font-bold text-xs cursor-pointer disabled:opacity-50"
-                  >
-                    {isGeneratingPhoneBackup && phoneBackupMode === "settings" ? "Preparing…" : "Settings-Only QR"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handlePreparePhoneBackupTransfer("full")}
-                    disabled={isGeneratingPhoneBackup}
-                    className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer disabled:opacity-50"
-                  >
-                    {isGeneratingPhoneBackup && phoneBackupMode === "full" ? "Preparing…" : "Full Backup QR"}
-                  </button>
-                </div>
-              </div>
-              <p className="text-[11px] text-decent-muted">
-                Stages a Settings-Only or Full backup on your local Wi-Fi Companion Transfer tab so you can save or email it from your phone.
-              </p>
-
-              {phoneBackupQrUrl && phoneBackupShareUrl && (
-                <div className="flex items-center gap-4 pt-1">
-                  <div className="w-40 h-40 rounded-2xl bg-white p-2 shrink-0 shadow-md">
-                    <img
-                      src={phoneBackupQrUrl}
-                      alt="Phone backup transfer QR"
-                      style={{ imageRendering: "pixelated" }}
-                      className="w-full h-full"
-                    />
-                  </div>
-                  <div className="flex-1 min-w-0 space-y-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/40">
-                        {phoneBackupMode === "settings" ? "Settings-Only" : "Full Backup"}
-                      </span>
-                    </div>
-                    <div className="text-[10px] font-mono text-slate-300 truncate bg-decent-dark border border-decent-border rounded-lg px-2.5 py-1.5">
-                      {phoneBackupShareUrl}
-                    </div>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          try {
-                            navigator.clipboard?.writeText(phoneBackupShareUrl);
-                          } catch {}
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white cursor-pointer"
-                      >
-                        Copy LAN Link
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (phoneBackupMode === "settings") {
-                            handleExportSettingsBackup();
-                          } else {
-                            handleExportFullBackup();
-                          }
-                          const subject = encodeURIComponent(
-                            phoneBackupMode === "settings"
-                              ? "PantaRhei Settings-Only Backup"
-                              : "PantaRhei Full Backup"
-                          );
-                          const body = encodeURIComponent(
-                            `Open Companion Backup Transfer on your local Wi-Fi:\n${phoneBackupShareUrl}`
-                          );
-                          window.location.href = `mailto:?subject=${subject}&body=${body}`;
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-bold text-white cursor-pointer"
-                      >
-                        Email Backup
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
             {/* 3. Import & Recovery Tool (with Deduplication) */}
             <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/80 space-y-3">
               <div className="flex items-center space-x-2">
@@ -7246,7 +7280,172 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
             </div>
 
-            {/* 4. Rolling Auto-Backups List */}
+            <CollapsibleSection
+              title="Local Network & Phone Transfer"
+              subtitle="Send backups across LAN or share a download link to a phone"
+              icon={<Send className="w-4 h-4 text-sky-400" />}
+              defaultOpen={false}
+            >
+              <div className="space-y-4">
+            {/* 2. Transfer to Another Device on Local Network */}
+            <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/80 space-y-3">
+              <div className="flex items-center space-x-2">
+                <Send className="w-4 h-4 text-sky-400" />
+                <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                  Transfer to Device on Network
+                </h4>
+              </div>
+              <p className="text-[11px] text-decent-muted">
+                Pushes a full backup snapshot directly to another DE1 tablet running Decaid on your local Wi-Fi.
+              </p>
+
+              <div className="grid grid-cols-[1fr_90px_140px] gap-2 items-center">
+                <div>
+                  <label className="text-[10px] text-decent-muted block mb-0.5 uppercase tracking-wider">
+                    Target Device IP Address
+                  </label>
+                  <input
+                    type="text"
+                    value={networkTargetHost}
+                    onChange={(e) => setNetworkTargetHost(e.target.value)}
+                    placeholder="192.168.1.X"
+                    className="w-full px-3 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-white text-xs font-mono focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-decent-muted block mb-0.5 uppercase tracking-wider">
+                    Port
+                  </label>
+                  <input
+                    type="number"
+                    value={networkTargetPort}
+                    onChange={(e) => setNetworkTargetPort(parseInt(e.target.value, 10) || 8080)}
+                    className="w-full px-2.5 py-1.5 rounded-xl bg-decent-dark border border-decent-border text-white text-xs font-mono focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div className="pt-3.5">
+                  <button
+                    type="button"
+                    onClick={handlePushBackupToNetwork}
+                    disabled={isPushingNetwork}
+                    className="w-full py-1.5 px-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs shadow-md flex items-center justify-center space-x-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{isPushingNetwork ? "Pushing..." : "Push to Device"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {networkPushResult && (
+                <div className={`p-2.5 rounded-xl text-xs flex items-center space-x-2 ${
+                  networkPushResult.success ? "bg-emerald-950/40 text-emerald-300 border border-emerald-500/50" : "bg-rose-950/40 text-rose-300 border border-rose-500/50"
+                }`}>
+                  {networkPushResult.success ? <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" /> : <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />}
+                  <span>{networkPushResult.message}</span>
+                </div>
+              )}
+            </div>
+
+            {/* 2b. Send Backup to Phone (LAN Link / Mail) */}
+            <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/80 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center space-x-2">
+                  <Smartphone className="w-4 h-4 text-amber-400" />
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Send Backup to Phone (LAN Link / Mail)
+                  </h4>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handlePreparePhoneBackupTransfer("settings")}
+                    disabled={isGeneratingPhoneBackup}
+                    className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-400/50 text-amber-200 font-bold text-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {isGeneratingPhoneBackup && phoneBackupMode === "settings" ? "Preparing…" : "Settings-Only QR"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handlePreparePhoneBackupTransfer("full")}
+                    disabled={isGeneratingPhoneBackup}
+                    className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {isGeneratingPhoneBackup && phoneBackupMode === "full" ? "Preparing…" : "Full Backup QR"}
+                  </button>
+                </div>
+              </div>
+              <p className="text-[11px] text-decent-muted">
+                Stages a Settings-Only or Full backup on your local Wi-Fi Companion Transfer tab so you can save or email it from your phone.
+              </p>
+
+              {phoneBackupQrUrl && phoneBackupShareUrl && (
+                <div className="flex items-center gap-4 pt-1">
+                  <div className="w-40 h-40 rounded-2xl bg-white p-2 shrink-0 shadow-md">
+                    <img
+                      src={phoneBackupQrUrl}
+                      alt="Phone backup transfer QR"
+                      style={{ imageRendering: "pixelated" }}
+                      className="w-full h-full"
+                    />
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/40">
+                        {phoneBackupMode === "settings" ? "Settings-Only" : "Full Backup"}
+                      </span>
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-300 truncate bg-decent-dark border border-decent-border rounded-lg px-2.5 py-1.5">
+                      {phoneBackupShareUrl}
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          try {
+                            navigator.clipboard?.writeText(phoneBackupShareUrl);
+                          } catch {}
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white cursor-pointer"
+                      >
+                        Copy LAN Link
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (phoneBackupMode === "settings") {
+                            handleExportSettingsBackup();
+                          } else {
+                            handleExportFullBackup();
+                          }
+                          const subject = encodeURIComponent(
+                            phoneBackupMode === "settings"
+                              ? "PantaRhei Settings-Only Backup"
+                              : "PantaRhei Full Backup"
+                          );
+                          const body = encodeURIComponent(
+                            `Open Companion Backup Transfer on your local Wi-Fi:\n${phoneBackupShareUrl}`
+                          );
+                          window.location.href = `mailto:?subject=${subject}&body=${body}`;
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-bold text-white cursor-pointer"
+                      >
+                        Email Backup
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+              </div>
+            </CollapsibleSection>
+
+            <CollapsibleSection
+              title="Rolling Auto-Backups"
+              subtitle="Automated local recovery snapshots (max 5 retained)"
+              badge={`${autoBackups.length} saved`}
+              icon={<HardDrive className="w-4 h-4 text-purple-400" />}
+              defaultOpen={false}
+            >
             {autoBackups.length > 0 && (
               <div className="p-4 rounded-2xl bg-decent-card border border-decent-border/60 space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -7296,8 +7495,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
             )}
+            </CollapsibleSection>
           </ScrollHintArea>
         )}
+
       </div>
 
       {/* Centered DE1 Firmware Confirmation & Live Flash Progress Modal */}

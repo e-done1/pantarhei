@@ -338,6 +338,8 @@ export class DecaidClient {
   private wsReconnectTimers: Map<string, ReturnType<typeof setTimeout>> = new Map();
   private telemetryListeners: Set<TelemetryListener> = new Set();
   private deviceListeners: Set<DeviceEventListener> = new Set();
+  private lastRawDevicesList: any[] = [];
+  private rawDeviceListeners: Set<(devices: any[]) => void> = new Set();
   private host: string;
   private port: number;
   private baseUrl: string;
@@ -591,6 +593,36 @@ export class DecaidClient {
         fn();
       } catch (err) {
         console.warn("Device listener error:", err);
+      }
+    });
+  }
+
+  public getLastRawDevicesList(): any[] {
+    return this.lastRawDevicesList.slice();
+  }
+
+  public subscribeRawDevicesList(listener: (devices: any[]) => void): () => void {
+    this.rawDeviceListeners.add(listener);
+    if (this.lastRawDevicesList.length > 0) {
+      try {
+        listener(this.lastRawDevicesList.slice());
+      } catch (err) {
+        console.warn("Raw device listener error:", err);
+      }
+    }
+    return () => {
+      this.rawDeviceListeners.delete(listener);
+    };
+  }
+
+  private notifyRawDeviceListeners(devices: any[]): void {
+    this.lastRawDevicesList = devices.slice();
+    const copy = this.lastRawDevicesList.slice();
+    this.rawDeviceListeners.forEach((fn) => {
+      try {
+        fn(copy);
+      } catch (err) {
+        console.warn("Raw device listener error:", err);
       }
     });
   }
@@ -1721,6 +1753,7 @@ export class DecaidClient {
             };
           }
           if (data && Array.isArray(data.devices)) {
+            this.notifyRawDeviceListeners(data.devices);
             this.connectedRuntimeGrinder = selectConnectedGrinder(data.devices);
             const { connectedScale, knownScale } = selectPrimaryEspressoScale(
               data.devices,

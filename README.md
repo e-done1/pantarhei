@@ -1,6 +1,6 @@
 # PantaRhei
 
-**PantaRhei** (`v1.1.4`) is a high-craft, data-intensive Decaid web UI skin for Decent Espresso **DE1** and **Bengle** machines. Built for home espresso enthusiasts, specialty coffee bars, roasters, and profile developers, it brings together 60 FPS live extraction physics, a Hybrid Step Trigger Progression Legend (`>bars`, `ml/s`, `g →`), a Split-Pane Shot History Studio & 2–5 shot overlay comparator, percentage-based Reference Deviation Alerts with reduced-opacity **Bollinger-style Guardrail Tunnels** on live & static graphs (independent `Live Tunnel` / `Static Tunnel` toggles + live `Tunnel (N)` pill), an inline & wide precision ruler slider with Smart Grind clustering, a 5-pack offline Tactile Sound Library, multi-barista & drinker (customer) profiles with privacy-safe summary cards and **role-gated LAN phone companion** (`Check-In`, `My Drinks`, 5 barista tabs, and **`Admin`** console with backups & phone links), an Android **Install App** prompt & enhanced native APK, **Madball MD1** Bluetooth single-doser integration, 20 illustrated Coffee Dojo & Zen Master avatars, AI voice cockpit control with instant rollback, multi-step drink workflows, cold-storage Bean Cellar physics, Light & Dark themes, independent shot-card PNG studio controls, update-proof persistence with multi-layer backups, and full ecosystem interoperability.
+**PantaRhei** (`v1.1.5`) is a high-craft, data-intensive Decaid web UI skin for Decent Espresso **DE1** and **Bengle** machines. Built for home espresso enthusiasts, specialty coffee bars, roasters, and profile developers, it brings together 60 FPS live extraction physics, a Hybrid Step Trigger Progression Legend (`>bars`, `ml/s`, `g →`), a Split-Pane Shot History Studio & 2–5 shot overlay comparator, percentage-based Reference Deviation Alerts with reduced-opacity **Bollinger-style Guardrail Tunnels** on live & static graphs (independent `Live Tunnel` / `Static Tunnel` toggles + live `Tunnel (N)` pill), an always-visible **`Ghost`** Golden Shot overlay pill, an interactive cockpit **`Steam`** popover, an Android WebView-safe **Aquatic Water Dock** with collapse handle, configurable **DE1 Water Tank Refill Cutoff** + 2-stage amber `Refill Soon`, a **4-group, 2-level Settings hierarchy** (`Hardware`, `Cockpit`, `People`, `System`), an inline & wide precision ruler slider with Smart Grind clustering, a 5-pack offline Tactile Sound Library, **2D wall-bounce screensaver physics** with hovering Home Cafe brand & collision chime, enlarged (~2×) hovering scroll-down hints, multi-barista & drinker (customer) profiles with privacy-safe summary cards and **role-gated LAN phone companion** (`Check-In`, `My Drinks`, 5 barista tabs, and **`Admin`** console with backups & phone links), an Android **Install App** prompt & enhanced native APK, **Madball MD1** (`v1.0.1`) 2-tab Bluetooth single-doser & calibration/EDR/auto-reconnect integration, 20 illustrated Coffee Dojo & Zen Master avatars, AI voice cockpit control with instant rollback, multi-step drink workflows, cold-storage Bean Cellar physics, Light & Dark themes, independent shot-card PNG studio controls, update-proof persistence with multi-layer backups, and full ecosystem interoperability.
 
 ### Video Walkthroughs
 - **[PantaRhei v1.1.4 — Cockpit & Workflow Demo (1:58)](https://youtu.be/MkpGYt-wxEE)** — Reference deviation alerts & Step Trigger Progression Rail, two-way QR barista (**Idan G.**) & drinker (**John Buckman**) check-in with `Link Phone` & Drinker Summary modal, `-45°C` Bean Cellar + Madball MD1 BLE Single-Dose Station, Wide Precision Dose & Smart Grind Rulers, live Peony/Flow extraction, Post-Shot Summary (enlarged QR), Shot History search & 5-shot overlay comparator, and Settings / Decaid `.zip` Archive backup.
@@ -11,17 +11,17 @@
 
 ## Visual Tour & UI Showcase
 
-| Cockpit Overview: Guardrail Tunnel & Floating `Δ` Alert | Bollinger Tunnel, Ref Curves & `%` Threshold Popover |
+| Cockpit Overview: Aquatic Water Dock, Steam Pill, `Ghost` & `Δ` Alert | Bollinger Tunnel, Ref Curves & `%` Threshold Popover |
 | :---: | :---: |
-| ![PantaRhei Cockpit & Floating Deviation Alert](screenshots/01_cockpit_idle_and_graph.png) | ![Reference Envelope Band & Refs Popover](screenshots/22_reference_envelope_and_popover.png) |
+| ![PantaRhei Cockpit, Aquatic Water Dock & Telemetry](screenshots/01_cockpit_idle_and_graph.png) | ![Reference Envelope Band & Refs Popover](screenshots/22_reference_envelope_and_popover.png) |
 
 | Split-Pane Shot History Studio & Channel Inspector | 2–5 Shot Overlay Comparator (`All Tech` & `1st Drop`) |
 | :---: | :---: |
 | ![Split-Pane Shot History Studio](screenshots/06_shot_history.png) | ![Multi-Shot Graph Overlay Comparator](screenshots/07_shot_inspection_graph.png) |
 
-| Precision Ruler Slider & Built-In Keypad | Settings: Reference `%` Alerts & Tactile Sound Library |
+| Precision Ruler Slider & Built-In Keypad | Settings (`Cockpit → Brewing & Audio`): Ergonomics, Alerts & Sound |
 | :---: | :---: |
-| ![Precision Ruler Slider & Keypad](screenshots/23_precision_ruler_and_keypad.png) | ![Settings Reference Alerts & Tactile Sound Library](screenshots/24_settings_sound_and_ref_alerts.png) |
+| ![Precision Ruler Slider & Keypad](screenshots/23_precision_ruler_and_keypad.png) | ![Settings Brewing & Audio Tab](screenshots/24_settings_sound_and_ref_alerts.png) |
 
 | Light Theme Cockpit & Multi-Step Drink Workflow | Live Extraction Dashboard, Guardrail Tunnel & `Tunnel (N)` Pill |
 | :---: | :---: |
@@ -47,7 +47,7 @@
 | :---: | :---: |
 | ![Mobile Companion Beans & Bag Scanner](screenshots/21_mobile_companion_beans_scanner.png) | ![Settings AI & Voice Tab](screenshots/17_settings_ai_and_voice.png) |
 
-| Settings: Shot Card PNG Studio (`92×92` Medallion) | Settings: Backup & Sync, `.zip` Archive & KV Restore Points |
+| Settings: Shot Card PNG Studio (`92×92` Medallion) | Settings (`System → Backup & Sync`): Export, `.zip` & Accordions |
 | :---: | :---: |
 | ![Settings Shot Card PNG Tab](screenshots/18_settings_shot_card_png.png) | ![Settings Backup & Server Restore Points](screenshots/27_settings_backup_and_restore_points.png) |
 
@@ -55,21 +55,29 @@
 | :---: | :---: |
 | ![Settings Baristas Tab](screenshots/19_settings_baristas_management.png) | ![Specialty Bean Inventory & Madball MD1 Dosing](screenshots/04_bean_management.png) |
 
-| Madball MD1 Single-Dose Station & Auto-Batch Tally | Recent Profiles (Editable) & A–Z Library |
+| Madball MD1: `Dosing Station` Tab & Auto-Batch Tally | Madball MD1: `Calibration & Settings` (`KWN`, `ADC`, `EDR`, Reconnect) |
 | :---: | :---: |
-| ![Madball MD1 Single-Doser Station](screenshots/28_madball_md1_single_doser.png) | ![Recent Profiles & A–Z Decaid Library](screenshots/05_profile_library.png) |
+| ![Madball MD1 Dosing Station Tab](screenshots/28_madball_md1_single_doser.png) | ![Madball MD1 Calibration, EDR & Auto-Reconnect Tab](screenshots/29_madball_md1_calibration_and_edr.png) |
 
-| Machine Maintenance & Pairing | Equipment & Puck Prep Routine |
+| Settings (`Hardware → Connections & Pairing`) | Settings (`Hardware → Machine Care & Updates`): Water Cutoff |
 | :---: | :---: |
-| ![Machine Maintenance Assistant & Pairing](screenshots/08_machine_maintenance_and_pairing.png) | ![Equipment Inventory & Puck Prep Routine](screenshots/09_equipment_management.png) |
+| ![Settings Hardware Connections & Pairing](screenshots/30_settings_hardware_pairing.png) | ![Settings Machine Care & Water Tank Cutoff](screenshots/08_machine_maintenance_and_pairing.png) |
 
-| DE1 Machine Connection & Setup Wizard | Simplicity Mode & 4 Quick-Shot Presets |
+| Settings (`Cockpit → Screensaver`): Physics, Cafe Bubble & Chime | Recent Profiles (Editable) & A–Z Library |
 | :---: | :---: |
-| ![DE1 Connection & Setup Wizard](screenshots/10_de1_connection_modal.png) | ![Simplicity Mode & 4 Quick-Shot Presets](screenshots/11_simplicity_mode_presets.png) |
+| ![Settings Screensaver Physics & Brand Bubble](screenshots/31_settings_screensaver_physics.png) | ![Recent Profiles & A–Z Decaid Library](screenshots/05_profile_library.png) |
 
-| Preset Recipe Editor (`±0.1` / `±1` Toggle) | Light/Dark Theme Split Overview |
+| Equipment & Puck Prep Routine | DE1 Machine Connection & Setup Wizard |
 | :---: | :---: |
-| ![Simplicity Preset Editor](screenshots/12_simplicity_preset_editor.png) | ![Light and Dark Theme Split](screenshots/commons_light_dark_split.png) |
+| ![Equipment Inventory & Puck Prep Routine](screenshots/09_equipment_management.png) | ![DE1 Connection & Setup Wizard](screenshots/10_de1_connection_modal.png) |
+
+| Simplicity Mode & 4 Quick-Shot Presets | Preset Recipe Editor (`±0.1` / `±1` Toggle) |
+| :---: | :---: |
+| ![Simplicity Mode & 4 Quick-Shot Presets](screenshots/11_simplicity_mode_presets.png) | ![Simplicity Preset Editor](screenshots/12_simplicity_preset_editor.png) |
+
+| Light/Dark Theme Split Overview | |
+| :---: | :---: |
+| ![Light and Dark Theme Split](screenshots/commons_light_dark_split.png) | |
 
 ---
 
@@ -160,7 +168,10 @@ PantaRhei supports **two-way QR workflows** directly over your local Wi-Fi netwo
 
 ### 10. Live Extraction Telemetry, Water Tank Stabilization & Hardware Bridge
 - **Expected Target Pressure & Flow Curve Overlay**: Plots a subtle dotted reference curve directly from the active DE1 profile steps (`steps` pressure/flow, smooth vs. fast transitions, limiters, and exit triggers—even anchored mid-shot on live steps).
-- **Golden Shot Ghost Trace & Stop-Early / Virtual Scale Prediction**: Displays an optional faint **`Ghost ★`** trace of your starred Golden Shot during live pulls, plus learned drip-offset & virtual-scale volume prediction (`computeShotWaterInMl`) for tighter stop-at-weight consistency.
+- **Golden Shot Ghost Trace & Stop-Early / Virtual Scale Prediction**: Always-visible **`Ghost ★`** pill on the cockpit graph overlays a faint dashed trace of your starred Golden Shot during live pulls (or opens a helpful **`No Golden Shot Set`** popover with a 1-tap button to open Shot History and star one), alongside learned drip-offset & virtual-scale volume prediction (`computeShotWaterInMl`).
+- **Interactive Cockpit `Steam` Pill & Aquatic Water Dock**: Tap the cockpit `Steam` pill for an inline `Off / Auto / On` popover, target temperature stepper, and quick jump to the Steam tab. Along the bottom dock sits an Android WebView-safe **Aquatic Water Dock** (`<canvas>` optical ripples + sunlit caustics) with configurable **Dock Size (`18% / 10% / 8% / Off`)**, **Water Opacity (`15%–75%`)**, persistent **collapse drawer toggle** (`💧 ⌄ / ⌃`), and reliable theme-switch canvas repaints.
+- **Enlarged (~2×) Hovering Scroll-Down Hints & Smart Post-Shot Auto-Close**: Scrollable tablet panes display tappable amber **`MORE`** / **`ACTIONS BELOW`** and compact arrow pills so hidden actions stay discoverable. Post-Shot Summary auto-closes cleanly after a configurable **`15s / 20s / 30s / Manual`** countdown (pausing on interaction; manual reopen via top-left QR has no countdown), and the `Refs (N)` popover clamps neatly inside the center pane via portal.
+- **2D Wall-Bounce Screensaver Physics & Cafe Brand Bubble**: Anti-burn-in screensaver drifts diagonally with 2D wall-bounce & elastic bubble collision physics (`Slow / Medium / Dynamic`), hovering Home Cafe Title & Emblem (**`Separate Bubble` / `With Clock` / `Off`**), flush `0px` collision chime with toggle + **Test** button, and a **10–60 min** idle timeout step slider (5-min steps).
 - **Hybrid Step Trigger Progression Legend (`>bars`, `ml/s`, `g →`)**: Overdose-inspired X-aligned step-exit rail beneath every graph with metric-matched colors, progression arrows, fallback-timer detection (dashed `!` pills), final-stop classification (`■ 48.4g`, `■ Stop`), and pressure clearly in **`bars`**. Interactive HTML rail with step-span shading on static graphs (**Cockpit Last Shot**, **Shot History Inspector**, **Post-Shot Summary**); pure 2D canvas 2-lane sub-rail with live armed trigger on **Live Extraction** and exported **`1200×675` Shot Card PNGs** (toggleable via `Triggers` pill or **Settings → Shot Card PNG**).
 - **Real-Time Profile Step Markers & Height-Aware Badges**: Maps live DE1 `profileFrame` indices to step names, trims pre-shot boiler warmup (`preparingForShot`) so `0.0s` starts on pouring, renders non-overlapping step lines/badges, and logs executed vs. exit-skipped steps (`Profile Steps (X/Y)`).
 - **Channeling Detection (`dR/dt`)**: Monitors puck resistance ($R = P/F^2$) derivative using true inter-frame deltas across Configurable Sensitivity (`High`, `Med`, `Low`) to flag suspected channeling events cleanly.
@@ -174,28 +185,30 @@ PantaRhei supports **two-way QR workflows** directly over your local Wi-Fi netwo
 ### 11. Equipment, Coffee Bean Cellar, Backups & Maintenance
 - **Equipment & Cold Storage Catalog**: Track Grinders, Burrs, Baskets, Scales, Tampers, Distributors, WDT, RDT, and Freezers (including `-18°C` 12× and `-40°C` 50× physiological rest-aging physics), written to every shot and synced with **DYE2** (`dye2.reaplugin`) and **Visualizer.coffee**.
 - **Coffee Bean Cellar**: Multi-bag lot tracking with FIFO/batch rollover, Single-Dose canister count tracking & consistency warnings, SCA score badges (`50–100`), cloned-lot workflow, and bag photo thumbnails.
-- **Madball MD1 Bluetooth Single-Doser (`madball-md1.reaplugin`)**: Dedicated Decaid plugin (`madball-md1.reaplugin.zip` included in GitHub Releases) and in-app **Single-Dose Station**. Install or enable it once in **Settings → Pairing** (or **Settings → Plugins**); Bean Cellar **`MD1`** buttons and the Hardware popover shortcut stay hidden until the plugin is installed or enabled. Supports **1 Tube** (single dose), **Set # Tubes** (auto-batch until N tubes), and **Full Bag** (auto-dose until depleted), separate **KWN scale** and **ADC feedrate** calibration, slow-feed weight threshold (`SLW`, `0.1–6.0g`), **`EDR` clear command** (`EDR1` start / `EDR0` stop, with internal completion detection), live WebSocket weight tally, and automatic portion updates back into the coffee bag record.
-- **Guided Cleaning & Descale Assistant & Firmware Monitoring**: Step-by-step cleaning/descale workflows with tablet safety warnings & SVG diagrams, initial-setup red-dot onboarding indicators for Gear/Maintenance/Baristas/Customers, plus live Decaid software & DE1 firmware version checks across `Stable`, `Beta`, and `Nightly` channels.
+- **Madball MD1 Bluetooth Single-Doser (`madball-md1.reaplugin` `v1.0.1`)**: Dedicated Decaid plugin (`madball-md1.reaplugin.zip` included in GitHub Releases) and redesigned **2-tab Single-Dose Station** (`Dosing Station` | `Calibration & Settings`). Install or enable it once in **Settings → Hardware → Connections & Pairing** (or **Settings → System → Plugins**); Bean Cellar **`MD1`** buttons and the Hardware popover shortcut stay hidden until installed or enabled. Supports **1 Tube** (single dose), **Set # Tubes** (auto-batch until N tubes), and **Full Bag** (auto-dose until depleted), prominent **Scale Calibration (`KWN`, `20/50/100/200g` presets)**, **Dose/Feedrate Calibration (`ADC`)**, **Error Direction (`EDR0` ±0.1g bidirectional / `EDR1` +0g positive-only)**, hopper clearing (`CLR` start / `STP` stop), slow-feed threshold (`SLW`, `0.1–6.0g`), isolated **Servo Direction (`SER0`/`SER1`)** controls (never clobbered by batch saves), **Auto-Cup (`MOD1`) ON by default** on connect, live disconnect detection (`reportDisconnected()` + `/ws/v1/devices`), single-scan discovery polling, and configurable **Auto-Connect / Auto-Reconnect** with `Retry Now` / `Stop` controls.
+- **Guided Cleaning & Descale Assistant, Water Refill Cutoff & Firmware Monitoring**: Step-by-step cleaning/descale workflows with tablet safety warnings & SVG diagrams, DE1 **Water Tank Refill Cutoff** (`5–25 mm` hardware cutoff + 2-stage amber **`Refill Soon`** heads-up zone), initial-setup red-dot onboarding indicators (bubbling up to parent Settings tabs), plus live Decaid software & DE1 firmware version checks across `Stable`, `Beta`, and `Nightly` channels.
 - **Update-Proof Persistence & Multi-Layer Deduplicated Backups**: Dose, Desired Yield, Baristas (with immutable QR IDs), Drinkers, sound prefs, theme, equipment, and all PantaRhei settings persist across skin and Decaid updates via Decaid KV (`decaidStore`). Backups cover three layers: (1) **Settings-Only or Full JSON** (rolling auto-backups, optional phone anonymization, strict secret/PIN scrubbing, safe merge, LAN push, and phone transfer QR); (2) **Server-Side Decaid KV Settings Restore Points** (up to 5 timestamped snapshots in `settings_snapshots_v1`); and (3) **1-Click Full Decaid Archive (`.zip`)** export/import (`store.json` + shots, beans, profiles, steams, grinders, and settings).
 
 ---
 
-## Complete 10-Tab Settings Reference
+## Complete 4-Group, 12-Sub-Tab Settings Architecture
 
-Settings uses a 2-row, 10-tab navigation bar organized into:
+Settings uses a clean **2-level navigation hierarchy** (**4 Main Category Tabs** on Row 1 + **contextual Sub-Tab Bar** on Row 2), remembering the last sub-tab visited per group, bubbling red setup dots up to parent tabs, and collapsing secondary/advanced blocks into accordions:
 
-| Row | Tab | What You Configure |
+| Main Tab | Sub-Tab | What You Configure |
 | :---: | :--- | :--- |
-| **Row 1** | **Appearance** | Cockpit Light/Dark theme default, Home Cafe Banner title/subtitle/alignment/typography (with 68px height-fit monitor), clock color palettes, fluid ambient shader toggle, **Reference Envelope & `%` Deviation Alerts** defaults (`Strict / Normal / Relaxed`, custom `%` sliders, Live Audio Cue), and **Tactile Sound Library** (5 offline packs, master volume, per-event overrides & previews). |
-| **Row 1** | **Shot Card PNG** | Independent Dark/Light PNG export theme, graphic overlay style, custom banner text, `"PantaRhei"` branding toggle, bottom-right logo watermark + opacity, Barista (`92×92` circular medallion) / Customer attribution toggles, graph lines, step triggers, sensitivity, and live 1200×675 preview. |
-| **Row 1** | **Baristas** | Full barista roster management (`Add`, `Edit`, `Switch`, `Delete`, `Make Admin`), Coffee Dojo (12) & Zen Master (8) avatars + photo cropper, 4-digit PIN setup, startup policy (`Remember Last` vs `Fixed Default`), and QR badges. |
-| **Row 1** | **Customers** | Customer (drinker) directory management, phone/name search, Admin-only private phone visibility, anonymization option for backups, drink counts, and Companion/ID QR generation. |
-| **Row 1** | **Screensaver** | Inactivity timeout, bundled monochromatic wallpaper collection (*thanks to **Jeremy Clark***), local custom image folder picker (IndexedDB cached), brightness dimming, image fit mode, and anti-burn-in drifting clock zones. |
-| **Row 2** | **Equipment** | Global hardware catalog across 9 gear & freezer categories (with per-barista personal overrides vs. Admin global mutations and `/api/v1/grinders` sync). |
-| **Row 2** | **Pairing** | Decaid Gateway host/port connection, DE1 hardware status, Firmware & Software release channel (`Stable`/`Beta`/`Nightly`) & updates, Maintenance clean/descale intervals, Bluetooth Scale scan/pair/power mode, and **Madball MD1 Single Doser** plugin install & BLE pairing card. |
-| **Row 2** | **Plugins** | Decaid native plugin toggles (incl. **`madball-md1.reaplugin`** single-doser), **Describe Your Espresso (DYE2)** dashboard sync, and **Visualizer.coffee** upload settings & token configuration. |
-| **Row 2** | **AI & Voice** | Tablet-only Gemini API key or Custom OpenAI-compatible URL/model, Voice/Vision models, Capture mode (Direct Audio vs STT), safe cockpit tool permissions & daily request quota, Android Wrapper APK download QR (`tel:`, `MediaStore.Downloads`, `FileProvider`), and iPhone Siri Shortcut LAN setup guide. |
-| **Row 2** | **Backup & Sync** | Export Full/Settings JSON, Import with diff preview (`Merge Deduplicate` vs `Replace All`), **1-click Full Decaid Archive (`.zip`)**, up to **5 Server-Side Decaid KV Restore Points**, LAN peer-to-peer push, Send Backup to Phone QR, 1-click Decaid Gateway library sync, manual bundled profile seed, and rolling auto-backup restore. |
+| **Hardware** | **Connections & Pairing** | Decent DE1 host/port, specs, power & scan; Bluetooth Scale pairing, sleep mode & collapsed Supported Scale Models; **Madball MD1** BLE pairing, Auto-Connect/Reconnect/Auto-Cup toggles, and station shortcut. |
+| **Hardware** | **Machine Care & Updates** | DE1 **Water Tank & Refill Warning** (hardware cutoff + 2-stage amber `Refill Soon`), Cleaning & Descale reminders, and DE1 Firmware / Decaid Software updates (`Stable`/`Beta`/`Nightly`). |
+| **Hardware** | **Equipment** | Native `/api/v1/grinders` sync strip, global hardware catalog across 9 gear categories (with per-barista overrides vs. Admin global mutations), and Cold Storage & Freezers. |
+| **Cockpit** | **Brewing & Audio** | Bar Ergonomics (UI scale, bag shortcut pills, Post-Shot Summary auto-close `15s/20s/30s/Manual`), Stop-Early Learning & Virtual Scale / Gateway Mode, **Reference Envelope & `%` Deviation Alerts**, and **Tactile Sound Library** (5 packs + collapsed Per-Event Overrides). |
+| **Cockpit** | **Appearance** | Cockpit Light/Dark theme default, Home Cafe Banner title/subtitle/alignment/typography (with 68px height-fit monitor), digital clock palettes, and **Aquatic Water Dock** (`Size %` & `Opacity %`). |
+| **Cockpit** | **Screensaver** | Ambient toggle & **10–60 min step slider**, **2D Wall-Bounce Drift & Speed**, **Bubble Collision Sound + Test**, Cafe Title & Emblem (`Separate Bubble / With Clock / Off`), collapsed Per-Section Color Pickers, bundled/custom wallpapers, and collapsed Sleep & Bar Safety. |
+| **Cockpit** | **Shot Card PNG** | Independent Dark/Light PNG export theme, graphic overlay style, custom banner text, `"PantaRhei"` branding toggle, bottom-right logo watermark + opacity, Barista (`92×92` circular medallion) / Customer attribution toggles, graph lines, step triggers, sensitivity, and live 1200×675 preview. |
+| **People** | **Baristas (N)** | Full barista roster management (`Add`, `Edit`, `Switch`, `Delete`, `Make Admin`), Coffee Dojo (12) & Zen Master (8) avatars + photo cropper, 4-digit PIN setup, startup policy (`Remember Last` vs `Fixed Default`), and QR badges. |
+| **People** | **Customers (N)** | Customer (drinker) directory management, phone/name search, Admin-only private phone visibility, anonymization option for backups, drink counts, and Companion/ID QR generation. |
+| **System** | **Plugins** | Declarative Plugin Surfaces toggle, Decaid native plugin toggles (incl. **`madball-md1.reaplugin` `v1.0.1`** with `Open MD1 Station` & `Calibration & EDR` shortcuts), **DYE2**, and **Visualizer.coffee**. |
+| **System** | **Companion & AI** | **Android Wrapper APK download QR** & **iPhone Siri/Safari LAN Shortcut guide** (at top), tablet-only Gemini API key or Custom OpenAI-compatible LLM, capture mode, and collapsed **Exposed Cockpit Tools & Daily Limit**. |
+| **System** | **Backup & Sync** | Export Full/Settings JSON, **1-click Full Decaid Archive (`.zip`)**, up to **5 Server-Side KV Restore Points**, Import with diff preview & Decaid Gateway sync, collapsed **LAN & Phone Transfer**, and collapsed **Rolling Auto-Backups**. |
 
 ---
 
@@ -215,7 +228,7 @@ Decaid supports installing skins directly from GitHub Release assets:
 1. On your Decent tablet, open **Decaid Settings** $\rightarrow$ **WebUI / Skins**.
 2. Select **Install from GitHub Release** and enter:
    - **Repository**: `e-done1/pantarhei`
-   - **Tag**: Select latest release (e.g. `v1.1.4`)
+   - **Tag**: Select latest release (e.g. `v1.1.5`)
 3. Decaid will automatically download, unpack `pantarhei.zip`, and activate the skin.
 
 ### Option B: Manual ZIP Installation
@@ -252,7 +265,7 @@ Package the built assets (`index.html` must sit directly at the root of `pantarh
 - **Install dependencies**: `npm install`
 - **Decaid OpenAPI / AsyncAPI check**: `npm run check:api`
 - **TypeScript typecheck**: `npm run typecheck`
-- **Run full test suite (43 suites)**: `npm test`
+- **Run full test suite (44 suites)**: `npm test`
 - **Production build**: `npm run build`
 - **Connect to Live Decaid Tablet during Development**:
   ```bash
