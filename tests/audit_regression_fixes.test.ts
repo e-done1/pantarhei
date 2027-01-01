@@ -256,4 +256,10 @@ assert.equal(
   "RefPillAndPopover must no longer use un-clamped absolute right-0 top-full positioning"
 );
 
+assert.ok(centerPaneSrc.includes("cockpit-golden-ghost-btn"), "CenterStatusPane must expose Ghost golden shot button");
+assert.ok(centerPaneSrc.includes("no-golden-shot-popover"), "CenterStatusPane must show popup when no golden shot is set");
+assert.ok(centerPaneSrc.includes("no-golden-open-history-btn"), "No-golden popup must provide button to open History");
+assert.ok(centerPaneSrc.includes("findGoldenShot"), "CenterStatusPane must resolve golden shot via findGoldenShot");
+assert.ok(appSrc.includes("onOpenHistory="), "App must pass onOpenHistory to CenterStatusPane");
+
 console.log("✅ audit_regression_fixes.test.ts passed!");

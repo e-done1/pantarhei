@@ -6655,6 +6655,7 @@ export function App() {
                       setIsLeftPaneCollapsed(false);
                       setMainPaneView("graph");
                     }}
+                    onOpenHistory={() => setMainPaneView("history")}
                     footerControls={bottomQuickControls}
                   />
                 )

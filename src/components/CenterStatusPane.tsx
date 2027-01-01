@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useCanvasRepaintSignal } from "../hooks/useCanvasRepaintSignal.ts";
 import { SETTINGS_HYDRATED_EVENT, SETTINGS_DIRTY_EVENT } from "../services/settingsPersistence.ts";
 import type { MachineSnapshot, TelemetryPoint } from "../services/telemetrySimulator.ts";
@@ -56,14 +57,17 @@ import type { ShotRecord } from "../types/shot.ts";
 import {
   DEFAULT_REF_ALERT_CONFIG,
   buildReferenceEnvelope,
+  computeRefPopoverPosition,
   detectReferenceDeviations,
   drawReferenceEnvelopeOnCanvas,
   resolveReferenceShots,
   shouldRenderReferenceTunnel,
   type PinnedReferenceRegistry,
+  type RefPopoverLayout,
   type ReferenceAlertConfig,
   type ReferenceDeviationAlert,
 } from "../utils/referenceEnvelope.ts";
+import { findGoldenShot } from "../utils/shotComparison.ts";
 import {
   FloatingDeviationBadges,
   RefOverlayDiagnosticBar,
@@ -83,8 +87,10 @@ import {
   ChevronDown,
   ChevronRight,
   Flame,
+  History,
   Minus,
   Plus,
+  Star,
   X,
 } from "lucide-react";
 
@@ -125,6 +131,7 @@ interface CenterStatusPaneProps {
   onSteamConfigChange?: (config: SteamTabConfig) => void;
   onOpenSteamTab?: () => void;
   hasMilkContext?: boolean;
+  onOpenHistory?: () => void;
 }
 
 type SeriesVisibility = GraphSeriesVisibility;
@@ -157,6 +164,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   onSteamConfigChange,
   onOpenSteamTab,
   hasMilkContext = false,
+  onOpenHistory,
 }) => {
   const [isSteamPopoverOpen, setIsSteamPopoverOpen] = useState(false);
   const [steamPopoverPos, setSteamPopoverPos] = useState<{ top: number; left: number }>({
@@ -193,6 +201,72 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
   }, [isSteamPopoverOpen]);
   const [showRefOverlay, setShowRefOverlay] = useState(false);
   const [activeRefAlert, setActiveRefAlert] = useState<ReferenceDeviationAlert | null>(null);
+  const [showGhostGolden, setShowGhostGolden] = useState(false);
+  const [isNoGoldenPopoverOpen, setIsNoGoldenPopoverOpen] = useState(false);
+  const [noGoldenLayout, setNoGoldenLayout] = useState<RefPopoverLayout | null>(null);
+  const goldenBtnRef = useRef<HTMLButtonElement | null>(null);
+  const noGoldenPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  const matchedGoldenShot = React.useMemo(
+    () =>
+      findGoldenShot(allShots, {
+        beanId: lastShotBean?.id,
+        beanName: lastShotBean?.name,
+        profileTitle: lastShotProfileTitle,
+      }),
+    [allShots, lastShotBean?.id, lastShotBean?.name, lastShotProfileTitle]
+  );
+
+  useEffect(() => {
+    if (matchedGoldenShot) {
+      setIsNoGoldenPopoverOpen(false);
+    } else {
+      setShowGhostGolden(false);
+    }
+  }, [matchedGoldenShot]);
+
+  const updateNoGoldenPosition = React.useCallback(() => {
+    if (!goldenBtnRef.current || typeof window === "undefined") return;
+    const buttonRect = goldenBtnRef.current.getBoundingClientRect();
+    const boundsEl = goldenBtnRef.current.closest("[data-ref-popover-bounds]");
+    const boundsRect = boundsEl ? boundsEl.getBoundingClientRect() : null;
+    setNoGoldenLayout(
+      computeRefPopoverPosition({
+        buttonRect,
+        boundsRect,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        preferredWidth: 288,
+        padding: 10,
+      })
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!isNoGoldenPopoverOpen) return;
+    updateNoGoldenPosition();
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (goldenBtnRef.current?.contains(target) || noGoldenPopoverRef.current?.contains(target)) {
+        return;
+      }
+      setIsNoGoldenPopoverOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsNoGoldenPopoverOpen(false);
+    };
+    const onResizeOrScroll = () => updateNoGoldenPosition();
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onResizeOrScroll);
+    window.addEventListener("scroll", onResizeOrScroll, true);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onResizeOrScroll);
+      window.removeEventListener("scroll", onResizeOrScroll, true);
+    };
+  }, [isNoGoldenPopoverOpen, updateNoGoldenPosition]);
   const [showStepTriggers, setShowStepTriggers] = useState<boolean>(() => loadShowStepTriggers());
   const [selectedTrigger, setSelectedTrigger] = useState<StepTriggerEvent | null>(null);
   const [waterUnit, setWaterUnit] = useState<WaterDisplayUnit>(() => loadWaterDisplayUnit());
@@ -687,6 +761,39 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       });
     }
 
+    // 3.95 Optional Faint Dashed Golden Shot Ghost Overlay
+    if (showGhostGolden && matchedGoldenShot?.telemetry && matchedGoldenShot.telemetry.length >= 2) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(padLeft, padTop, plotW, plotH);
+      ctx.clip();
+      const drawGhost = (
+        valFn: (pt: TelemetryPoint) => number,
+        yFn: (v: number) => number,
+        color: string
+      ) => {
+        ctx.save();
+        ctx.globalAlpha = theme === "light" ? 0.36 : 0.32;
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        matchedGoldenShot.telemetry.forEach((pt, idx) => {
+          const x = getX(pt.timeSeconds);
+          const y = yFn(valFn(pt));
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.restore();
+      };
+      if (visibility.pressure) drawGhost((p) => p.pressure, getYPressure, canvasPalette.pressure);
+      if (visibility.waterFlow) drawGhost((p) => p.flow, getYFlow, canvasPalette.waterFlow);
+      if (visibility.weightFlow) drawGhost((p) => p.weightFlow, getYFlow, canvasPalette.weightFlow);
+      if (visibility.weight) drawGhost((p) => p.weight, getYWeight, canvasPalette.weight);
+      ctx.restore();
+    }
+
     // 4. Draw Curves (clipped strictly to plot area, respecting visibility toggles)
     ctx.save();
     ctx.beginPath();
@@ -949,7 +1056,7 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
       ctx.textBaseline = "middle";
       ctx.fillText("Cockpit Standby · Telemetry live · Ready to brew", padLeft + plotW / 2, padTop + plotH / 2);
     }
-  }, [lastShotHistory, lastShotSummary, visibility, stepMarkers, hoveredPoint, dRdtSeries, channelingEvents, canvasSize, theme, showRefOverlay, showStaticTunnel, effectiveRefConfig, refEnvelope, activeRefAlert, selectedTrigger, showStepTriggers, isSimplicityMode, canvasRepaintTick]);
+  }, [lastShotHistory, lastShotSummary, visibility, stepMarkers, hoveredPoint, dRdtSeries, channelingEvents, canvasSize, theme, showRefOverlay, showStaticTunnel, effectiveRefConfig, refEnvelope, activeRefAlert, selectedTrigger, showStepTriggers, isSimplicityMode, canvasRepaintTick, showGhostGolden, matchedGoldenShot]);
 
   // Pointer & Touch Handlers for Non-Obscured Continuous Graph Scrubbing
   const handlePointerInteraction = (clientX: number) => {
@@ -1651,22 +1758,139 @@ export const CenterStatusPane: React.FC<CenterStatusPaneProps> = ({
               </button>
             )}
           </div>
-          {!isSimplicityMode && allShots.length > 0 && lastShotBean?.name && lastShotProfileTitle && (
-            <RefPillAndPopover
-              resolution={refResolution}
-              alertCount={refDeviationAlerts.length}
-              showOverlay={showRefOverlay}
-              onToggleOverlay={() => setShowRefOverlay((v) => !v)}
-              config={effectiveRefConfig}
-              onUpdateConfig={onUpdateRefAlertConfig}
-              registry={pinnedRefRegistry || {}}
-              onUpdateRegistry={onUpdatePinnedRefRegistry}
-              currentShotId={effectiveLastShotId}
-              onOpenInComparator={onOpenInComparator}
-              beanName={lastShotBean.name}
-              profileTitle={lastShotProfileTitle}
-              theme={theme}
-            />
+          {!isSimplicityMode && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                ref={goldenBtnRef}
+                type="button"
+                data-testid="cockpit-golden-ghost-btn"
+                aria-pressed={Boolean(matchedGoldenShot && showGhostGolden)}
+                onClick={() => {
+                  if (matchedGoldenShot) {
+                    setIsNoGoldenPopoverOpen(false);
+                    setShowGhostGolden((v) => !v);
+                  } else {
+                    setIsNoGoldenPopoverOpen((prev) => {
+                      if (!prev) updateNoGoldenPosition();
+                      return !prev;
+                    });
+                  }
+                }}
+                className={`flex items-center space-x-1 px-1.5 sm:px-2 py-0.5 rounded-md border font-mono text-[9px] sm:text-[10px] transition-all cursor-pointer shrink-0 ${
+                  matchedGoldenShot && showGhostGolden
+                    ? theme === "light"
+                      ? "bg-amber-100 border-amber-500 text-amber-900 font-bold shadow-sm"
+                      : "bg-amber-500/25 border-amber-400 text-amber-300 font-bold shadow-sm"
+                    : matchedGoldenShot
+                    ? theme === "light"
+                      ? "bg-amber-50/70 border-amber-300 text-amber-800 hover:border-amber-500"
+                      : "bg-decent-surface border-amber-500/40 text-amber-300/80 hover:border-amber-400 hover:text-amber-200"
+                    : theme === "light"
+                    ? "bg-white border-slate-300 text-slate-500 hover:border-amber-400 hover:text-amber-700"
+                    : "bg-decent-surface border-decent-border/60 text-decent-muted hover:border-amber-400/60 hover:text-amber-300"
+                }`}
+                title={
+                  matchedGoldenShot
+                    ? `Toggle Golden Shot ghost overlay (${matchedGoldenShot.dateFormatted})`
+                    : "No Golden Shot set — click to learn how or open History"
+                }
+              >
+                <Star
+                  className={`w-2.5 h-2.5 shrink-0 ${
+                    matchedGoldenShot && showGhostGolden
+                      ? "fill-amber-400 text-amber-400"
+                      : matchedGoldenShot
+                      ? "text-amber-400"
+                      : "opacity-60"
+                  }`}
+                />
+                <span>Ghost</span>
+                {matchedGoldenShot ? (
+                  showGhostGolden ? (
+                    <Eye className="w-2.5 h-2.5 opacity-80" />
+                  ) : (
+                    <EyeOff className="w-2.5 h-2.5 opacity-60" />
+                  )
+                ) : null}
+              </button>
+
+              {isNoGoldenPopoverOpen && noGoldenLayout && (() => {
+                const isLight = theme === "light";
+                const panel = (
+                  <div
+                    ref={noGoldenPopoverRef}
+                    role="dialog"
+                    aria-label="No Golden Shot Set"
+                    data-testid="no-golden-shot-popover"
+                    style={{
+                      left: noGoldenLayout.left,
+                      top: noGoldenLayout.top,
+                      bottom: noGoldenLayout.bottom,
+                      width: noGoldenLayout.width,
+                      maxHeight: noGoldenLayout.maxHeight,
+                    }}
+                    className={`fixed z-[70] overflow-y-auto rounded-2xl border shadow-2xl backdrop-blur-md p-3.5 space-y-2.5 text-[11px] ${
+                      isLight
+                        ? "bg-white/98 border-slate-300 text-slate-900"
+                        : "bg-slate-950/95 border-slate-700 text-slate-100"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 font-bold text-xs min-w-0">
+                        <Star className="w-4 h-4 text-amber-400 shrink-0" />
+                        <span className="truncate">No Golden Shot Set</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsNoGoldenPopoverOpen(false)}
+                        aria-label="Close Golden Shot notice"
+                        className="p-0.5 rounded hover:bg-slate-500/20 cursor-pointer shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <p className={`text-[11px] leading-snug ${isLight ? "text-slate-600" : "text-slate-300"}`}>
+                      No Golden Shot benchmark has been set yet
+                      {lastShotProfileTitle ? ` for ${lastShotProfileTitle}` : ""}. Star any shot in
+                      History or the Post-Shot Summary to overlay its ghost curve here.
+                    </p>
+                    {onOpenHistory && (
+                      <button
+                        type="button"
+                        data-testid="no-golden-open-history-btn"
+                        onClick={() => {
+                          setIsNoGoldenPopoverOpen(false);
+                          onOpenHistory();
+                        }}
+                        className="w-full py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                      >
+                        <History className="w-3.5 h-3.5 shrink-0" />
+                        <span>Open History to Set Golden Shot</span>
+                      </button>
+                    )}
+                  </div>
+                );
+                return typeof document !== "undefined" ? createPortal(panel, document.body) : panel;
+              })()}
+
+              {allShots.length > 0 && lastShotBean?.name && lastShotProfileTitle && (
+                <RefPillAndPopover
+                  resolution={refResolution}
+                  alertCount={refDeviationAlerts.length}
+                  showOverlay={showRefOverlay}
+                  onToggleOverlay={() => setShowRefOverlay((v) => !v)}
+                  config={effectiveRefConfig}
+                  onUpdateConfig={onUpdateRefAlertConfig}
+                  registry={pinnedRefRegistry || {}}
+                  onUpdateRegistry={onUpdatePinnedRefRegistry}
+                  currentShotId={effectiveLastShotId}
+                  onOpenInComparator={onOpenInComparator}
+                  beanName={lastShotBean.name}
+                  profileTitle={lastShotProfileTitle}
+                  theme={theme}
+                />
+              )}
+            </div>
           )}
         </div>
 
