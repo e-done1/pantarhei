@@ -355,19 +355,19 @@ function createDefaultState(deviceName) {
     taskState: "stopped",
     cupPresent: false,
     clearing: false,
-    autoMode: false,
+    autoMode: true,
     targetMode: 1,
     targetWeight1: 18.0,
     targetWeight2: 20.0,
     brightness: 80,
     buzzer: true,
     manualOffset: 0.0,
-    servoReverse: false,
-    calibrationWeight: 100.0,
+    servoReverse: true,
+    calibrationWeight: 20.0,
     slowDownWeight: 1.5,
     errorDirection: 0,
-    fnKeyFunction: 0,
-    autoOffSeconds: 120,
+    fnKeyFunction: 1,
+    autoOffSeconds: 180,
     deviceName: typeof deviceName === "string" && deviceName.trim() ? deviceName.trim() : "Madball MD1",
     hardwareVersion: "",
     firmwareVersion: "",
@@ -475,7 +475,7 @@ const MADBALL_COMMANDS = [
       type: "object",
       properties: {
         brightness: { type: "integer", minimum: 0, maximum: 100 },
-        targetMode: { type: "integer", minimum: 0, maximum: 1 },
+        targetMode: { type: "integer", minimum: 1, maximum: 2 },
         targetWeight1: { type: "number", minimum: 0.1, maximum: 500 },
         targetWeight2: { type: "number", minimum: 0.1, maximum: 500 },
         buzzer: { type: "boolean" },
@@ -532,8 +532,28 @@ function isWriteUnsupportedError(error) {
   );
 }
 
+function isTransportDisconnectError(error) {
+  if (isWriteUnsupportedError(error)) return false;
+  const msg = String(error && (error.message || error.code || error) || "");
+  return /not connected|disconnected|gatt|status\s*(?:8|19|22|133)|closed|device not found|peripheral/i.test(msg);
+}
+
+function surfaceSig(s) {
+  if (!s) return "";
+  return (
+    String(s.taskState || "stopped") +
+    "|" +
+    (s.clearing ? "1" : "0") +
+    "|" +
+    Number(s.weight || 0).toFixed(1) +
+    "|" +
+    String(s.deviceName || "")
+  );
+}
+
 function createPlugin(host) {
   const bindings = new Map();
+  let autoCupDefaultOn = true;
 
   function log(msg) {
     if (host && typeof host.log === "function") {
@@ -643,50 +663,76 @@ function createPlugin(host) {
       <button id="stopBtn" class="danger" type="button">Stop</button>
     </div>
     <div class="grid">
-      <button id="tareBtn" type="button">Tare (0.0g)</button>
+      <button id="tareBtn" type="button">Tare / Wake (TAR)</button>
       <button id="clearBtn" type="button">Clear Hopper (CLR)</button>
-      <button id="edrStartBtn" type="button">Start Clear (EDR1)</button>
-      <button id="edrStopBtn" type="button">Stop Clear (EDR0)</button>
-      <button id="autoToggleBtn" type="button">Toggle Auto Mode</button>
+      <button id="edrToggleBtn" type="button">Stop: ±0.1g (EDR0)</button>
+      <button id="autoToggleBtn" type="button">Auto-Cup: ON</button>
       <button id="refreshCfgBtn" type="button">Read Config</button>
     </div>
-    <div class="note">Note: Tare (TAR) and calibration (KWN/ADC) only execute while the MD1 screen is on.</div>
+    <div class="note">Note: Tare (TAR) and calibration (KWN/ADC) only execute while the MD1 screen is on. Auto-Cup (MOD1) auto-tares on cup placement.</div>
     <div id="msg" class="status-msg"></div>
   </div>
-  <details class="card">
-    <summary style="cursor:pointer;font-weight:700;font-size:14px">MD1 Parameters &amp; Calibration</summary>
+  <div class="card">
+    <div class="row" style="margin-bottom:8px">
+      <div style="font-weight:800;font-size:14px">Calibration &amp; Error Direction (EDR)</div>
+      <span id="edrPill" class="pill">EDR0 ±0.1g</span>
+    </div>
+    <div class="settings-grid" style="margin-top:0">
+      <div style="background:#0f172a;border:1px solid #334155;border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px">
+        <div style="font-size:11px;font-weight:700;color:#e2e8f0;text-transform:uppercase">Scale Calibration (KWN)</div>
+        <div class="row" style="justify-content:flex-start;gap:6px">
+          <button type="button" class="kwnPreset" data-w="20" style="padding:5px 8px;font-size:11px">20g</button>
+          <button type="button" class="kwnPreset" data-w="50" style="padding:5px 8px;font-size:11px">50g</button>
+          <button type="button" class="kwnPreset" data-w="100" style="padding:5px 8px;font-size:11px">100g</button>
+        </div>
+        <div class="row">
+          <input id="cfgKwn" type="number" step="0.1" min="1" max="1000" placeholder="Calib g" style="flex:1;min-width:80px">
+          <button id="calTareBtn" type="button">Tare / Wake (TAR)</button>
+        </div>
+        <button id="calScaleBtn" class="primary" type="button">Calibrate Scale (KWN)</button>
+        <div class="note" style="margin-top:0">Place known weight on scale (screen must be on; not persisted across reboot).</div>
+      </div>
+      <div style="background:#0f172a;border:1px solid #334155;border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px;justify-content:space-between">
+        <div style="font-size:11px;font-weight:700;color:#e2e8f0;text-transform:uppercase">Dose / Feedrate Calibration (ADC)</div>
+        <div class="note" style="margin-top:0">Runs high-speed automatic dispense calibration for the current beans (screen must be on, beans in hopper, cup placed).</div>
+        <button id="calFeedBtn" class="primary" type="button">Calibrate Dose / Feedrate (ADC)</button>
+      </div>
+    </div>
+    <div style="background:#0f172a;border:1px solid #334155;border-radius:12px;padding:10px;margin-top:10px;display:flex;flex-direction:column;gap:8px">
+      <div style="font-size:11px;font-weight:700;color:#e2e8f0;text-transform:uppercase">Error Direction (EDR)</div>
+      <div class="row">
+        <button id="edr0Btn" type="button" style="flex:1">± Bidirectional (-0.1g, EDR0)</button>
+        <button id="edr1Btn" type="button" style="flex:1">+ Positive-Only (&gt;= target, EDR1)</button>
+      </div>
+      <div class="note" style="margin-top:0">EDR0 stops up to 0.1g under target without topping up (default). EDR1 stops only at or above target. Hopper clearing uses CLR / STP.</div>
+    </div>
+  </div>
+  <details class="card" open>
+    <summary style="cursor:pointer;font-weight:700;font-size:14px">MD1 Parameters</summary>
     <div class="settings-grid">
       <label>Brightness (0-100)<input id="cfgBrt" type="number" min="0" max="100"></label>
       <label>Slow-down (0.1-6.0g)<input id="cfgSlw" type="number" step="0.1" min="0.1" max="6.0"></label>
-      <label>Preset 1 (g)<input id="cfgTg1" type="number" step="0.1" min="0.1" max="500"></label>
-      <label>Preset 2 (g)<input id="cfgTg2" type="number" step="0.1" min="0.1" max="500"></label>
-      <label>Target Mode<select id="cfgTgm"><option value="0">Preset 1</option><option value="1">Preset 2</option></select></label>
-      <label>Manual Offset (g)<input id="cfgAdj" type="number" step="0.01"></label>
+      <label>Preset 1 (TG1 g)<input id="cfgTg1" type="number" step="0.1" min="0.1" max="500"></label>
+      <label>Preset 2 (TG2 g)<input id="cfgTg2" type="number" step="0.1" min="0.1" max="500"></label>
+      <label>Target Mode (TGM)<select id="cfgTgm"><option value="1">Preset 1 (TG1)</option><option value="2">Preset 2 (TG2)</option></select></label>
+      <label>Manual Offset (ADJ g)<input id="cfgAdj" type="number" step="0.01"></label>
       <label>Auto Screen-Off (s)<input id="cfgOff" type="number" min="0" max="600"></label>
-      <label>FN Key (0-3)<input id="cfgFnk" type="number" min="0" max="3"></label>
-      <label>Buzzer<select id="cfgBuz"><option value="true">On</option><option value="false">Off</option></select></label>
-      <label>Servo Reverse<select id="cfgSer"><option value="false">Normal</option><option value="true">Reverse</option></select></label>
-      <label>Device Name<input id="cfgNam" type="text" maxlength="20"></label>
+      <label>FN Key Action (FNK)<select id="cfgFnk"><option value="0">0: No Action</option><option value="1">1: Clear Hopper</option><option value="2">2: Scale Calibration (KWN)</option><option value="3">3: Auto Dose Calibration (ADC)</option></select></label>
+      <label>Buzzer (BUZ)<select id="cfgBuz"><option value="true">On</option><option value="false">Off</option></select></label>
+      <label>Device Name (NAM)<input id="cfgNam" type="text" maxlength="20"></label>
     </div>
     <div class="row" style="margin-top:12px">
       <button id="saveCfgBtn" class="primary" type="button">Apply Settings</button>
     </div>
-    <div class="settings-grid" style="margin-top:12px">
-      <div style="background:#0f172a;border:1px solid #334155;border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px">
-        <div style="font-size:11px;font-weight:700;color:#e2e8f0;text-transform:uppercase">Scale Calibration (KWN)</div>
-        <div class="row">
-          <input id="cfgKwn" type="number" step="0.1" min="1" max="1000" placeholder="Calib g" style="flex:1;min-width:80px">
-          <button id="calScaleBtn" type="button">Calibrate Scale (KWN)</button>
-        </div>
-        <div class="note" style="margin-top:0">Place known weight on scale (screen must be on).</div>
+    <div style="background:#0f172a;border:1px solid #334155;border-radius:12px;padding:10px;margin-top:12px;display:flex;flex-direction:column;gap:8px">
+      <div style="font-size:11px;font-weight:700;color:#fca5a5;text-transform:uppercase">Advanced: Servo Direction (SER)</div>
+      <div class="row">
+        <button id="ser0Btn" type="button" style="flex:1">Servo: Normal (SER0)</button>
+        <button id="ser1Btn" type="button" style="flex:1">Servo: Inverted (SER1)</button>
       </div>
-      <div style="background:#0f172a;border:1px solid #334155;border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px">
-        <div style="font-size:11px;font-weight:700;color:#e2e8f0;text-transform:uppercase">Bean Feedrate Calibration (ADC)</div>
-        <button id="calFeedBtn" type="button">Calibrate Feedrate (ADC)</button>
-        <div class="note" style="margin-top:0">Calibrates motor feedrate for current beans (screen must be on).</div>
-      </div>
+      <div class="note" style="margin-top:0">SER is not reported by CFGS; factory default is SER1 (inverted). Only change if the servo runs backwards.</div>
     </div>
-    <div class="note">Changing BRT/TGM/TG1/TG2/BUZ/ADJ/SER/SLW/FNK/OFF triggers the MD1 buzzer. EDR is a clear command (EDR1 starts clearing, EDR0 stops).</div>
+    <div class="note">Changing BRT/TGM/TG1/TG2/BUZ/ADJ/SER/SLW/EDR/FNK/OFF triggers the MD1 buzzer. EDR0 (±0.1g) and EDR1 (+0g) control fine stop tolerance; CLR/STP control hopper clearing. Auto-Cup (MOD1) is not saved to NVS across power cycles.</div>
   </details>
 </div>
 <script>
@@ -694,31 +740,42 @@ const base = "/api/v1/plugins/${MADBALL_PLUGIN_ID}";
 const params = new URLSearchParams(location.search);
 const requestedDeviceId = params.get("deviceId") || "";
 let activeDeviceId = requestedDeviceId;
-let currentAuto = false;
+let currentAuto = true;
+let currentClearing = false;
+let currentEdr = 0;
 function el(id){ return document.getElementById(id); }
 function setMsg(text, isErr){ const m = el("msg"); m.textContent = text || ""; m.className = "status-msg" + (isErr ? " err" : ""); }
 function renderSnap(s){
   if (!s) return;
   el("weightVal").textContent = Number(s.weight || 0).toFixed(1);
-  el("taskPill").textContent = s.clearing ? "clearing" : (s.taskState || "stopped");
+  currentClearing = Boolean(s.clearing);
+  el("taskPill").textContent = currentClearing ? "clearing" : (s.taskState || "stopped");
   el("taskPill").className = "pill" + (s.taskState === "running" ? " ok" : s.taskState === "paused" ? " warn" : "");
+  el("clearBtn").textContent = currentClearing ? "Stop Clear (STP)" : "Clear Hopper (CLR)";
+  el("clearBtn").className = currentClearing ? "danger" : "";
   el("cupPill").textContent = s.cupPresent ? "cup placed" : "no cup";
   el("cupPill").className = "pill" + (s.cupPresent ? " ok" : "");
   currentAuto = Boolean(s.autoMode);
   el("autoPill").textContent = currentAuto ? "auto" : "manual";
   el("autoPill").className = "pill" + (currentAuto ? " ok" : "");
+  el("autoToggleBtn").textContent = currentAuto ? "Auto-Cup: ON" : "Auto-Cup: OFF";
+  currentEdr = Number(s.errorDirection) === 1 ? 1 : 0;
+  el("edrPill").textContent = currentEdr === 1 ? "EDR1 +Only" : "EDR0 ±0.1g";
+  el("edrPill").className = "pill" + (currentEdr === 1 ? " ok" : "");
+  el("edrToggleBtn").textContent = currentEdr === 1 ? "Stop: +Only (EDR1)" : "Stop: ±0.1g (EDR0)";
+  el("edr0Btn").className = currentEdr === 0 ? "primary" : "";
+  el("edr1Btn").className = currentEdr === 1 ? "primary" : "";
   if (document.activeElement !== el("cfgBrt")) el("cfgBrt").value = s.brightness;
   if (document.activeElement !== el("cfgSlw")) el("cfgSlw").value = s.slowDownWeight;
   if (document.activeElement !== el("cfgTg1")) el("cfgTg1").value = s.targetWeight1;
   if (document.activeElement !== el("cfgTg2")) el("cfgTg2").value = s.targetWeight2;
-  el("cfgTgm").value = String(s.targetMode || 0);
+  el("cfgTgm").value = s.targetMode === 2 ? "2" : "1";
   if (document.activeElement !== el("cfgAdj")) el("cfgAdj").value = s.manualOffset;
   if (document.activeElement !== el("cfgOff")) el("cfgOff").value = s.autoOffSeconds;
-  if (document.activeElement !== el("cfgFnk")) el("cfgFnk").value = s.fnKeyFunction;
+  el("cfgFnk").value = String(s.fnKeyFunction ?? 1);
   el("cfgBuz").value = s.buzzer ? "true" : "false";
-  el("cfgSer").value = s.servoReverse ? "true" : "false";
   if (document.activeElement !== el("cfgNam")) el("cfgNam").value = s.deviceName || "";
-  if (document.activeElement !== el("cfgKwn")) el("cfgKwn").value = s.calibrationWeight || 100;
+  if (document.activeElement !== el("cfgKwn")) el("cfgKwn").value = s.calibrationWeight || 20;
 }
 async function poll(){
   try {
@@ -753,9 +810,20 @@ el("pauseBtn").onclick = () => sendCmd("pause");
 el("resumeBtn").onclick = () => sendCmd("resume");
 el("stopBtn").onclick = () => sendCmd("stop");
 el("tareBtn").onclick = () => sendCmd("tare");
-el("clearBtn").onclick = () => sendCmd("clear");
-el("edrStartBtn").onclick = () => sendCmd("setConfig", { errorDirection: 1 });
-el("edrStopBtn").onclick = () => sendCmd("setConfig", { errorDirection: 0 });
+el("calTareBtn").onclick = () => sendCmd("tare");
+el("clearBtn").onclick = () => sendCmd(currentClearing ? "stop" : "clear");
+el("edrToggleBtn").onclick = () => sendCmd("setConfig", { errorDirection: currentEdr === 1 ? 0 : 1 });
+el("edr0Btn").onclick = () => sendCmd("setConfig", { errorDirection: 0 });
+el("edr1Btn").onclick = () => sendCmd("setConfig", { errorDirection: 1 });
+el("ser0Btn").onclick = () => {
+  if (confirm("Set Servo Direction to Normal (SER0)? Factory default is Inverted (SER1).")) {
+    sendCmd("setConfig", { servoReverse: false });
+  }
+};
+el("ser1Btn").onclick = () => sendCmd("setConfig", { servoReverse: true });
+document.querySelectorAll(".kwnPreset").forEach((btn) => {
+  btn.onclick = () => { el("cfgKwn").value = btn.getAttribute("data-w"); };
+});
 el("autoToggleBtn").onclick = () => sendCmd("setConfig", { autoMode: !currentAuto });
 el("refreshCfgBtn").onclick = () => sendCmd("refreshConfig");
 el("saveCfgBtn").onclick = () => sendCmd("setConfig", {
@@ -768,7 +836,6 @@ el("saveCfgBtn").onclick = () => sendCmd("setConfig", {
   autoOffSeconds: parseInt(el("cfgOff").value, 10),
   fnKeyFunction: parseInt(el("cfgFnk").value, 10),
   buzzer: el("cfgBuz").value === "true",
-  servoReverse: el("cfgSer").value === "true",
   deviceName: el("cfgNam").value.trim() || undefined
 });
 el("calScaleBtn").onclick = () => {
@@ -796,8 +863,9 @@ setInterval(poll, 1200);
   return {
     id: MADBALL_PLUGIN_ID,
 
-    onLoad() {
-      log("Binding BLE driver madball-md1");
+    onLoad(settings) {
+      autoCupDefaultOn = !(settings && settings.AutoCupDefaultOn === false);
+      log("Binding BLE driver madball-md1 (AutoCupDefaultOn=" + autoCupDefaultOn + ")");
       return host.devices.bindDriver("madball-md1", {
         create(device) {
           const deviceKey = device && device.id ? String(device.id) : "unknown";
@@ -805,6 +873,29 @@ setInterval(poll, 1200);
           let writeQueue = Promise.resolve();
           const state = createDefaultState(device && device.name);
           let hasLiveCupNotification = false;
+          let lastLiveSurfaceSig = "";
+
+          function notifyDisconnectHost(sessionState) {
+            if (sessionState && sessionState.session && typeof sessionState.session.reportDisconnected === "function") {
+              try {
+                Promise.resolve(sessionState.session.reportDisconnected()).catch(() => {});
+              } catch (_) {}
+            }
+          }
+
+          function handleCleanup(sessionState, shouldReportHost) {
+            if (!sessionState || sessionState.stopped) return;
+            sessionState.stopped = true;
+            if (active === sessionState) active = null;
+            if (bindings.get(deviceKey) && bindings.get(deviceKey).sessionState === sessionState) {
+              bindings.delete(deviceKey);
+            }
+            lastLiveSurfaceSig = "";
+            emitLive("disconnect", deviceKey, null);
+            if (shouldReportHost) {
+              notifyDisconnectHost(sessionState);
+            }
+          }
 
           function enqueueWrite(fn) {
             const next = writeQueue.then(fn, fn);
@@ -826,12 +917,24 @@ setInterval(poll, 1200);
                 );
               } catch (err) {
                 if (isWriteUnsupportedError(err)) {
-                  await sessionState.session.gatt.writeWithoutResponse(
-                    MADBALL_SERVICE_UUID,
-                    MADBALL_CONFIG_CHAR_UUID,
-                    payload
-                  );
+                  try {
+                    await sessionState.session.gatt.writeWithoutResponse(
+                      MADBALL_SERVICE_UUID,
+                      MADBALL_CONFIG_CHAR_UUID,
+                      payload
+                    );
+                  } catch (err2) {
+                    if (isTransportDisconnectError(err2)) {
+                      log("Transport lost on writeWithoutResponse: " + (err2 && err2.message || err2));
+                      handleCleanup(sessionState, true);
+                    }
+                    throw err2;
+                  }
                 } else {
+                  if (isTransportDisconnectError(err)) {
+                    log("Transport lost on writeWithResponse: " + (err && err.message || err));
+                    handleCleanup(sessionState, true);
+                  }
                   throw err;
                 }
               }
@@ -839,10 +942,19 @@ setInterval(poll, 1200);
           }
 
           async function readConfig(sessionState) {
-            const raw = await sessionState.session.gatt.read(
-              MADBALL_SERVICE_UUID,
-              MADBALL_CONFIG_CHAR_UUID
-            );
+            let raw;
+            try {
+              raw = await sessionState.session.gatt.read(
+                MADBALL_SERVICE_UUID,
+                MADBALL_CONFIG_CHAR_UUID
+              );
+            } catch (err) {
+              if (isTransportDisconnectError(err)) {
+                log("Transport lost on readConfig: " + (err && err.message || err));
+                handleCleanup(sessionState, true);
+              }
+              throw err;
+            }
             const ascii = decodeAsciiBase64(raw);
             const patch = parseConfigSnapshot(ascii);
             // Per BLE_Protocol_en.md Section 6:
@@ -861,7 +973,11 @@ setInterval(poll, 1200);
             if (!sessionState || sessionState.stopped) return;
             const snapshot = buildSnapshot(state);
             await sessionState.session.publish(snapshot);
-            emitLive(reason || "snapshot", deviceKey, snapshot);
+            const sig = surfaceSig(snapshot);
+            if (reason === "connect" || reason === "disconnect" || sig !== lastLiveSurfaceSig) {
+              lastLiveSurfaceSig = sig;
+              emitLive(reason || "snapshot", deviceKey, snapshot);
+            }
           }
 
           async function runCommand(commandId, params) {
@@ -931,14 +1047,8 @@ setInterval(poll, 1200);
               active = sessionState;
               let gotWeightNotification = false;
 
-              const cleanup = () => {
-                if (sessionState.stopped) return;
-                sessionState.stopped = true;
-                if (active === sessionState) active = null;
-                if (bindings.get(deviceKey) && bindings.get(deviceKey).sessionState === sessionState) {
-                  bindings.delete(deviceKey);
-                }
-                emitLive("disconnect", deviceKey, null);
+              const cleanup = (shouldReportHost) => {
+                handleCleanup(sessionState, shouldReportHost);
               };
 
               try {
@@ -952,7 +1062,7 @@ setInterval(poll, 1200);
 
                 session.gatt.onDisconnect(() => {
                   log("Disconnected: " + deviceKey);
-                  cleanup();
+                  cleanup(true);
                 });
 
                 await session.gatt.subscribe(
@@ -993,6 +1103,16 @@ setInterval(poll, 1200);
                   log("Initial config read failed: " + (err && err.message || err));
                 }
 
+                if (autoCupDefaultOn && !state.autoMode && !sessionState.stopped) {
+                  try {
+                    await writeCommandAscii(sessionState, "MOD1");
+                    state.autoMode = true;
+                    log("Enabled Auto-Cup (MOD1) by default on connect");
+                  } catch (err) {
+                    log("Failed to send default MOD1 on connect: " + (err && err.message || err));
+                  }
+                }
+
                 if (!gotWeightNotification) {
                   try {
                     const rawW = await session.gatt.read(
@@ -1015,7 +1135,7 @@ setInterval(poll, 1200);
                 await publishState(sessionState, "connect");
                 log("Connected: " + state.deviceName + " (" + deviceKey + ")");
               } catch (err) {
-                cleanup();
+                cleanup(false);
                 throw err;
               }
             },

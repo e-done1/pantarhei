@@ -3,7 +3,7 @@
   "name": "Madball MD1 Single Doser",
   "author": "PantaRhei",
   "description": "BLE driver and control UI for the Madball MD1 automatic coffee single doser.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "apiVersion": 1,
   "permissions": [
     "transport.ble",
@@ -32,7 +32,14 @@
       ]
     }
   ],
-  "settings": {},
+  "settings": {
+    "AutoCupDefaultOn": {
+      "type": "boolean",
+      "label": "Auto-Cup ON on Connect",
+      "description": "Automatically send MOD1 when MD1 connects so placing a cup auto-tares before dosing.",
+      "default": true
+    }
+  },
   "api": [
     {
       "id": "ui",
