@@ -8,9 +8,23 @@ import { scheduleSettingsBundleSync } from "../services/settingsPersistence.ts";
 
 export type ScreensaverCafeBrandMode = "separate" | "combined" | "off";
 
+export const SCREENSAVER_IDLE_MIN_MINUTES = 10;
+export const SCREENSAVER_IDLE_MAX_MINUTES = 60;
+export const SCREENSAVER_IDLE_STEP_MINUTES = 5;
+
+export function normalizeScreensaverIdleTimeoutMinutes(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return SCREENSAVER_IDLE_MIN_MINUTES;
+  const clamped = Math.max(
+    SCREENSAVER_IDLE_MIN_MINUTES,
+    Math.min(SCREENSAVER_IDLE_MAX_MINUTES, num)
+  );
+  return Math.round(clamped / SCREENSAVER_IDLE_STEP_MINUTES) * SCREENSAVER_IDLE_STEP_MINUTES;
+}
+
 export interface ScreensaverConfig {
   enabled: boolean;
-  idleTimeoutMinutes: number;           // 1, 2, 5, 10, 15, 30
+  idleTimeoutMinutes: number;           // 10..60 in 5-min steps
   imageFolder: string;                  // e.g. "assets/screensaver" or custom picked folder name
   imageCount?: number;                  // number of images loaded in pool
   slideshowIntervalSeconds: number;     // 5 to 60 seconds
@@ -45,7 +59,7 @@ export function resolveScreensaverBrandQuadrant(clockQuadrant: number): number {
 
 export const DEFAULT_SCREENSAVER_CONFIG: ScreensaverConfig = {
   enabled: true,
-  idleTimeoutMinutes: 5,
+  idleTimeoutMinutes: 10,
   imageFolder: "assets/screensaver",
   slideshowIntervalSeconds: 15,
   shuffle: true,
@@ -77,6 +91,7 @@ export function loadScreensaverConfigFromStorage(): ScreensaverConfig {
       return {
         ...DEFAULT_SCREENSAVER_CONFIG,
         ...parsed,
+        idleTimeoutMinutes: normalizeScreensaverIdleTimeoutMinutes(parsed?.idleTimeoutMinutes),
         cafeBrandMode: normalizeScreensaverCafeBrandMode(parsed?.cafeBrandMode),
         collisionSoundEnabled: parsed?.collisionSoundEnabled !== false,
       };
@@ -88,7 +103,13 @@ export function loadScreensaverConfigFromStorage(): ScreensaverConfig {
 export function saveScreensaverConfigToStorage(config: ScreensaverConfig): void {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(SCREENSAVER_STORAGE_KEY, JSON.stringify(config));
+    localStorage.setItem(
+      SCREENSAVER_STORAGE_KEY,
+      JSON.stringify({
+        ...config,
+        idleTimeoutMinutes: normalizeScreensaverIdleTimeoutMinutes(config.idleTimeoutMinutes),
+      })
+    );
     scheduleSettingsBundleSync();
   } catch {}
 }

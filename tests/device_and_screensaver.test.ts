@@ -6,6 +6,7 @@ import {
   DEFAULT_SCREENSAVER_CONFIG,
   loadScreensaverConfigFromStorage,
   normalizeScreensaverCafeBrandMode,
+  normalizeScreensaverIdleTimeoutMinutes,
   resolveScreensaverBrandQuadrant,
   saveScreensaverConfigToStorage,
   type ScreensaverConfig,
@@ -63,7 +64,15 @@ import {
 
 test("Screensaver Config: Default settings provide safe, aesthetic defaults", () => {
   assert.equal(DEFAULT_SCREENSAVER_CONFIG.enabled, true);
-  assert.equal(DEFAULT_SCREENSAVER_CONFIG.idleTimeoutMinutes, 5);
+  assert.equal(DEFAULT_SCREENSAVER_CONFIG.idleTimeoutMinutes, 10);
+  assert.equal(normalizeScreensaverIdleTimeoutMinutes(1), 10);
+  assert.equal(normalizeScreensaverIdleTimeoutMinutes(5), 10);
+  assert.equal(normalizeScreensaverIdleTimeoutMinutes(10), 10);
+  assert.equal(normalizeScreensaverIdleTimeoutMinutes(13), 15);
+  assert.equal(normalizeScreensaverIdleTimeoutMinutes(27), 25);
+  assert.equal(normalizeScreensaverIdleTimeoutMinutes(60), 60);
+  assert.equal(normalizeScreensaverIdleTimeoutMinutes(90), 60);
+  assert.equal(normalizeScreensaverIdleTimeoutMinutes("bad"), 10);
   assert.equal(DEFAULT_SCREENSAVER_CONFIG.imageFolder, "assets/screensaver");
   assert.equal(DEFAULT_SCREENSAVER_CONFIG.slideshowIntervalSeconds, 15);
   assert.equal(DEFAULT_SCREENSAVER_CONFIG.shuffle, true);
@@ -878,6 +887,10 @@ test("Canvas Repaint Recovery: dispatches wake signal and is wired into all 6 gr
   assert.ok(
     settingsSrc.includes("screensaver-collision-sound-toggle"),
     "SettingsModal must expose screensaver collision sound toggle"
+  );
+  assert.ok(
+    settingsSrc.includes("screensaver-idle-timeout-slider"),
+    "SettingsModal must expose 10-60 min idle timeout step slider"
   );
 
   // 2D DVD-style wall-bounce physics checks

@@ -12,8 +12,12 @@ import type {
 } from "../types/device.ts";
 import { SUPPORTED_SCALE_MODELS } from "../types/device.ts";
 import {
+  SCREENSAVER_IDLE_MAX_MINUTES,
+  SCREENSAVER_IDLE_MIN_MINUTES,
+  SCREENSAVER_IDLE_STEP_MINUTES,
   loadScreensaverConfigFromStorage,
   normalizeScreensaverCafeBrandMode,
+  normalizeScreensaverIdleTimeoutMinutes,
   saveScreensaverConfigToStorage,
   type ScreensaverCafeBrandMode,
   type ScreensaverConfig,
@@ -3098,26 +3102,54 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {screensaver.enabled && (
                 <div className="space-y-3 pt-1">
-                  {/* Idle Timeout Selector */}
-                  <div>
-                    <label className="text-xs text-decent-muted block mb-1">Idle Activation Timeout</label>
-                    <div className="grid grid-cols-6 gap-2">
-                      {[1, 2, 5, 10, 15, 30].map((mins) => (
-                        <button
-                          key={mins}
-                          type="button"
-                          onClick={() => updateScreensaver({ idleTimeoutMinutes: mins })}
-                          className={`py-1.5 rounded-xl border font-mono font-semibold text-xs transition-all cursor-pointer ${
-                            screensaver.idleTimeoutMinutes === mins
-                              ? "bg-amber-500/30 text-amber-300 border-amber-400 font-bold"
-                              : "bg-decent-dark text-decent-muted border-decent-border hover:border-slate-500"
-                          }`}
-                        >
-                          {mins} min
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                  {/* Idle Timeout Step Slider (10 – 60 min, 5-min steps) */}
+                  {(() => {
+                    const idleMins = normalizeScreensaverIdleTimeoutMinutes(
+                      screensaver.idleTimeoutMinutes
+                    );
+                    return (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <label
+                            htmlFor="screensaver-idle-timeout-slider"
+                            className="text-xs text-decent-muted"
+                          >
+                            Idle Activation Timeout
+                          </label>
+                          <span className="font-mono text-xs font-bold text-amber-300">
+                            {idleMins} min
+                          </span>
+                        </div>
+                        <input
+                          id="screensaver-idle-timeout-slider"
+                          data-testid="screensaver-idle-timeout-slider"
+                          type="range"
+                          min={SCREENSAVER_IDLE_MIN_MINUTES}
+                          max={SCREENSAVER_IDLE_MAX_MINUTES}
+                          step={SCREENSAVER_IDLE_STEP_MINUTES}
+                          value={idleMins}
+                          onChange={(e) =>
+                            updateScreensaver({
+                              idleTimeoutMinutes: normalizeScreensaverIdleTimeoutMinutes(
+                                e.target.value
+                              ),
+                            })
+                          }
+                          className="w-full accent-amber-400 h-1.5 rounded bg-decent-dark cursor-pointer"
+                        />
+                        <div className="flex justify-between text-[10px] font-mono text-decent-muted px-0.5">
+                          {[10, 20, 30, 40, 50, 60].map((mark) => (
+                            <span
+                              key={mark}
+                              className={idleMins === mark ? "text-amber-300 font-bold" : ""}
+                            >
+                              {mark}m
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Images Folder Picker & Pool Management */}
                   <div className="p-3 rounded-2xl bg-decent-dark border border-decent-border/70 space-y-2.5">
